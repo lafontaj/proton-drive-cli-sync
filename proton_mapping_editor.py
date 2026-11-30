@@ -1351,7 +1351,12 @@ _EDITOR_STATUS_PREFIXES = ("===", "▶", "⏸", "✓", "✗", "❌", "⚠", "�
                            "Error", "Cache", "Global", "▶ Mapping", "  ↪",
                            # 🔍 : en-tête d'une vérification SHA1 (passage long)
                            # et reprise des vérifications d'après les journaux.
-                           "🔍")
+                           "🔍",
+                           # ℹ : bilan d'un mapping qui n'est pas une erreur mais
+                           # doit se voir — ex. les liens symboliques non
+                           # envoyés. Sans lui, la ligne restait au journal et
+                           # n'apparaissait qu'en mode « Détaillé ».
+                           "ℹ")
 
 _EDITOR_FAILURE_COUNTERS = (
     "files_failed",
