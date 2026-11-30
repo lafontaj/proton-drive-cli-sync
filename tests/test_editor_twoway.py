@@ -5,10 +5,11 @@ and a display (Xvfb is enough) and are skipped without one.
 """
 
 import json
-import tkinter as tk
 import types
 
 import pytest
+
+tk = pytest.importorskip("tkinter")
 
 import mapping_keys as mk
 
