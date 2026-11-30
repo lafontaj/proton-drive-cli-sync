@@ -535,14 +535,15 @@ def test_move_appends_to_the_targets_existing_two_way_mappings(
 
 
 @pytest.mark.parametrize("dest_doc", [
-    {"mappings": [_m("/h/Up", "/my-files/Share")]},
-    {"mappings": [_m("/h/Up", "/my-files/Share/Sub")]},
-    {"sync_mappings": [_tw("/h/Elsewhere", "/my-files/Share")]},
+    # A mapping lands in dest_parent + the source's name: here, /my-files/Share.
+    {"mappings": [_m("/x/Share", "/my-files")]},
+    {"mappings": [_m("/x/Sub", "/my-files/Share")]},
+    {"sync_mappings": [_tw("/h/Elsewhere/Share", "/my-files")]},
     {"sync_mappings": [_tw("/h/Share/inner", "/my-files/X")]},
 ], ids=["upload-same-folder", "upload-nested", "two-way-same-folder", "two-way-nested-source"])
 def test_move_is_refused_when_the_target_has_a_conflicting_mapping(
         ed, host, monkeypatch, shown, tmp_path, dest_doc):
-    here = _tw("/h/Share", "/my-files/Share")
+    here = _tw("/h/Share", "/my-files")
     src, dest = _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, [here])
     before = (src.read_text(encoding="utf-8"), dest.read_text(encoding="utf-8"))
     ed.MappingEditor.on_move_mapping(host)
@@ -554,8 +555,8 @@ def test_move_is_refused_when_the_target_has_a_conflicting_mapping(
 def test_move_is_refused_by_a_conflict_in_another_file_in_service(
         ed, host, monkeypatch, shown, tmp_path):
     other = tmp_path / "other.json"
-    other.write_text(json.dumps({"mappings": [_m("/h/Up", "/my-files/Share")]}), encoding="utf-8")
-    here = _tw("/h/Share", "/my-files/Share")
+    other.write_text(json.dumps({"mappings": [_m("/x/Share", "/my-files")]}), encoding="utf-8")
+    here = _tw("/h/Share", "/my-files")
     src, dest = _ready_to_move(host, monkeypatch, ed, tmp_path, {"mappings": []}, [here])
     running = [str(src), str(dest), str(other)]
     monkeypatch.setattr(ed, "running_mappings_files", lambda: running)
@@ -624,7 +625,7 @@ def _run_commands(ed, monkeypatch, tmp_path, codes, stop_after_first=False):
         _ui=lambda *_a: None, after=lambda *_a: None, _lock_is_busy=lambda _e: False,
         _log_path=lambda: str(tmp_path / "run.log"), _feed_output=lambda _l: None,
         _flush_pending_output=lambda: None, _extract_path=lambda _l: None,
-        _prime_current="")
+        _prime_current="", _mark_auth_connected=lambda *a, **k: None)
 
     class FakeEngine:
         def __init__(self, cmd, **_k):
