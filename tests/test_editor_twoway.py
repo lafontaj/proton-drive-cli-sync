@@ -625,7 +625,16 @@ def _run_commands(ed, monkeypatch, tmp_path, codes, stop_after_first=False):
         _ui=lambda *_a: None, after=lambda *_a: None, _lock_is_busy=lambda _e: False,
         _log_path=lambda: str(tmp_path / "run.log"), _feed_output=lambda _l: None,
         _flush_pending_output=lambda: None, _extract_path=lambda _l: None,
-        _prime_current="", _mark_auth_connected=lambda *a, **k: None)
+        _prime_current="", _stop_requested=False, sync_process=None,
+        _cache_memo=None, _output_pending=None, _last_shown_folder=None, _folders_shown=0,
+        _current_log_path=None, _prime_running=False,
+        status=types.SimpleNamespace(set=lambda *_a: None))
+    for name in ("_mark_auth_connected", "_mark_auth_disconnected", "_check_auth_settled",
+                 "_warn_unreadable", "_refresh_state_column"):
+        setattr(stub, name, lambda *a, **k: None)
+    for name in ("run_button", "prime_button", "reset_button", "cache_stop_button"):
+        setattr(stub, name, types.SimpleNamespace(config=lambda **k: None,
+                                                  configure=lambda **k: None))
 
     class FakeEngine:
         def __init__(self, cmd, **_k):
