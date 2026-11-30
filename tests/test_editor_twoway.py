@@ -5,6 +5,7 @@ and a display (Xvfb is enough) and are skipped without one.
 """
 
 import json
+import os
 import types
 
 import pytest
@@ -49,6 +50,8 @@ def ed():
 def shown(ed, monkeypatch):
     seen = []
     monkeypatch.setattr(ed, "dlg_warning", lambda *a, **k: seen.append(a[1]))
+    # A real error dialog would wait for a click forever under Xvfb.
+    monkeypatch.setattr(ed, "dlg_error", lambda *a, **k: seen.append(a[1]))
     return seen
 
 
@@ -407,6 +410,7 @@ def _ready_to_run(host, monkeypatch, ed, tmp_path, mappings, *selected):
     runs = []
     host._orchestrated_run = lambda cmds, kind, n: runs.append((cmds, kind, n))
     host._prime_tick = lambda: None
+    host.status = types.SimpleNamespace(set=lambda *_a: None)
     for b in ("prime_button", "reset_button", "run_button", "cache_stop_button"):
         setattr(host, b, types.SimpleNamespace(configure=lambda **k: None))
 
@@ -485,6 +489,11 @@ def _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, mappings):
     host.mappings = mappings
     _selection(host, 0)
     host._pass_running_warn = lambda: False
+    # Caches live beside the test files, and the destination's names the same
+    # account, so the identity check passes and no real cache is touched.
+    host._cache_path_for = lambda p: str(tmp_path / (os.path.basename(p) + ".cache"))
+    (tmp_path / "dest.json.cache").write_text(
+        json.dumps({"__meta__": {"account": "me@proton.me"}}), encoding="utf-8")
     monkeypatch.setattr(ed, "pick_move_target", lambda *a, **k: str(dest))
     monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: True)
     monkeypatch.setattr(ed, "dlg_info", lambda *a, **k: None)
