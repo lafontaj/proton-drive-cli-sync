@@ -6193,8 +6193,12 @@ class MappingEditor(tk.Tk):
                        "full check instead, which lists Proton again and "
                        "reconciles both sides without deleting anything.")
                        if twoway_sources else "")
+        # Que des deux sens : rien n'est amorcé, seul le parcours complet est dit.
+        only_twoway = _("Full check of {scope}:\n  • {names}").format(
+            scope=scope, names=names) + twoway_note
         if not dlg_confirm(
             self,
+            only_twoway if not sources else
             _("This is a REAL pass, not a test — the Test (dry-run) option "
               "does not apply to priming.") + "\n\n" +
             _("Prime {scope}:\n  • {names}\n\n"
@@ -6276,8 +6280,11 @@ class MappingEditor(tk.Tk):
                        "full check instead, which lists Proton again and "
                        "reconciles both sides without deleting anything.")
                        if twoway_sources else "")
+        only_twoway = _("Full check of {n} selected mapping(s):\n  • {names}").format(
+            n=len(twoway_sources), names=names) + twoway_note
         ok, wipe = dlg_confirm_checkbox(
             self,
+            only_twoway if not sources else
             _("Reset {n} selected mapping(s):\n  • {names}\n\n"
               "This PURGES their local cache (they fall back to ⏳ “pending”) and "
               "rebuilds them with a targeted pass — like priming. Each mapping is "

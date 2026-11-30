@@ -611,3 +611,44 @@ def test_a_mapping_saved_as_two_way_is_paused_then_syncs_with_the_full_check(
     ran = engine(cfg)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert fake_drive.content("/my-files/Share/a.txt") == b"AAAA"
+
+
+def _run_commands(ed, monkeypatch, tmp_path, codes, stop_after_first=False):
+    """Drive the run loop of _orchestrated_run with a fake engine: each command
+    prints one line and exits with the next code. Returns (commands run, output)."""
+    run, out = [], []
+    stub = types.SimpleNamespace(
+        config_path=str(tmp_path / "m.json"), _append_output=out.append,
+        _ui=lambda *_a: None, after=lambda *_a: None, _lock_is_busy=lambda _e: False,
+        _log_path=lambda: str(tmp_path / "run.log"), _feed_output=lambda _l: None,
+        _flush_pending_output=lambda: None, _extract_path=lambda _l: None)
+
+    class FakeEngine:
+        def __init__(self, cmd, **_k):
+            run.append(cmd)
+            self.returncode = codes[len(run) - 1]
+            self.stdout = iter(["line\n"])
+            if stop_after_first:
+                stub._stop_requested = True     # the Stop button, during the first leg
+
+        def wait(self):
+            return self.returncode
+
+    monkeypatch.setattr(ed, "_HAS_REALTIME", False)
+    monkeypatch.setattr(ed, "DEFAULT_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(ed, "cli_path", lambda: "proton-drive")
+    monkeypatch.setattr(ed.subprocess, "Popen", FakeEngine)
+    ed.MappingEditor._orchestrated_run(stub, [["reset"], ["full-check"]], "reset", 2)
+    return run, "".join(out)
+
+
+def test_a_failed_reset_is_still_reported_after_the_full_check(ed, monkeypatch, tmp_path):
+    run, out = _run_commands(ed, monkeypatch, tmp_path, codes=[5, 0])
+    assert run == [["reset"], ["full-check"]]
+    assert "(code 5)" in out and "error" not in out.lower()
+
+
+def test_stop_during_the_reset_skips_the_full_check(ed, monkeypatch, tmp_path):
+    run, out = _run_commands(ed, monkeypatch, tmp_path, codes=[0, 0], stop_after_first=True)
+    assert run == [["reset"]]
+    assert "error" not in out.lower()
