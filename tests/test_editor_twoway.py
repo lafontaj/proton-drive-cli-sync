@@ -489,6 +489,8 @@ def _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, mappings):
     host.mappings = mappings
     _selection(host, 0)
     host._pass_running_warn = lambda: False
+    host._refresh_tree = lambda *a, **k: None
+    host.status = types.SimpleNamespace(set=lambda *_a: None)
     # Caches live beside the test files, and the destination's names the same
     # account, so the identity check passes and no real cache is touched.
     host._cache_path_for = lambda p: str(tmp_path / (os.path.basename(p) + ".cache"))
@@ -621,7 +623,8 @@ def _run_commands(ed, monkeypatch, tmp_path, codes, stop_after_first=False):
         config_path=str(tmp_path / "m.json"), _append_output=out.append,
         _ui=lambda *_a: None, after=lambda *_a: None, _lock_is_busy=lambda _e: False,
         _log_path=lambda: str(tmp_path / "run.log"), _feed_output=lambda _l: None,
-        _flush_pending_output=lambda: None, _extract_path=lambda _l: None)
+        _flush_pending_output=lambda: None, _extract_path=lambda _l: None,
+        _prime_current="")
 
     class FakeEngine:
         def __init__(self, cmd, **_k):
