@@ -395,44 +395,190 @@ def _selection(host, *indexes):
     host.tree = types.SimpleNamespace(selection=lambda: tuple(str(i) for i in indexes))
 
 
-def test_wipe_is_refused_for_two_way(ed, host, monkeypatch, shown, tmp_path):
+def _ready_to_run(host, monkeypatch, ed, tmp_path, mappings, *selected):
+    """A host that has a file, no sync running, a selection, and whose engine
+    runs are captured: returns the list of (cmds, kind, n) it was asked for."""
     host.config_path = str(tmp_path / "m.json")
     host.dirty = False
     host.sync_process = None
-    host.mappings = [_m("/h/Docs", "/my-files/S"), _tw("/h/Share", "/my-files")]
-    _selection(host, 1)
+    host.mappings = mappings
+    _selection(host, *selected)
     monkeypatch.setattr(ed, "DEFAULT_ENGINE", __file__)
-    started = []
-    monkeypatch.setattr(ed.threading, "Thread", lambda *a, **k: started.append(k))
-    asked = []
-    monkeypatch.setattr(ed, "dlg_confirm_checkbox", lambda *a, **k: asked.append(a) or (True, True))
+    runs = []
+    host._orchestrated_run = lambda cmds, kind, n: runs.append((cmds, kind, n))
+    host._prime_tick = lambda: None
+    for b in ("prime_button", "reset_button", "run_button", "cache_stop_button"):
+        setattr(host, b, types.SimpleNamespace(configure=lambda **k: None))
+
+    class Inline:
+        def __init__(self, target=None, args=(), **_k):
+            self.target, self.args = target, args
+
+        def start(self):
+            self.target(*self.args)
+    monkeypatch.setattr(ed.threading, "Thread", Inline)
+    return runs
+
+
+def _yes(ed, monkeypatch, wipe=False):
+    monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: True)
+    monkeypatch.setattr(ed, "dlg_confirm_checkbox", lambda *a, **k: (True, wipe))
+
+
+_UP = _m("/h/Docs", "/my-files/S")
+_TWO = _tw("/h/Share", "/my-files")
+
+
+def test_wipe_is_still_refused_for_two_way(ed, host, monkeypatch, shown, tmp_path):
+    runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 1)
+    _yes(ed, monkeypatch, wipe=True)
     ed.MappingEditor.on_reset_mapping(host)
-    assert started == [] and asked == []
+    assert runs == []
     assert len(shown) == 1 and shown[0].startswith("⚠")
 
 
-def test_move_to_another_file_is_refused_for_two_way(ed, host, monkeypatch, shown, tmp_path):
-    host.config_path = str(tmp_path / "m.json")
-    host.dirty = False
-    host.mappings = [_tw("/h/Share", "/my-files")]
-    host._selected_index = lambda: 0
-    host._pass_running_warn = lambda: False
-    picked = []
-    monkeypatch.setattr(ed, "pick_move_target", lambda *a, **k: picked.append(a) or None)
-    ed.MappingEditor.on_move_mapping(host)
-    assert picked == []
-    assert len(shown) == 1 and shown[0].startswith("⚠")
+def test_wipe_is_refused_when_a_two_way_mapping_is_among_the_selection(
+        ed, host, monkeypatch, shown, tmp_path):
+    runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 0, 1)
+    _yes(ed, monkeypatch, wipe=True)
+    ed.MappingEditor.on_reset_mapping(host)
+    assert runs == [] and len(shown) == 1 and shown[0].startswith("⚠")
 
 
-def test_priming_a_selected_two_way_mapping_is_refused(ed, host, monkeypatch, shown, tmp_path):
-    host.config_path = str(tmp_path / "m.json")
+def test_reset_of_a_two_way_mapping_runs_the_full_check(ed, host, monkeypatch, shown, tmp_path):
+    runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 1)
+    _yes(ed, monkeypatch)
+    ed.MappingEditor.on_reset_mapping(host)
+    assert shown == []
+    [(cmds, kind, n)] = runs
+    assert kind == "reset" and n == 1
+    assert cmds == [["python3", __file__, host.config_path, "-v",
+                     "--accept-account-change", "--twoway-full-check",
+                     "--only-source", "/h/Share"]]
+    # Nothing is deleted or purged: none of these flags.
+    assert not {"--delete", "--reset-source", "--wipe-remote"} & set(cmds[0])
+
+
+def test_reset_of_both_kinds_runs_the_reset_then_the_full_check(
+        ed, host, monkeypatch, shown, tmp_path):
+    runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 0, 1)
+    _yes(ed, monkeypatch)
+    ed.MappingEditor.on_reset_mapping(host)
+    [(cmds, _kind, n)] = runs
+    assert n == 2 and len(cmds) == 2
+    assert cmds[0][cmds[0].index("--reset-source") + 1] == "/h/Docs"
+    assert "--twoway-full-check" not in cmds[0] and "/h/Share" not in cmds[0]
+    assert "--twoway-full-check" in cmds[1] and "--delete" not in cmds[1]
+    assert cmds[1][-2:] == ["--only-source", "/h/Share"]
+
+
+def _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, mappings):
+    """A saved source file holding `mappings`, a picked destination file holding
+    `dest_doc`, the first mapping selected, every dialog answered yes."""
+    src, dest = tmp_path / "src.json", tmp_path / "dest.json"
+    src.write_text(json.dumps({"mappings": [m for m in mappings if m.get("direction") != "twoway"],
+                               "sync_mappings": [m for m in mappings if m.get("direction") == "twoway"]}),
+                   encoding="utf-8")
+    dest.write_text(json.dumps(dest_doc), encoding="utf-8")
+    host.config_path = str(src)
     host.dirty = False
-    host.sync_process = None
-    host.mappings = [_tw("/h/Share", "/my-files")]
+    host.mappings = mappings
     _selection(host, 0)
-    monkeypatch.setattr(ed, "DEFAULT_ENGINE", __file__)
+    host._pass_running_warn = lambda: False
+    monkeypatch.setattr(ed, "pick_move_target", lambda *a, **k: str(dest))
+    monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: True)
+    monkeypatch.setattr(ed, "dlg_info", lambda *a, **k: None)
+    return src, dest
+
+
+def _read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_move_writes_a_two_way_mapping_into_the_targets_sync_mappings(
+        ed, host, monkeypatch, shown, tmp_path):
+    kept = _tw("/h/Photos", "/my-files/P")
+    here = _tw("/h/Share", "/my-files/Share", conflict_mode="keep_both")
+    there = _m("/h/Other", "/my-files/O")
+    src, dest = _ready_to_move(host, monkeypatch, ed, tmp_path,
+                               {"mappings": [there]}, [here, kept])
+    ed.MappingEditor.on_move_mapping(host)
+    assert shown == []
+    moved = _read(dest)
+    assert moved["mappings"] == [there]
+    assert moved["sync_mappings"] == [here] and moved["sync_mappings"][0]["direction"] == "twoway"
+    left = _read(src)
+    assert left["sync_mappings"] == [kept] and not left.get("mappings")
+    assert host.mappings == [kept]
+
+
+def test_move_appends_to_the_targets_existing_two_way_mappings(
+        ed, host, monkeypatch, shown, tmp_path):
+    existing = _tw("/h/Other", "/my-files/Other")
+    here = _tw("/h/Share", "/my-files/Share")
+    _src, dest = _ready_to_move(host, monkeypatch, ed, tmp_path,
+                                {"mappings": [], "sync_mappings": [existing]}, [here])
+    ed.MappingEditor.on_move_mapping(host)
+    assert shown == []
+    assert _read(dest)["sync_mappings"] == [existing, here]
+
+
+@pytest.mark.parametrize("dest_doc", [
+    {"mappings": [_m("/h/Up", "/my-files/Share")]},
+    {"mappings": [_m("/h/Up", "/my-files/Share/Sub")]},
+    {"sync_mappings": [_tw("/h/Elsewhere", "/my-files/Share")]},
+    {"sync_mappings": [_tw("/h/Share/inner", "/my-files/X")]},
+], ids=["upload-same-folder", "upload-nested", "two-way-same-folder", "two-way-nested-source"])
+def test_move_is_refused_when_the_target_has_a_conflicting_mapping(
+        ed, host, monkeypatch, shown, tmp_path, dest_doc):
+    here = _tw("/h/Share", "/my-files/Share")
+    src, dest = _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, [here])
+    before = (src.read_text(encoding="utf-8"), dest.read_text(encoding="utf-8"))
+    ed.MappingEditor.on_move_mapping(host)
+    assert len(shown) == 1 and "⛔" in shown[0]
+    assert (src.read_text(encoding="utf-8"), dest.read_text(encoding="utf-8")) == before
+    assert host.mappings == [here]
+
+
+def test_move_is_refused_by_a_conflict_in_another_file_in_service(
+        ed, host, monkeypatch, shown, tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"mappings": [_m("/h/Up", "/my-files/Share")]}), encoding="utf-8")
+    here = _tw("/h/Share", "/my-files/Share")
+    src, dest = _ready_to_move(host, monkeypatch, ed, tmp_path, {"mappings": []}, [here])
+    running = [str(src), str(dest), str(other)]
+    monkeypatch.setattr(ed, "running_mappings_files", lambda: running)
+    monkeypatch.setattr(ed, "file_in_service", lambda path, run: path == str(dest))
+    ed.MappingEditor.on_move_mapping(host)
+    assert len(shown) == 1 and "⛔" in shown[0] and "other.json" in shown[0]
+    assert not _read(dest).get("sync_mappings")
+
+
+def test_priming_a_selected_two_way_mapping_runs_the_full_check(
+        ed, host, monkeypatch, shown, tmp_path):
+    runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 1)
+    _yes(ed, monkeypatch)
     ed.MappingEditor.on_prime_cache(host)
-    assert len(shown) == 1 and shown[0].startswith("⚠")
+    assert shown == []
+    [(cmds, kind, n)] = runs
+    assert kind == "prime" and n == 1
+    assert cmds == [["python3", __file__, host.config_path, "-v",
+                     "--accept-account-change", "--twoway-full-check",
+                     "--only-source", "/h/Share"]]
+    assert "--delete" not in cmds[0]
+
+
+def test_priming_everything_primes_the_uploads_and_checks_the_two_way_ones(
+        ed, host, monkeypatch, shown, tmp_path):
+    runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO])
+    _yes(ed, monkeypatch)
+    ed.MappingEditor.on_prime_cache(host)
+    [(cmds, _kind, n)] = runs
+    assert n == 2 and len(cmds) == 2
+    assert "--delete" in cmds[0] and "--twoway-full-check" not in cmds[0]
+    assert cmds[0][-2:] == ["--only-source", "/h/Docs"]
+    assert "--twoway-full-check" in cmds[1] and "--delete" not in cmds[1]
+    assert cmds[1][-2:] == ["--only-source", "/h/Share"]
 
 
 # ── Engine end to end, on the fake Drive ─────────────────────────────────────

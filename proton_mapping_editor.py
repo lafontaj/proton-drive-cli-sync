@@ -1262,6 +1262,37 @@ def cross_file_sync_lines(found):
     return lines
 
 
+def twoway_move_conflicts(mapping, dest, leaving=None, running=None):
+    """Lignes ⛔ des relations qui interdisent de mettre le mapping deux sens
+    `mapping` dans le fichier `dest` : les six de sync_mapping_conflicts contre
+    les "mappings" et "sync_mappings" de `dest`, puis les mêmes contre les
+    AUTRES fichiers en service si `dest` l'est. `leaving` est le fichier que le
+    mapping quitte : il y est encore, et ne compte pas contre lui-même."""
+    f = os.path.basename(dest)
+    src = mapping.get("source", "?")
+    doc = read_mappings_document(dest)
+    upload = doc[0] if doc else []
+    there = runnable_sync_mappings(read_sync_mappings(dest))
+    lines = []
+    hit = sync_mapping_conflicts([mapping] + there, upload).get(0)
+    if hit:
+        reason, other, detail = hit
+        lines.append("⛔ " + twoway_relation_text(
+            src, other.get("source", "?") + " (" + f + ")", reason, detail))
+    if running is None:
+        running = running_mappings_files()
+    if file_in_service(dest, running):
+        left = os.path.realpath(leaving) if leaving else None
+        running = [None if p and os.path.realpath(p) == left else p
+                   for p in running]
+        for here, other_file, theirs, reason, detail, _tw in cross_file_sync_conflicts(
+                dest, [mapping], running):
+            lines.append("⛔ " + twoway_relation_text(
+                here, theirs + " (" + os.path.basename(other_file) + ")",
+                reason, detail))
+    return lines
+
+
 def confirm_cross_file_install(parent, path, other_service):
     """Avant d'installer `path` pour un service : si l'AUTRE service tourne sur
     un fichier différent et que des mappings des deux arrivent sur Proton dans
@@ -3819,12 +3850,7 @@ class MappingEditor(tk.Tk):
                 ok_text=_("Continue"), cancel_text=_("Cancel")):
                 return
         mapping = self.mappings[idx]
-        if sync_mode(mapping) == "twoway":
-            dlg_warning(self, _("⚠ A two-way mapping cannot be moved to another "
-                                "file: the move would turn it into an upload "
-                                "mapping. Recreate it there instead."),
-                        title=_("Move mapping"))
-            return
+        two_way = sync_mode(mapping) == "twoway"
 
         # Choisir le fichier destination (existant ou nouveau) — SANS message
         # d'écrasement (on ajoute au fichier, on ne le remplace pas).
@@ -3874,7 +3900,20 @@ class MappingEditor(tk.Tk):
                     _raw.get("mappings", []) if isinstance(_raw, dict) else [])
             except (OSError, ValueError):
                 dst_maps = []
-        clash = first_arrival_conflict(mapping, dst_maps)
+        if two_way:
+            # Deux sens : les six relations de sync_mapping_conflicts contre
+            # TOUT le fichier destination, puis contre les autres fichiers en
+            # service ; le mapping y est écrit sous "sync_mappings".
+            lines = twoway_move_conflicts(mapping, dest, leaving=self.config_path)
+            if lines:
+                dlg_warning(self, "\n\n".join(lines) + "\n\n" + _(
+                    "Nothing was moved. Change the folder of one of them first."),
+                    title=_("Two-way mappings in conflict"))
+                self.status.set(_("Move cancelled."))
+                return
+            clash = None
+        else:
+            clash = first_arrival_conflict(mapping, dst_maps)
         if clash is not None:
             other, _kind, mine, theirs = clash
             dlg_warning(self, _(
@@ -3895,7 +3934,7 @@ class MappingEditor(tk.Tk):
             running = running_mappings_files()
             found = (cross_file_conflicts(dest, [mapping], self.global_exclusions,
                                           running)
-                     if file_in_service(dest, running) else [])
+                     if file_in_service(dest, running) and not two_way else [])
         except Exception:
             found = []
         if found:
@@ -3972,11 +4011,20 @@ class MappingEditor(tk.Tk):
                 copy_excl = True
 
         # Confirmation.
-        if not dlg_confirm(self, _("Move this mapping to “{f}”?\n\n  • {s}\n\nIts cache "
-            "(priming) is moved too, so it stays ready — no re-priming needed as long "
-            "as the Proton destination is unchanged.\n\nAfterwards, reinstall/restart "
-            "the background services of BOTH files (⚡ Real-time…, ⏰ Schedule…) so "
-            "they follow the change.").format(
+        if two_way:
+            confirm_text = _("Move this two-way mapping to “{f}”?\n\n  • {s}\n\nIt "
+                "stays two-way there. Its sync state is kept per mappings file, so "
+                "its first pass in the new file starts from a full check of "
+                "Proton.\n\nAfterwards, reinstall/restart the background services "
+                "of BOTH files (⚡ Real-time…, ⏰ Schedule…) so they follow the "
+                "change.")
+        else:
+            confirm_text = _("Move this mapping to “{f}”?\n\n  • {s}\n\nIts cache "
+                "(priming) is moved too, so it stays ready — no re-priming needed as long "
+                "as the Proton destination is unchanged.\n\nAfterwards, reinstall/restart "
+                "the background services of BOTH files (⚡ Real-time…, ⏰ Schedule…) so "
+                "they follow the change.")
+        if not dlg_confirm(self, confirm_text.format(
             f=os.path.basename(dest), s=mapping.get("source", "")),
             title=_("Move mapping"), kind="question",
             ok_text=_("Move"), cancel_text=_("Cancel")):
@@ -4134,7 +4182,16 @@ class MappingEditor(tk.Tk):
         if copy_excl and src_excl is not None:
             dst_map["exclusions"] = {"names": list(src_excl.get("names", [])),
                                      "patterns": list(src_excl.get("patterns", []))}
-        dst_map["mappings"].append(mapping)
+        if sync_mode(mapping) == "twoway":
+            # Deux sens : sous "sync_mappings", jamais sous "mappings" (le moteur
+            # y lancerait un envoi).
+            kept = dst_map.get("sync_mappings", [])
+            if not isinstance(kept, list):
+                raise ValueError(_("“sync_mappings” in the destination file is "
+                                   "not a list."))
+            dst_map["sync_mappings"] = kept + [mapping]
+        else:
+            dst_map["mappings"].append(mapping)
         tmp = dest + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(dst_map, f, ensure_ascii=False, indent=2)
@@ -4149,8 +4206,10 @@ class MappingEditor(tk.Tk):
 
         # 2) Déplacer le sous-arbre de cache (seulement si A a un cache et que le
         #    mapping est un dossier — un 'file' ou un mapping jamais amorcé n'a
-        #    rien à transférer).
-        if mapping.get("type") != "folder":
+        #    rien à transférer). Un mapping deux sens n'a pas de cache d'envoi :
+        #    son état est par fichier de mappings (premier passage = parcours
+        #    complet).
+        if mapping.get("type") != "folder" or sync_mode(mapping) == "twoway":
             return
         src_cache_path = self._cache_path_for(self.config_path)
         src_cache = self._read_cache_file(src_cache_path)
@@ -6101,20 +6160,18 @@ class MappingEditor(tk.Tk):
                 chosen = list(self.mappings)
         else:
             chosen = list(self.mappings)
-        # Le moteur n'amorce pas un mapping deux sens (il se lance avec
-        # --twoway-full-check) : refusé s'il est choisi, ignoré dans « tous ».
-        if sel and any(sync_mode(m) == "twoway" for m in chosen):
-            dlg_warning(self, _("⚠ A two-way mapping is not primed: it is "
-                                "synced both ways and has no upload cache. "
-                                "Unselect it."), title=_("Prime cache"))
-            return
-        chosen = [m for m in chosen if sync_mode(m) == "upload"]
-        sources = [m["source"] for m in chosen if m.get("source")]
-        if not sources:
+        # Un mapping deux sens n'a pas de cache d'envoi : son équivalent de
+        # l'amorçage est le parcours complet (--twoway-full-check), lancé à part.
+        sources = [m["source"] for m in chosen
+                   if m.get("source") and sync_mode(m) == "upload"]
+        twoway_sources = [m["source"] for m in chosen
+                          if m.get("source") and sync_mode(m) == "twoway"]
+        if not (sources or twoway_sources):
             dlg_info(self, _("No mapping to prime."), title=_("Nothing to do"))
             return
-        scope = (_("all {n} mapping(s)").format(n=len(sources)) if not sel
-                 else _("{n} selected mapping(s)").format(n=len(sources)))
+        n_all = len(sources) + len(twoway_sources)
+        scope = (_("all {n} mapping(s)").format(n=n_all) if not sel
+                 else _("{n} selected mapping(s)").format(n=n_all))
 
         # Amorçage piloté PAR LA CONFIG DE CHAQUE MAPPING — plus aucune option
         # dans ce dialogue. Le moteur reçoit --delete globalement, mais l'applique
@@ -6126,7 +6183,11 @@ class MappingEditor(tk.Tk):
         # Le delete_mode est lui aussi lu par mapping. Pas besoin de regrouper en
         # lots : un unique passage --delete réalise nativement le comportement
         # « chaque mapping avec ses options ».
-        names = "\n  • ".join(os.path.basename(s) for s in sources)
+        names = "\n  • ".join(os.path.basename(s) for s in sources + twoway_sources)
+        twoway_note = ("\n\n" + _("Two-way mappings are not primed: they get a "
+                       "full check instead, which lists Proton again and "
+                       "reconciles both sides without deleting anything.")
+                       if twoway_sources else "")
         if not dlg_confirm(
             self,
             _("This is a REAL pass, not a test — the Test (dry-run) option "
@@ -6140,7 +6201,7 @@ class MappingEditor(tk.Tk):
               "The real-time consumer and the scheduled timer are paused during "
               "priming and restored afterwards. This can take a while on large "
               "folders (it is interruptible and resumes where it left off).\n\n"
-              "Start priming?").format(scope=scope, names=names),
+              "Start priming?").format(scope=scope, names=names) + twoway_note,
             title=_("Prime cache"), kind="question",
             ok_text=_("Start priming"), cancel_text=_("Cancel")):
             self.status.set(_("Priming cancelled."))
@@ -6153,7 +6214,8 @@ class MappingEditor(tk.Tk):
         self._prime_current = ""
         self._progress_kind = "prime"
         self._prime_running = True
-        t = threading.Thread(target=self._prime_thread, args=(sources,), daemon=True)
+        t = threading.Thread(target=self._prime_thread,
+                             args=(sources, twoway_sources), daemon=True)
         t.start()
         self._prime_tick()
 
@@ -6193,17 +6255,22 @@ class MappingEditor(tk.Tk):
             dlg_info(self, _("Select the mapping(s) to reset in the list first."),
                      title=_("No selection"))
             return
-        if any(sync_mode(m) == "twoway" for m in chosen):
-            dlg_warning(self, _("⚠ A two-way mapping cannot be reset or wiped: "
-                                "its Proton side holds files that exist only "
-                                "there. Unselect it."), title=_("Reset"))
-            return
-        sources = [m["source"] for m in chosen if m.get("source")]
-        if not sources:
+        # Deux sens : pas de cache à purger ; l'équivalent est le parcours
+        # complet (--twoway-full-check), qui ne supprime rien.
+        sources = [m["source"] for m in chosen
+                   if m.get("source") and sync_mode(m) == "upload"]
+        twoway_sources = [m["source"] for m in chosen
+                          if m.get("source") and sync_mode(m) == "twoway"]
+        if not (sources or twoway_sources):
             dlg_info(self, _("No mapping to reset."), title=_("Nothing to do"))
             return
 
-        names = "\n  • ".join(os.path.basename(s.rstrip("/")) for s in sources)
+        names = "\n  • ".join(os.path.basename(s.rstrip("/"))
+                              for s in sources + twoway_sources)
+        twoway_note = ("\n\n" + _("Two-way mappings are not purged: they get a "
+                       "full check instead, which lists Proton again and "
+                       "reconciles both sides without deleting anything.")
+                       if twoway_sources else "")
         ok, wipe = dlg_confirm_checkbox(
             self,
             _("Reset {n} selected mapping(s):\n  • {names}\n\n"
@@ -6220,12 +6287,22 @@ class MappingEditor(tk.Tk):
               "Real-time consumer and the scheduled timer are paused during the "
               "reset and restored afterwards. It is interruptible: to resume, just "
               "press Reset again (idempotent).\n\n"
-              "Start reset?").format(n=len(sources), names=names),
+              "Start reset?").format(n=len(sources) + len(twoway_sources),
+                                     names=names) + twoway_note,
             checkbox_text=_("Also empty the remote folder (→ Proton trash)"),
             title=_("Reset mapping"), kind="warning",
             ok_text=_("Start reset"), cancel_text=_("Cancel"),
             checkbox_default=False)
         if not ok:
+            self.status.set(_("Reset cancelled."))
+            return
+        # Le côté Proton d'un mapping deux sens peut tenir des fichiers qui
+        # n'existent nulle part ailleurs : jamais vidé.
+        if wipe and twoway_sources:
+            dlg_warning(self, _("⚠ A two-way mapping cannot be wiped: its "
+                                "Proton side can hold files that exist "
+                                "nowhere else. Untick “Also empty the remote "
+                                "folder”, or unselect it."), title=_("Reset"))
             self.status.set(_("Reset cancelled."))
             return
 
@@ -6266,7 +6343,8 @@ class MappingEditor(tk.Tk):
         self._prime_current = ""
         self._progress_kind = "reset"
         self._prime_running = True
-        t = threading.Thread(target=self._reset_thread, args=(sources, wipe), daemon=True)
+        t = threading.Thread(target=self._reset_thread,
+                             args=(sources, wipe, twoway_sources), daemon=True)
         t.start()
         self._prime_tick()
 
@@ -6333,7 +6411,17 @@ class MappingEditor(tk.Tk):
             .format(n=len(chemins), list=liste),
             title=_("Folders that could not be read"))
 
-    def _prime_thread(self, sources):
+    def _twoway_full_check_cmd(self, sources):
+        """Commande du parcours complet des mappings deux sens `sources` : il
+        relit Proton et réconcilie les deux côtés. Sans --delete : rien n'est
+        supprimé."""
+        cmd = ["python3", DEFAULT_ENGINE, self.config_path, "-v",
+               "--accept-account-change", "--twoway-full-check"]
+        for s in sources:
+            cmd += ["--only-source", s]
+        return cmd
+
+    def _prime_thread(self, sources, twoway_sources=()):
         """Enveloppe : construit la commande d'amorçage puis délègue à
         l'orchestration commune.
 
@@ -6351,9 +6439,12 @@ class MappingEditor(tk.Tk):
                "--accept-account-change"]
         for s in sources:
             cmd += ["--only-source", s]
-        self._orchestrated_run(cmd, "prime", len(sources))
+        cmds = [cmd] if sources else []
+        if twoway_sources:
+            cmds.append(self._twoway_full_check_cmd(twoway_sources))
+        self._orchestrated_run(cmds, "prime", len(sources) + len(twoway_sources))
 
-    def _reset_thread(self, sources, wipe):
+    def _reset_thread(self, sources, wipe, twoway_sources=()):
         """Enveloppe : construit la commande de réinitialisation (--reset-source,
         + --wipe-remote si demandé) puis délègue à l'orchestration commune. Le
         moteur force lui-même --delete pour armer le cache (delete_synced)."""
@@ -6363,16 +6454,21 @@ class MappingEditor(tk.Tk):
             cmd += ["--reset-source", s]
         if wipe:
             cmd.append("--wipe-remote")
-        self._orchestrated_run(cmd, "reset", len(sources))
+        cmds = [cmd] if sources else []
+        if twoway_sources:
+            cmds.append(self._twoway_full_check_cmd(twoway_sources))
+        self._orchestrated_run(cmds, "reset", len(sources) + len(twoway_sources))
 
-    def _orchestrated_run(self, cmd, kind, n_sources):
+    def _orchestrated_run(self, cmds, kind, n_sources):
         """Cœur COMMUN à l'amorçage (kind='prime') et à la réinitialisation
         (kind='reset') : vérif de la session Proton, arrêt du SEUL consommateur
         (le watcher reste actif), pause du timer, exécution du moteur avec
         affichage épuré/brut + progression, puis redémarrage du consommateur et du
-        timer, et bilan X/Y prêts pour le temps réel. `cmd` est déjà construite ;
-        les deux appelants ne diffèrent que par leurs drapeaux. On ne duplique pas
-        cette orchestration — les deux passages la partagent."""
+        timer, et bilan X/Y prêts pour le temps réel. `cmds` : commandes déjà
+        construites, lancées l'une après l'autre (envois, puis parcours complet
+        des mappings deux sens, qui ne partage pas --delete) ; le code rendu est
+        le premier non nul. Les deux appelants ne diffèrent que par leurs
+        drapeaux. On ne duplique pas cette orchestration — les deux passages la partagent."""
         is_reset = (kind == "reset")
         if is_reset:
             header       = _("Resetting the mapping(s)")
@@ -6468,46 +6564,50 @@ class MappingEditor(tk.Tk):
             self._prime_unreadable = []
 
             with open(log_path, "w", encoding="utf-8") as logf:
-                self.sync_process = subprocess.Popen(
-                    cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1)
-                for line in self.sync_process.stdout:
-                    if "[account-changed]" in line and "→" not in line:
-                        self._ui(lambda: self.status.set(
-                            _("Proton account changed — prime the cache (or "
-                              "reset the mappings) to rebuild on the new "
-                              "account.")))
-                    if "[auth-failed]" in line:
-                        self._auth_failed_seen = True
-                    # Le moteur sort en code 5 quand le passage se termine avec des échecs :
-                    # c'est VOULU (il journalise et poursuit, jamais d'interruption
-                    # d'un passage sans écran). Mais annoncer « code 0 » au GUI se
-                    # lit comme une réussite — constaté le 1er septembre : 4 archives
-                    # refusées par le serveur, dossier non mis en cache, et pourtant
-                    # « Amorçage terminé (code 0) ». On repère donc le tag STABLE que
-                    # le moteur émet quand des fichiers restent en échec (jamais le
-                    # texte traduit — même principe que [auth-failed]).
-                    if "[upload-failed]" in line:
-                        self._prime_failures_seen = True
-                    # Dossier local impossible à lister. Le moteur écrit
-                    # l'étiquette et le chemin SEULS sur leur ligne (la raison
-                    # traduite vient sur la suivante) : tout ce qui suit
-                    # l'étiquette est donc le chemin, sans avoir à le découper
-                    # dans une phrase traduite. Même principe que [upload-failed].
-                    _i = line.find("[unreadable] ")
-                    if _i >= 0:
-                        _chemin = line[_i + len("[unreadable] "):].strip()
-                        if _chemin and _chemin not in self._prime_unreadable:
-                            self._prime_unreadable.append(_chemin)
-                    self._feed_output(line)          # affichage (brut ou épuré)
-                    # Lignes @@ non écrites au log (protocole interne, cf. B9/site 1).
-                    if not line.startswith("@@"):
-                        logf.write(line); logf.flush()   # log disque : sortie complète
-                    # Extraire un chemin pour la barre de progression (dossier courant).
-                    self._prime_current = self._extract_path(line) or self._prime_current
-                self._flush_pending_output()
-                self.sync_process.wait()
-            code = self.sync_process.returncode
+                code = 0
+                for cmd in cmds:
+                    if getattr(self, "_stop_requested", False):
+                        break
+                    self.sync_process = subprocess.Popen(
+                        cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, bufsize=1)
+                    for line in self.sync_process.stdout:
+                        if "[account-changed]" in line and "→" not in line:
+                            self._ui(lambda: self.status.set(
+                                _("Proton account changed — prime the cache (or "
+                                  "reset the mappings) to rebuild on the new "
+                                  "account.")))
+                        if "[auth-failed]" in line:
+                            self._auth_failed_seen = True
+                        # Le moteur sort en code 5 quand le passage se termine avec des échecs :
+                        # c'est VOULU (il journalise et poursuit, jamais d'interruption
+                        # d'un passage sans écran). Mais annoncer « code 0 » au GUI se
+                        # lit comme une réussite — constaté le 1er septembre : 4 archives
+                        # refusées par le serveur, dossier non mis en cache, et pourtant
+                        # « Amorçage terminé (code 0) ». On repère donc le tag STABLE que
+                        # le moteur émet quand des fichiers restent en échec (jamais le
+                        # texte traduit — même principe que [auth-failed]).
+                        if "[upload-failed]" in line:
+                            self._prime_failures_seen = True
+                        # Dossier local impossible à lister. Le moteur écrit
+                        # l'étiquette et le chemin SEULS sur leur ligne (la raison
+                        # traduite vient sur la suivante) : tout ce qui suit
+                        # l'étiquette est donc le chemin, sans avoir à le découper
+                        # dans une phrase traduite. Même principe que [upload-failed].
+                        _i = line.find("[unreadable] ")
+                        if _i >= 0:
+                            _chemin = line[_i + len("[unreadable] "):].strip()
+                            if _chemin and _chemin not in self._prime_unreadable:
+                                self._prime_unreadable.append(_chemin)
+                        self._feed_output(line)          # affichage (brut ou épuré)
+                        # Lignes @@ non écrites au log (protocole interne, cf. B9/site 1).
+                        if not line.startswith("@@"):
+                            logf.write(line); logf.flush()   # log disque : sortie complète
+                        # Extraire un chemin pour la barre de progression (dossier courant).
+                        self._prime_current = self._extract_path(line) or self._prime_current
+                    self._flush_pending_output()
+                    self.sync_process.wait()
+                    code = code or self.sync_process.returncode
             _echecs = getattr(self, "_prime_failures_seen", False) or code == 5
             if code == 5:
                 _banner = (_("Reset finished with failures (code 5)") if is_reset
