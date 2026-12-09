@@ -23,7 +23,7 @@ REMOTE = "/my-files/Backups"
 def write_mappings(write_mappings):
     def _write(twoway, exclusions=None):
         return write_mappings([], exclusions=exclusions,
-                              sync_mappings=[dict(m, direction="twoway")
+                              sync_mappings=[dict({"source_kind": "local"}, **m, direction="twoway")
                                              for m in twoway])
     return _write
 

@@ -428,6 +428,8 @@ def test_a_lost_mount_scans_nothing_and_does_not_acknowledge(
     start, runs = len(fake_drive.calls()), probe.count()
     result = _events(engine, cfg)
     assert "mount check failed" in result.stdout
+    assert "read again on the next pass" in result.stdout
+    assert result.returncode != 0
     assert _listed(fake_drive, start) == []
     assert _transfers(fake_drive, start) == []
     assert not (src / "Docs" / "sub" / "new.txt").exists()

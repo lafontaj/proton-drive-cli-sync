@@ -52,7 +52,7 @@ def write_mappings(write_mappings):
     """Entries go to sync_mappings; one_way entries stay in mappings."""
     def _write(twoway, one_way=None, exclusions=None):
         return write_mappings(one_way or [], exclusions=exclusions,
-                              sync_mappings=[dict(m, direction="twoway")
+                              sync_mappings=[dict({"source_kind": "local"}, **m, direction="twoway")
                                              for m in twoway])
     return _write
 

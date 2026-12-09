@@ -40,7 +40,8 @@ def test_folder_deleted_on_proton_stays_deleted(fake_drive, local_tree,
     src = local_tree({"Docs/sub/b.txt": (b"BBBB", 1_000_000_000),
                       "Docs/a.txt": (b"A", 1_000_000_000)})
     cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups",
-                                   direction="twoway", allow_delete=True)])
+                                   direction="twoway", allow_delete=True,
+                                   source_kind="local")])
     assert engine(cfg).returncode == 0
 
     sub = remote_state.normalize("/my-files/Backups/Docs/sub")
@@ -63,7 +64,8 @@ def test_file_renamed_on_proton_is_renamed_here(fake_drive, local_tree,
                                                 write_mappings, engine):
     src = local_tree({"Docs/a.txt": (b"AAAA", 1_000_000_000)})
     cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups",
-                                   direction="twoway", allow_delete=True)])
+                                   direction="twoway", allow_delete=True,
+                                   source_kind="local")])
     assert engine(cfg).returncode == 0
     # The second pass lists the folder and records the node ids.
     assert engine(cfg).returncode == 0

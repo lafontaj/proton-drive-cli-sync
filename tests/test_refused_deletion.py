@@ -9,13 +9,18 @@ def test_a_refused_deletion_is_not_turned_into_a_restore(
     src = local_tree({"Docs/a.txt": (b"A", 1_000_000_000)})
     mapping = {"type": "folder", "source": str(src / "Docs"),
                "dest_parent": "/my-files/E", "direction": "twoway",
-               "allow_delete": True}
+               "allow_delete": True, "source_kind": "local"}
     cfg = write_mappings([], sync_mappings=[mapping])
     assert engine(cfg).returncode == 0
     os.remove(src / "Docs" / "a.txt")
-    refused = engine(cfg, "--delete")      # no source_kind: the guard refuses
-    assert "[delete-guard]" in refused.stdout, refused.stdout
     data = json.loads(open(cfg).read())
+    del data["sync_mappings"][0]["source_kind"]
+    open(cfg, "w").write(json.dumps(data))
+    refused = engine(cfg, "--delete")      # no source_kind: nothing runs
+    assert refused.returncode != 0, refused.stdout
+    assert "is not declared" in refused.stdout, refused.stdout
+    assert not fake_drive.trashed("/my-files/E/Docs/a.txt")
+    assert not (src / "Docs" / "a.txt").exists()
     data["sync_mappings"][0]["source_kind"] = "local"
     open(cfg, "w").write(json.dumps(data))
     allowed = engine(cfg, "--delete")

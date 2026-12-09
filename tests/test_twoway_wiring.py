@@ -15,6 +15,7 @@ def _m(source, dest, **extra):
 
 
 def _tw(source, dest, **extra):
+    extra.setdefault("source_kind", "local")
     return _m(source, dest, direction="twoway", **extra)
 
 
@@ -175,7 +176,7 @@ def test_upload_mapping_overlapping_a_two_way_does_not_trash(
               "source_kind": "local"}
     two_way = {"type": "folder", "source": str(src / "Docs"),
                "dest_parent": "/my-files/Backups", "direction": "twoway",
-               "allow_delete": True}
+               "allow_delete": True, "source_kind": "local"}
     cfg = write_mappings([upload], sync_mappings=[two_way])
     assert engine(cfg).returncode == 0
     # A file added on Proton from another device.
@@ -218,7 +219,8 @@ def test_downloaded_file_keeps_the_proton_modification_time(
         fake_drive, local_tree, write_mappings, engine):
     src = local_tree({"Docs/a.txt": (b"A", 1_000_000_000)})
     mapping = {"type": "folder", "source": str(src / "Docs"),
-               "dest_parent": "/my-files/E", "direction": "twoway"}
+               "dest_parent": "/my-files/E", "direction": "twoway",
+               "source_kind": "local"}
     cfg = write_mappings([], sync_mappings=[mapping])
     assert engine(cfg).returncode == 0
     fake_drive.seed_file("/my-files/E/Docs/b.txt", b"B", mtime=1_500_000_000)
@@ -231,7 +233,8 @@ def test_download_without_a_digest_is_quiet_on_the_next_pass(
         fake_drive, local_tree, write_mappings, engine):
     src = local_tree({"Docs/a.txt": (b"A", 1_000_000_000)})
     mapping = {"type": "folder", "source": str(src / "Docs"),
-               "dest_parent": "/my-files/E", "direction": "twoway"}
+               "dest_parent": "/my-files/E", "direction": "twoway",
+               "source_kind": "local"}
     cfg = write_mappings([], sync_mappings=[mapping])
     assert engine(cfg).returncode == 0
     fake_drive.seed_file("/my-files/E/Docs/b.txt", b"B",

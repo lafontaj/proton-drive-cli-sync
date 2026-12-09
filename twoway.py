@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.5.2"
+__version__ = "1.5.3"
 
 import os
 import posixpath
@@ -82,6 +82,13 @@ def sync_mapping(mapping, config_path, cache, exclusions, dry_run=False,
     a list kept from an earlier pass: a scoped pass looks at them too.
     """
     source = mapping.get("source") or ""
+    # The mount is checked before anything is read or written, whichever way
+    # the pass goes: a full listing downloads as much as a scoped pass does.
+    guard_root = (os.path.dirname(source) if mapping.get("type") == "file"
+                  else source)
+    if not _source_checked(mapping, guard_root, scoped=changes is not None,
+                           verbose=verbose):
+        return False
     if mapping.get("type") == "file":
         ctx = _context(mapping, config_path, cache, exclusions, dry_run,
                        verbose, allow_mass_delete, source_root=os.path.dirname(source),
@@ -235,19 +242,42 @@ def _note_waiting(ctx, remote_folder):
     ctx.report.setdefault("waiting_folders", set()).add(rel)
 
 
+def _source_checked(mapping, guard_root, scoped, verbose=False):
+    """True when the mapping's source may be read and written.
+
+    A two-way mapping downloads into its source, deletions or not: if an NFS
+    share is not mounted, a download would land on the local disk under the
+    empty mount point. So the source type must be declared and, for NFS, the
+    mount must be alive. When it is not, nothing is read or changed, the
+    mapping counts as a missing source (the pass ends with failures) and one
+    line says why. ``scoped``: a pass started by events, which are then read
+    again on the next pass."""
+    source = mapping.get("source") or ""
+    if mapping.get("source_kind") not in ("nfs", "local"):
+        text = _("The source type (NFS or local) of {s} is not declared, so "
+                 "its mount cannot be checked and nothing was synced. Open the "
+                 "mapping in the editor, confirm the source type and save it."
+                 ).format(s=source)
+    else:
+        ok, reason = _ps._delete_guard_ok(guard_root, mapping.get("source_kind"),
+                                          verbose=verbose)
+        if ok:
+            return True
+        text = _("The mount check failed for {s}, so nothing was read or "
+                 "changed: {r}").format(s=source, r=reason)
+    if scoped:
+        text += " " + _("The events will be read again on the next pass.")
+    print("  ⚠  " + text)
+    _ps._RUN.add("sources_missing")
+    return False
+
+
 def _sync_changes(ctx, source, dest_parent, changes, events_read,
                   extra_folders=None):
     """A pass limited to the folders ``changes`` and the local tree point at.
 
-    A lost mount stops it before any scan: the caller then does not
-    acknowledge the events."""
-    ok, reason = ctx.opts["delete_guard"]()
-    if not ok:
-        ctx.opts["mount_lost"] = True
-        print("  ⚠  [events] " + _(
-            "The mount check failed, so nothing was scanned or changed and the "
-            "events will be read again: {r}").format(r=reason))
-        return False
+    The mount was checked by ``sync_mapping`` before this pass: when it fails
+    the pass does not run and the caller does not acknowledge the events."""
     remote_root = _remote_folder(source, dest_parent, ctx)
     ctx.scoped = True
     _apply_moves(ctx, remote_root,
