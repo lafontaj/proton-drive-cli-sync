@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.34.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.34.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -7963,6 +7963,13 @@ def _raise_to_front(app):
 
 
 def main():
+    # Couper IBus AVANT de créer la fenêtre : Tk ouvre son contexte de saisie
+    # (XCreateIC) en attendant la réponse d'IBus, et un IBus en mauvais état
+    # gèle la fenêtre entière — ni dessin, ni clic, ni fermeture (constaté le
+    # 26 nov. 2026, pile figée dans _XimRead). La variable ne vaut que pour ce
+    # processus et ceux qu'il lance ; on ne la touche que si elle désigne IBus.
+    if "ibus" in os.environ.get("XMODIFIERS", ""):
+        os.environ["XMODIFIERS"] = "@im=none"
     config_path = sys.argv[1] if len(sys.argv) > 1 else None
     # Instance unique : si une fenêtre est déjà ouverte, on lui demande de
     # remonter au premier plan et on sort (Option X : pas de 2e fenêtre ; le
