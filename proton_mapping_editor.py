@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.35.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.35.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -3033,7 +3033,7 @@ class MappingEditor(tk.Tk):
                         ).pack(side="left", padx=(0, 10))
         twoway_radio = ttk.Radiobutton(
             sync_row, variable=sync_var, value="twoway", text=_("Two-way"),
-            command=lambda: toggle_delete(probe=False))
+            command=lambda: toggle_delete())
         twoway_radio.pack(side="left", padx=(0, 10))
         if m_type != "folder":
             twoway_radio.configure(state="disabled")
@@ -3217,8 +3217,15 @@ class MappingEditor(tk.Tk):
                            "detect the type. If it is an unmounted NAS share, "
                            "mount it first."))
 
+        def kind_needed():
+            """Le type de source est exigé quand la suppression est permise, et
+            TOUJOURS en deux sens : le moteur télécharge dans la source, il doit
+            pouvoir vérifier son montage avant chaque passage."""
+            return allow_var.get() or sync_var.get() == "twoway"
+
         def toggle_delete(probe=True):
             state = "normal" if allow_var.get() else "disabled"
+            kind_state = "normal" if kind_needed() else "disabled"
             # Le moteur ignore le mode de suppression et « garder les exclus »
             # pour un mapping deux sens : grisés avec les autres. allow_delete
             # et le type de source restent disponibles.
@@ -3226,10 +3233,10 @@ class MappingEditor(tk.Tk):
                             else "disabled")
             # rb_perm retiré : le choix « définitif » n'est plus proposé.
             for w in (rb_nfs, rb_local):
-                w.config(state=state)
+                w.config(state=kind_state)
             for w in (rb_trash, keep_excluded_chk):
                 w.config(state=upload_state)
-            if allow_var.get():
+            if kind_needed():
                 # probe=False : appel venu d'une TRACE de frappe
                 # (apply_shared_lock suit dest_var/src_var à chaque caractère).
                 # detect_and_show() sonde le montage (mount_check ->
@@ -3245,10 +3252,10 @@ class MappingEditor(tk.Tk):
                 warn_lbl.config(text="")
 
         # Re-détecter si l'utilisateur change manuellement le type
-        srckind_var.trace_add("write", lambda *a: detect_and_show() if allow_var.get() else None)
+        srckind_var.trace_add("write", lambda *a: detect_and_show() if kind_needed() else None)
         # Re-détecter si la source est tapée à la main
         src_var.trace_add("write", lambda *a: None)  # évite le spam ; détection via Parcourir / focus-out
-        src_entry.bind("<FocusOut>", lambda e: detect_and_show() if allow_var.get() else None)
+        src_entry.bind("<FocusOut>", lambda e: detect_and_show() if kind_needed() else None)
 
         def apply_shared_lock(*_a):
             """Destination sous « Partagé avec moi » : comportement CONDITIONNÉ à
@@ -3486,6 +3493,19 @@ class MappingEditor(tk.Tk):
             # la mise à jour du CLI.
             if conf_var.get() == "revision":
                 new_m["conflict_mode"] = "revision"
+            # Type de source d'un mapping deux sens : exigé et écrit même sans
+            # suppression (voir kind_needed).
+            if two_way and not allow_var.get():
+                chosen_kind = srckind_var.get()
+                if chosen_kind not in ("nfs", "local"):
+                    dlg_warning(
+                        dlg,
+                        _("A two-way mapping downloads into its source, so its "
+                          "mount is checked before every pass: confirm the "
+                          "source type (NFS or local) before saving."),
+                        title=_("Source type required"))
+                    return
+                new_m["source_kind"] = chosen_kind
             # Réglages de suppression
             if allow_var.get():
                 chosen_kind = srckind_var.get()

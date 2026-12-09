@@ -313,11 +313,68 @@ def test_dialog_offers_the_mode_and_saves_two_way(ed, host, monkeypatch, shown):
         e = _entries(dlg)
         e[0].delete(0, "end"); e[0].insert(0, "/h/Share")
         _find(dlg, "Two-way").invoke()
+        _find(dlg, "Local (internal disk)").invoke()
         _find(dlg, "OK").invoke()
     _drive(ed, monkeypatch, steps)
     new = host._mapping_dialog("folder")
     assert new is not None and mk.sync_mode(new) == "twoway"
     assert new["direction"] == "twoway" and new["type"] == "folder"
+    assert new["source_kind"] == "local" and "allow_delete" not in new
+
+
+_ALLOW = "Allow this mapping to delete on Proton what was deleted locally"
+
+
+def test_two_way_offers_the_source_type_without_deletion(ed, host, monkeypatch, shown):
+    seen = {}
+
+    def steps(dlg):
+        assert "selected" not in _find(dlg, _ALLOW).state()
+        dlg.update()
+        seen["upload"] = str(_find(dlg, "Local (internal disk)").cget("state"))
+        _find(dlg, "Two-way").invoke()
+        dlg.update()
+        seen["twoway"] = str(_find(dlg, "Local (internal disk)").cget("state"))
+    _drive(ed, monkeypatch, steps)
+    host._mapping_dialog("folder")
+    assert seen == {"upload": "disabled", "twoway": "normal"}
+
+
+def test_two_way_without_a_source_type_is_not_saved(ed, host, monkeypatch, shown):
+    def steps(dlg):
+        e = _entries(dlg)
+        e[0].delete(0, "end"); e[0].insert(0, "/h/Share")
+        _find(dlg, "Two-way").invoke()
+        for w in _walk(dlg):        # whatever detection preselected
+            if (w.winfo_class() == "TRadiobutton"
+                    and str(w.cget("text")) == "Local (internal disk)"):
+                dlg.setvar(str(w.cget("variable")), "")
+        _find(dlg, "OK").invoke()
+    _drive(ed, monkeypatch, steps)
+    assert host._mapping_dialog("folder") is None
+    assert any("two-way mapping downloads into its source" in t for t in shown)
+
+
+def test_editing_a_two_way_mapping_keeps_its_source_type(ed, host, monkeypatch, shown):
+    old = _tw("/h/Share", "/my-files", source_kind="nfs")
+
+    def steps(dlg):
+        _find(dlg, "OK").invoke()
+    _drive(ed, monkeypatch, steps)
+    new = host._mapping_dialog("folder", old)
+    assert new is not None and new["source_kind"] == "nfs"
+    assert "allow_delete" not in new
+
+
+def test_upload_without_deletion_still_writes_no_source_type(ed, host, monkeypatch, shown):
+    def steps(dlg):
+        e = _entries(dlg)
+        e[0].delete(0, "end"); e[0].insert(0, "/h/Share")
+        _find(dlg, "OK").invoke()
+    _drive(ed, monkeypatch, steps)
+    new = host._mapping_dialog("folder")
+    assert new is not None and mk.sync_mode(new) == "upload"
+    assert "source_kind" not in new
 
 
 _TRASH = "Proton trash (recoverable)"
@@ -601,7 +658,8 @@ def test_a_mapping_saved_as_two_way_is_paused_then_syncs_with_the_full_check(
     stub = _stub(ed)
     cfg = tmp_path / "editor-mappings.json"
     _load(ed, stub, cfg, [])
-    new = mk.set_sync_mode(_m(str(src / "Share"), "/my-files"), "twoway")
+    new = mk.set_sync_mode(_m(str(src / "Share"), "/my-files",
+                                source_kind="local"), "twoway")
     stub.mappings.append(new)
     saved = _save(ed, stub, cfg)
     assert saved["mappings"] == [] and saved["sync_mappings"][0]["direction"] == "twoway"
