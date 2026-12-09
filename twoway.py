@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.5.2"
 
 import os
 import posixpath
@@ -345,6 +345,7 @@ def _local_dirty(ctx):
         for name in names:
             path = os.path.join(parent, name)
             if (not _name_ignored(ctx, name) and os.path.isfile(path)
+                    and not os.path.islink(path)
                     and path not in known_files):
                 dirty.add(parent)
     return dirty
@@ -911,7 +912,8 @@ def _sync_dir(local_dir, remote_parent, ctx, remote_info=None,
             if not _sync_dir(entry.path, remote_folder, ctx,
                              listing.get(entry.name), parent_listed=True):
                 all_children = False
-        elif entry.is_file():
+        elif entry.is_file(follow_symlinks=False):
+            # The CLI refuses links, as upload mappings do since 1.22.1: left aside.
             n_files += 1
             if not _reconcile_file(
                     entry.path, remote_folder, listing.get(entry.name), ctx):
@@ -1127,6 +1129,10 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
         elif row and row.get("state") == "conflict":
             # The original was removed during a conflict. The Proton version
             # comes back under the original name; any conflict copy stays.
+            print("  ℹ  [restore] " + _(
+                "{p}: removed here while it waited on a conflict, so the "
+                "Proton version is kept; it is downloaded again under this "
+                "name.").format(p=local_path))
             restores.append((local_path, remote_path, info))
         else:
             restores.append((local_path, remote_path, info))
