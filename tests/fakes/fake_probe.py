@@ -3,6 +3,7 @@
 experimental/events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
 
     fake_probe.py events changes [-k] [-e] [-j] <folder>
+    fake_probe.py auth status -j
 
 It accepts exactly the options the real probe accepts (-k/--keep, -e/--events,
 -j/--json) and rejects every other one. Its state is
@@ -11,7 +12,16 @@ last bookmark. A change is the difference between that snapshot and the fake
 Drive now, found by node uid. The first run on a folder, or on another folder,
 only sets the starting point (and saves it even with --keep, like the real one).
 
+`auth status -j` answers like the real probe: exit 0 and
+{"signedIn": true, "primaryEmail": ..., "emails": [...]} for the account of the
+fake Drive (the one the fake CLI shows), exit 3 when not signed in, exit 4 when
+Proton cannot be reached. It writes nothing and does not count as a run.
+
 Test controls, all in the environment:
+  FAKE_PROBE_AUTH     answer of `auth status`: signed-in (default), no-session,
+                      rejected, check-failed, old (no such command, like a probe
+                      older than `auth status`), or other:<address> (signed in
+                      to another account)
   FAKE_PROBE_LOG      file; one JSON line per run with the arguments and data dir
   FAKE_PROBE_FAULT    "<fault>[:<run number>|:ack]" with fault one of fail, nosession,
                       hang, badjson, escape, killparent; ":ack" applies to the
@@ -24,7 +34,7 @@ Test controls, all in the environment:
                       arrives between two runs
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 import base64
 import hashlib
@@ -203,7 +213,36 @@ def _diff(old, cur, state, folder):
     return changes
 
 
+def _auth_status(argv):
+    if argv[2:] not in (["-j"], ["--json"]):
+        _fail("Usage: proton-sync-events auth status -j")
+    mode = os.environ.get("FAKE_PROBE_AUTH", "signed-in")
+    if mode == "old":
+        _fail("Unknown command: auth status")
+    if mode == "no-session":
+        print(json.dumps({"signedIn": False, "reason": "no-session"}))
+        return 3
+    if mode == "rejected":
+        print(json.dumps({"signedIn": False, "reason": "session-rejected"}))
+        return 3
+    if mode == "check-failed":
+        print(json.dumps({"signedIn": None, "reason": "check-failed",
+                          "error": "Unable to connect"}))
+        return 4
+    if mode.startswith("other:"):
+        account = mode[len("other:"):]
+    else:
+        path = os.environ.get("FAKE_PROTON_STATE")
+        state = remote_state.load(path) if path else {}
+        account = (state or {}).get("account") or "tester@example.com"
+    print(json.dumps({"signedIn": True, "primaryEmail": account,
+                      "emails": [account]}))
+    return 0
+
+
 def main(argv):
+    if argv[:2] == ["auth", "status"]:
+        return _auth_status(argv)
     if argv[:2] != ["events", "changes"]:
         _fail("Unknown command: %s" % " ".join(argv[:2]))
     rest = argv[2:]

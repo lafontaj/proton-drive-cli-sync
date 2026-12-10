@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.25.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.26.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -1446,6 +1446,12 @@ def check_auth_settled():
         return True, None
     time.sleep(2.5)
     return check_auth()
+
+
+# Adresse du compte du CLI pour CE passage, posée par main() avant les mappings
+# deux sens : la sonde d'événements (twoway_events.session_gate) doit être
+# connectée au même compte. None tant qu'elle n'est pas connue.
+CURRENT_ACCOUNT = None
 
 
 def get_account_email():
@@ -3729,7 +3735,8 @@ def _summary_line():
              "mappings {mappings_complete}/{mappings_total}.").format(**_RUN.to_dict())
     paused = _RUN.to_dict().get("twoway_paused", 0)
     if paused:
-        line += " " + _("Two-way sync paused: {n} mapping(s), no events probe.").format(n=paused)
+        line += " " + _("Two-way sync paused: {n} mapping(s), the events probe "
+                        "could not be used (the reason is above).").format(n=paused)
     return line
 
 
@@ -4201,6 +4208,8 @@ def main():
     # Cache jamais estampillé (anciens caches) : estampillé avec le compte
     # courant, sans ré-amorçage — installations existantes intactes.
     current_account = get_account_email()
+    global CURRENT_ACCOUNT
+    CURRENT_ACCOUNT = current_account
     stamped_account = cache.account()
     if stamped_account and current_account and stamped_account != current_account:
         if args.accept_account_change:

@@ -7,9 +7,15 @@ truth, and every guard of the full pass runs unchanged. The probe is asked
 first with ``--keep`` (its bookmark stays where it is); only after a complete
 pass is it read again without ``--keep`` to move the bookmark, and what that
 second run reports beyond the first is applied too.
+
+Before the probe reads anything, its session is checked once per pass
+(``auth status``): it must be signed in, to the same Proton account as the
+CLI. The probe has a session of its own, so the two can differ. The answer is
+written to ``probe-status.json`` in the data folder, where the editor and the
+tray icon read it.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import hashlib
 import json
@@ -226,6 +232,228 @@ def _read_changes(mapping, keep, timeout):
     return _parse(done.stdout)
 
 
+# ── The probe's session ──────────────────────────────────────────────────────
+# The probe signs in on its own, apart from the CLI. Once per pass, before it
+# reads anything, `auth status` says whether it is signed in and to which
+# account. A probe signed in to another account than the CLI would report the
+# changes of another Drive: the two-way mappings are paused. So they are when it
+# is signed out, or does not answer: a probe that does not answer a regular call
+# is not working, whatever the reason.
+
+AUTH_TIMEOUT = 60                       # seconds for one `auth status`
+AUTH_REUSE = 600                        # a good answer is reused this long
+STATUS_FILE = "probe-status.json"
+
+SIGNED_IN = "signed-in"
+SIGNED_OUT = "signed-out"
+NO_ANSWER = "no-answer"                 # network, server, proxy, timeout
+MISSING = "missing"                     # no probe binary
+TOO_OLD = "too-old"                     # a probe without `auth status`
+BROKEN = "broken"                       # it did not start (keyring, crash)
+
+
+class AuthStatus:
+    """What `auth status` answered. ``state`` is one of the constants above;
+    ``emails`` lists every address of the probe's account, primary first;
+    ``reason`` says in plain words what went wrong, when something did."""
+
+    def __init__(self, state, primary=None, emails=None, reason="",
+                 rejected=False):
+        self.state = state
+        self.primary = primary
+        self.emails = list(emails or ())
+        self.reason = reason
+        self.rejected = rejected        # signed out because Proton refused it
+
+
+def status_path():
+    if appconfig is not None:
+        base = appconfig.DATA_DIR
+    else:
+        base = os.path.expanduser("~/.proton-drive-sync")
+    return os.path.join(base, STATUS_FILE)
+
+
+def login_command():
+    """The probe's sign-in command (in the browser, as the CLI's), or None
+    when there is no probe."""
+    probe = probe_path()
+    return [probe, "auth", "login"] if probe else None
+
+
+def logout_command():
+    probe = probe_path()
+    return [probe, "auth", "logout"] if probe else None
+
+
+def probe_auth_status(timeout=None):
+    """Run `auth status -j` and return an AuthStatus. Never raises."""
+    if timeout is None:
+        timeout = AUTH_TIMEOUT
+    probe = probe_path()
+    if not probe:
+        return AuthStatus(MISSING, reason=_(
+            "the events probe {n} was not found (put it next to the scripts or "
+            "on the PATH)").format(n=PROBE_NAME))
+    try:
+        done = subprocess.run(
+            [probe, "auth", "status", "-j"], stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return AuthStatus(NO_ANSWER, reason=_(
+            "it did not answer within {s} seconds").format(s=timeout))
+    except OSError as exc:
+        return AuthStatus(BROKEN, reason=_("it could not be started: {e}").format(
+            e=exc))
+    said = " ".join(((done.stderr or "") + " " + (done.stdout or "")).split())
+    if done.returncode not in (0, 3, 4):
+        if re.search(r"Unknown command", said, re.I):
+            return AuthStatus(TOO_OLD, reason=_(
+                "this version of {n} cannot say whether it is signed in; "
+                "install the current one").format(n=PROBE_NAME))
+        return AuthStatus(BROKEN, reason=_("it failed (exit {c}): {s}").format(
+            c=done.returncode, s=said[:300] or _("no message")))
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return AuthStatus(BROKEN, reason=_("its answer is not valid JSON"))
+    if done.returncode == 0 and data.get("signedIn") is True:
+        emails = [e for e in data.get("emails") or () if isinstance(e, str) and e]
+        primary = data.get("primaryEmail")
+        primary = primary if isinstance(primary, str) and primary else (
+            emails[0] if emails else None)
+        if primary and primary not in emails:
+            emails.insert(0, primary)
+        if not primary:
+            return AuthStatus(BROKEN, reason=_("its answer names no account"))
+        return AuthStatus(SIGNED_IN, primary, emails)
+    if done.returncode == 3 and data.get("signedIn") is False:
+        rejected = data.get("reason") == "session-rejected"
+        return AuthStatus(SIGNED_OUT, rejected=rejected, reason=(
+            _("Proton refused its session (expired or revoked)") if rejected
+            else _("it is not signed in")))
+    if done.returncode == 4:
+        return AuthStatus(NO_ANSWER, reason=_(
+            "it could not reach Proton: {e}").format(
+                e=str(data.get("error") or _("no message"))[:300]))
+    return AuthStatus(BROKEN, reason=_("its answer is not the expected one"))
+
+
+def same_account(cli_account, emails):
+    """True when the CLI's account is one of the probe's addresses, False when
+    it is not, None when the CLI's account is not known (nothing to compare)."""
+    if not cli_account:
+        return None
+    wanted = cli_account.strip().lower()
+    return any(e.strip().lower() == wanted for e in emails)
+
+
+def _probe_fingerprint():
+    probe = probe_path()
+    if not probe:
+        return None
+    try:
+        st = os.stat(probe)
+    except OSError:
+        return None
+    return [probe, int(st.st_mtime), st.st_size]
+
+
+def write_status(status, cli_account):
+    """Record what the probe answered, for the editor and the tray icon.
+    Best effort: an unwritable file costs the display, never the pass."""
+    doc = {"ts": time.time(), "state": status.state,
+           "primary": status.primary, "emails": status.emails,
+           "cli_account": cli_account,
+           "same_account": (same_account(cli_account, status.emails)
+                            if status.state == SIGNED_IN else None),
+           "rejected": status.rejected, "reason": status.reason,
+           "probe": _probe_fingerprint()}
+    path = status_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(doc, handle)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return doc
+
+
+def read_status():
+    """The last recorded answer (a dict), or None."""
+    try:
+        with open(status_path(), "r", encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _reusable(doc, cli_account):
+    """A good answer recorded less than AUTH_REUSE seconds ago, for the same
+    CLI account and the same probe binary. A failure is never reused."""
+    if not isinstance(doc, dict):
+        return False
+    ts = doc.get("ts")
+    return (doc.get("state") == SIGNED_IN and doc.get("same_account") is True
+            and isinstance(ts, (int, float)) and 0 <= time.time() - ts < AUTH_REUSE
+            and doc.get("cli_account") == cli_account
+            and doc.get("probe") == _probe_fingerprint())
+
+
+def gate_reason(doc):
+    """Why the two-way mappings cannot use the probe, from a recorded answer
+    (see write_status), or None when they can."""
+    if not isinstance(doc, dict):
+        return _("its state is not known")
+    state = doc.get("state")
+    reason = doc.get("reason") or ""
+    if state == SIGNED_OUT:
+        return _("{r}; sign it in from ⚙ Configuration (or run: {n} auth "
+                 "login)").format(r=reason, n=PROBE_NAME)
+    if state != SIGNED_IN:
+        return reason or _("its state is not known")
+    if doc.get("same_account") is False:
+        return _("it is signed in to another Proton account ({p}) than the CLI "
+                 "({c}); sign it in again from ⚙ Configuration").format(
+                     p=doc.get("primary"), c=doc.get("cli_account"))
+    return None
+
+
+def check_session(cli_account, force=False):
+    """The probe's session, as a recorded answer (a dict, see write_status):
+    a good answer recorded less than AUTH_REUSE seconds ago is reused unless
+    ``force``; otherwise the probe is asked and its answer recorded."""
+    if not force:
+        doc = read_status()
+        if _reusable(doc, cli_account):
+            return doc
+    return write_status(probe_auth_status(), cli_account)
+
+
+_GATE = {}      # one check per pass: {"done": True, "reason": ...}
+
+
+def session_gate():
+    """Check the probe's session once per pass. Returns None when the probe may
+    be used, else the reason it may not."""
+    if _GATE.get("done"):
+        return _GATE["reason"]
+    cli_account = getattr(twoway._ps, "CURRENT_ACCOUNT", None)
+    doc = check_session(cli_account)
+    reason = gate_reason(doc)
+    if doc.get("state") == SIGNED_IN and doc.get("same_account") is None:
+        _say(_("The CLI's account is not known (nothing it created was found), "
+               "so the events probe's account ({p}) could not be compared with "
+               "it.").format(p=doc.get("primary")))
+    _GATE.update(done=True, reason=reason)
+    return reason
+
+
 # ── The rescan flag ──────────────────────────────────────────────────────────
 # Set from the moment the probe's bookmark may move until what it reported has
 # been applied; while it stands, the next pass lists everything.
@@ -361,6 +589,11 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                "events probe."))
         return run()
     held = _held_folders(config_path, mapping)
+    blocked = session_gate()
+    if blocked is not None and not full_check:
+        _pause(_("the events probe could not be used: {r}. It is tried again on "
+                 "the next pass.").format(r=blocked), mapping)
+        return twoway.PAUSED
     first_walk = not has_state(mapping)
     if first_walk and not full_check:
         failed = _first_failure(config_path, mapping)
@@ -371,9 +604,13 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                              "%Y-%m-%d %H:%M", time.localtime(
                                  failed[0] + FIRST_WALK_RETRY))), mapping)
             return twoway.PAUSED
-    first = read_changes(
-        mapping, keep=True,
-        timeout=FIRST_WALK_TIMEOUT if first_walk else PROBE_TIMEOUT)
+    if blocked is not None:
+        # A full check was asked for: list everything, without the probe.
+        first = Result(False, blocked)
+    else:
+        first = read_changes(
+            mapping, keep=True,
+            timeout=FIRST_WALK_TIMEOUT if first_walk else PROBE_TIMEOUT)
     reason = None
     if (not first.ok and first.folder_missing
             and not _has_history(config_path, mapping)):

@@ -46,7 +46,8 @@ def probe(tmp_path, monkeypatch):
     log = tmp_path / "probe-log.jsonl"
     monkeypatch.setenv("PATH", str(target) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("FAKE_PROBE_LOG", str(log))
-    for name in ("FAKE_PROBE_FAULT", "FAKE_PROBE_SCRIPT", "FAKE_PROBE_NOTE"):
+    for name in ("FAKE_PROBE_FAULT", "FAKE_PROBE_SCRIPT", "FAKE_PROBE_NOTE",
+                 "FAKE_PROBE_AUTH"):
         monkeypatch.delenv(name, raising=False)
 
     class _Probe:

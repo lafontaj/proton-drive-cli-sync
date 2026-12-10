@@ -136,7 +136,7 @@ def test_without_the_switch_a_two_way_mapping_is_paused(
     result = engine(cfg, full_check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Two-way sync paused for" in result.stdout
-    assert "no events probe" in result.stdout
+    assert "proton-sync-events was not found" in result.stdout
     assert not [c for c in _calls_with(fake_drive.calls(), "list")
                 if "/my-files/TW" in c]
     assert not (src / "Two" / "web.txt").exists()
