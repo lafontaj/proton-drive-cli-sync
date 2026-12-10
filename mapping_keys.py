@@ -1,5 +1,5 @@
 """Pure helpers for mapping dictionaries (no GUI imports, testable without a display)."""
-__version__ = "1.4.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.5.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 
@@ -340,6 +340,22 @@ def read_sync_mappings(path):
     if not isinstance(found, list):
         return []
     return [m for m in found if isinstance(m, dict)]
+
+
+def realtime_mappings(document):
+    """Les mappings que suit le temps réel, d'un fichier de mappings déjà lu
+    (dict ou liste) : ceux de "mappings", puis les mappings deux sens de
+    "sync_mappings" que le moteur peut lancer. Le consommateur et les deux
+    veilleurs s'en servent tous : une seule règle."""
+    if isinstance(document, list):
+        return [m for m in document if isinstance(m, dict)]
+    if not isinstance(document, dict):
+        return []
+    upload = [m for m in (document.get("mappings") or ())
+              if isinstance(m, dict)]
+    twoway = [m for m in runnable_sync_mappings(document.get("sync_mappings"))
+              if sync_mode(m) == "twoway"]
+    return upload + twoway
 
 
 def sync_mapping_conflicts(sync_mappings, upload_mappings=()):

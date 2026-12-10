@@ -30,7 +30,7 @@ La PARTIE LOGIQUE (marker_for_event, classify, ...) est pure et testable sans
 pyinotify. La PARTIE BRANCHEMENT (WatchManager, boucle d'événements) nécessite
 pyinotify et de vrais dossiers — testée sur la machine locale.
 """
-__version__ = "1.2.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.3.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -64,6 +64,14 @@ else:
     BASE_DIR = os.path.expanduser("~/.proton-drive-sync")
     LOCAL_QUEUE = os.path.join(BASE_DIR, "queue")
 
+# La règle des mappings suivis (deux sens compris) est celle de mapping_keys,
+# partagée avec le consommateur. Import tolérant : sans le module, seuls les
+# mappings de "mappings" sont suivis, comme avant.
+try:
+    import mapping_keys
+except ImportError:
+    mapping_keys = None
+
 # mount_check est requis pour classer local vs NAS.
 try:
     import mount_check
@@ -76,9 +84,12 @@ except ImportError:
 #  Chargement des mappings & sélection des sources LOCALES
 # ─────────────────────────────────────────────────────────────────────────
 def load_mappings(config_path):
-    """Charge la liste des mappings depuis le JSON (gère les deux formats)."""
+    """Charge la liste des mappings depuis le JSON (gère les deux formats),
+    mappings deux sens compris : le temps réel les suit aussi."""
     with open(config_path, "r", encoding="utf-8") as f:
         raw = json.load(f)
+    if mapping_keys is not None:
+        return mapping_keys.realtime_mappings(raw)
     if isinstance(raw, dict) and "mappings" in raw:
         return raw["mappings"]
     if isinstance(raw, list):
@@ -178,9 +189,25 @@ def marker_for_event(event_path, is_delete, is_dir):
         return os.path.dirname(p), False
 
 
+# Dossier de travail où le moteur deux sens reçoit un téléchargement avant de
+# le mettre en place (twoway.py) : il apparaît et disparaît à chaque fichier
+# reçu. Ses événements ne disent rien de l'utilisateur ; seul compte l'arrivée
+# du fichier à sa place, qui reste vue.
+ENGINE_SCRATCH_PREFIX = ".proton-sync-download-"
+
+
+def is_engine_scratch(event_path):
+    """True quand le chemin est dans (ou est) un dossier de travail du moteur."""
+    return any(part.startswith(ENGINE_SCRATCH_PREFIX)
+               for part in os.path.normpath(event_path).split(os.sep))
+
+
 def event_concerns_target(event_path, target):
     """Pour un mapping de type 'file', ne réagir qu'aux événements concernant le
-    fichier précis. Pour 'folder', tout événement sous le watch_dir compte."""
+    fichier précis. Pour 'folder', tout événement sous le watch_dir compte, sauf
+    ceux des dossiers de travail du moteur."""
+    if is_engine_scratch(event_path):
+        return False
     if target["type"] == "file":
         return os.path.basename(os.path.normpath(event_path)) == target["file_name"]
     return True

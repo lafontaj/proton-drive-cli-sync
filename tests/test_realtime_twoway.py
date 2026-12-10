@@ -1,0 +1,213 @@
+"""Real time for two-way mappings, on the side of the real-time programs: the
+consumer runs the two-way engine for a folder the watchers named, polls
+Proton at its own pace, and the watchers follow the two-way sources."""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import local_watcher  # noqa: E402
+import mapping_keys  # noqa: E402
+import nas_watcher  # noqa: E402
+import realtime_consumer as rc  # noqa: E402
+
+
+def _file(tmp_path, upload=(), twoway=()):
+    doc = {"mappings": [{"type": "folder", "source": s, "dest_parent": "/my-files/U"}
+                        for s in upload],
+           "sync_mappings": [{"type": "folder", "source": s, "dest_parent": "/my-files/T",
+                              "direction": "twoway", "source_kind": "local"}
+                             for s in twoway]}
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path, doc
+
+
+# ── The mappings followed ──────────────────────────────────────────────────
+
+def test_the_watchers_and_the_consumer_follow_the_two_way_sources(tmp_path):
+    path, doc = _file(tmp_path, upload=["/data/up"], twoway=["/data/two"])
+    expected = ["/data/up", "/data/two"]
+    assert [m["source"] for m in local_watcher.load_mappings(str(path))] == expected
+    assert [m["source"] for m in nas_watcher._load_mappings_file(str(path))] == expected
+    assert [m["source"] for m in rc.followed_mappings(doc)] == expected
+
+
+def test_an_unknown_direction_is_not_followed(tmp_path):
+    doc = {"mappings": [], "sync_mappings": [
+        {"type": "folder", "source": "/x", "dest_parent": "/y", "direction": "down"}]}
+    assert mapping_keys.realtime_mappings(doc) == []
+
+
+def test_mapping_keys_goes_to_the_nas_with_the_watcher():
+    import realtime_manager
+    assert "mapping_keys.py" in realtime_manager._NAS_SCRIPT_FILES
+
+
+# ── A folder the watchers named, in a two-way mapping ──────────────────────
+
+def _case(tmp_path, want_delete=False):
+    source = tmp_path / "Two"
+    target = source / "sub"
+    target.mkdir(parents=True)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    marker = queue / "m1"
+    marker.write_text(json.dumps({"path": str(target), "delete": want_delete}),
+                      encoding="utf-8")
+    state = rc.DebounceState()
+    state.observe(str(target), str(marker), 0, want_delete=want_delete)
+    mappings = [{"type": "folder", "source": str(source), "dest_parent": "/my-files/T",
+                 "direction": "twoway"}]
+    return source, target, marker, state, mappings
+
+
+def test_a_two_way_folder_runs_the_two_way_engine_on_that_folder(tmp_path):
+    source, target, marker, state, mappings = _case(tmp_path, want_delete=True)
+    seen = []
+
+    def runner(cmd):
+        seen.append(cmd)
+        return 0, "Done.\n"
+
+    assert rc.process_ready(state, str(target), mappings, "m.json",
+                            lambda _m: None, runner=runner, now=0) is True
+    cmd = seen[0]
+    assert "--subpath" not in cmd
+    assert cmd[cmd.index("--only-source") + 1] == str(source)
+    assert cmd[cmd.index("--twoway-local") + 1] == str(target)
+    assert "--delete" in cmd
+    assert not marker.exists()
+
+
+def test_two_way_sync_paused_keeps_the_markers_and_says_why(tmp_path):
+    _source, target, marker, state, mappings = _case(tmp_path)
+    logs = []
+
+    def runner(cmd):
+        return 6, "  ⏸ Two-way sync paused for x: the events probe is not signed in.\n"
+
+    assert rc.process_ready(state, str(target), mappings, "m.json",
+                            logs.append, runner=runner, now=0) is False
+    assert marker.is_file()
+    assert state.failure_waiting(str(target), 1)
+    assert any("not signed in" in line for line in logs)
+
+
+def test_an_upload_folder_still_runs_the_subpath(tmp_path):
+    source, target, _marker, state, mappings = _case(tmp_path)
+    del mappings[0]["direction"]
+    seen = []
+    rc.process_ready(state, str(target), mappings, "m.json", lambda _m: None,
+                     runner=lambda cmd: seen.append(cmd) or (0, ""), now=0)
+    assert "--subpath" in seen[0] and "--twoway-local" not in seen[0]
+
+
+# ── The poll ──────────────────────────────────────────────────────────────
+
+class _Engine:
+    """Answers the poll with the codes it is given, one per call."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.cmds = []
+
+    def __call__(self, cmd):
+        self.cmds.append(cmd)
+        return self.answers.pop(0)
+
+
+def _ticker(*answers, delete=False):
+    engine = _Engine(*answers)
+    return rc.TwowayTicker(delete_check=lambda: delete, runner=engine), engine
+
+
+def test_a_calm_poll_leaves_no_trace(tmp_path):
+    ticker, engine = _ticker((0, ""))
+    logs = []
+    assert ticker.maybe_run("m.json", 0, logs.append) == 0
+    assert logs == []
+    assert engine.cmds[0][-1] == "--twoway-poll"
+
+
+def test_the_poll_has_its_own_fixed_pace():
+    ticker, engine = _ticker((0, ""), (0, ""))
+    ticker.maybe_run("m.json", 0, lambda _m: None)
+    assert ticker.maybe_run("m.json", 29, lambda _m: None) is None
+    assert ticker.maybe_run("m.json", 30, lambda _m: None) == 0
+    assert len(engine.cmds) == 2
+
+
+def test_the_poll_follows_the_scheduled_delete_switch():
+    ticker, engine = _ticker((0, ""), delete=True)
+    ticker.maybe_run("m.json", 0, lambda _m: None)
+    assert "--delete" in engine.cmds[0]
+
+
+def test_failures_space_the_polls_like_the_sdk_and_are_said_once():
+    pause = (6, "  ⏸ Two-way sync paused: the events probe is not signed in\n")
+    ticker, _engine = _ticker(*([pause] * 8))
+    logs = []
+    now = 0
+    waits = []
+    for _ in range(8):
+        assert ticker.maybe_run("m.json", now, logs.append) == 6
+        waits.append(ticker.next_at - now)
+        now = ticker.next_at
+    assert waits == [30, 60, 90, 150, 240, 390, 390, 390]
+    assert len(logs) == 1 and "not signed in" in logs[0]
+
+
+def test_the_return_to_normal_is_said_once():
+    pause = (6, "  ⏸ Two-way sync paused: the events probe did not answer\n")
+    ticker, _engine = _ticker(pause, (0, ""), (0, ""))
+    logs = []
+    ticker.maybe_run("m.json", 0, logs.append)
+    ticker.maybe_run("m.json", ticker.next_at, logs.append)
+    ticker.maybe_run("m.json", ticker.next_at, logs.append)
+    assert len(logs) == 2 and "resumed" in logs[1]
+    assert ticker.failures == 0
+
+
+def test_a_poll_that_finds_the_lock_taken_tries_again_quietly():
+    ticker, _engine = _ticker((1, "Another instance"), (0, ""))
+    logs = []
+    assert ticker.maybe_run("m.json", 0, logs.append) == 1
+    assert ticker.next_at == 30 and ticker.failures == 0
+    assert logs == []
+
+
+def test_a_poll_with_work_says_what_changed_here():
+    out = ("\n▶ Two-way mapping 1/2: /a  =>  /p\n"
+           "[download] downloaded /a/new.txt\n"
+           "\n▶ Two-way mapping 2/2: /b  =>  /p\n"
+           "Done.\n[run-result] {}\n")
+    ticker, _engine = _ticker((0, out))
+    logs = []
+    ticker.maybe_run("m.json", 0, logs.append)
+    assert any("Changes on Proton" in line for line in logs)
+    assert any("/a/new.txt" in line for line in logs)
+    assert not any("Two-way mapping" in line for line in logs)
+
+
+# ── The engine's own scratch folder ───────────────────────────────────────
+
+def test_the_engines_download_scratch_folder_makes_no_marker():
+    """Seen on the developer account (10 Dec.): each file a two-way pass
+    received left a "folder vanished" line and a pass with deletions."""
+    target = {"type": "folder"}
+    base = "/data/two"
+    assert not local_watcher.event_concerns_target(
+        base + "/.proton-sync-download-pi746ur7", target)
+    assert not local_watcher.event_concerns_target(
+        base + "/.proton-sync-download-pi746ur7/new.txt", target)
+    assert local_watcher.event_concerns_target(base + "/new.txt", target)
+    assert local_watcher.event_concerns_target(base + "/.hidden-but-mine", target)
+
+
+def test_the_prefix_is_the_one_the_engine_uses():
+    import inspect
+    import twoway
+    assert ('prefix="%s"' % local_watcher.ENGINE_SCRATCH_PREFIX) in inspect.getsource(twoway)

@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.9.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.10.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -40,6 +40,14 @@ import json
 import time
 import subprocess
 import threading
+
+# Les mappings suivis, deux sens compris : la règle de mapping_keys, partagée
+# avec les veilleurs. Import tolérant : sans le module, les mappings de
+# "mappings" seulement, comme avant.
+try:
+    import mapping_keys
+except ImportError:
+    mapping_keys = None
 
 # Réglages d'installation (dossier de données unifié, présence NAS...) : une
 # SEULE source de vérité partagée par le moteur, le GUI et les démons. Import
@@ -135,6 +143,15 @@ DEFAULT_DEBOUNCE_SECONDS = 30   # délai de calme avant de traiter un dossier
 # toutes les COLD_RECHECK_SECONDS, au cas où une planification l'aurait consolidé
 # entre-temps. Évite des centaines de sondes d'auth pendant l'attente.
 COLD_RECHECK_SECONDS = 1800     # 30 min
+
+# Relève des mappings deux sens côté Proton (le « tick ») : cadence FIXE de
+# 30 s, celle du SDK de Proton pour le volume du compte, sans réglage. En cas
+# d'échec, recul de Fibonacci comme le SDK (1, 1, 2, 3, 5, 8 puis 13 × 30 s).
+TICK_SECONDS = 30
+TICK_STEPS = (1, 1, 2, 3, 5, 8, 13)
+# Code de sortie du moteur quand la synchro deux sens est en pause (sonde
+# déconnectée, autre compte, injoignable…) : marqueurs gardés, relances espacées.
+TWOWAY_PAUSED = 6
 # Reprise après un échec qui n'est ni « froid » ni « compte changé » :
 # 60 s, 120 s, 240 s, … plafonné à 30 min. Le code 2 (auth) n'utilise pas
 # cette rampe : keyring_ready bloque déjà le cycle avant le lancement.
@@ -757,9 +774,16 @@ def run_engine_subpath(mapping, target_dir, config_path, dry_run=False,
                        want_delete=False, runner=None):
     """Lance le moteur en mode --subpath sur le dossier donné. `runner` permet
     d'injecter un faux lanceur pour les tests. Retourne (code, sortie)."""
-    cmd = [sys.executable, ENGINE, config_path,
-           "--subpath", target_dir,
-           "--mapping-source", mapping["source"]]
+    if is_twoway(mapping):
+        # Le moteur deux sens n'a pas de --subpath : un passage du mapping,
+        # dont le côté local se limite au dossier signalé par les veilleurs.
+        cmd = [sys.executable, ENGINE, config_path,
+               "--only-source", mapping["source"],
+               "--twoway-local", target_dir]
+    else:
+        cmd = [sys.executable, ENGINE, config_path,
+               "--subpath", target_dir,
+               "--mapping-source", mapping["source"]]
     if want_delete:
         cmd.append("--delete")
     if dry_run:
@@ -771,6 +795,21 @@ def run_engine_subpath(mapping, target_dir, config_path, dry_run=False,
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except Exception as e:
         return 1, str(e)
+
+
+def is_twoway(mapping):
+    """True pour un mapping deux sens (la règle de mapping_keys)."""
+    if mapping_keys is not None:
+        return mapping_keys.sync_mode(mapping) == "twoway"
+    return isinstance(mapping, dict) and mapping.get("direction") == "twoway"
+
+
+def followed_mappings(raw):
+    """Les mappings que suit le temps réel, d'un fichier de mappings lu."""
+    if mapping_keys is not None:
+        return mapping_keys.realtime_mappings(raw)
+    maps = raw["mappings"] if isinstance(raw, dict) and "mappings" in raw else raw
+    return maps if isinstance(maps, list) else []
 
 
 def keyring_ready(config_path, runner=None):
@@ -1066,6 +1105,19 @@ def process_ready(state, target_dir, mappings, config_path, log, runner=None,
         log(_("    ⚠ partial failure, markers kept")
             + _partial_failure_detail(output))
         return False
+    elif code == TWOWAY_PAUSED:
+        # Mapping deux sens dont la synchro est en pause : rien n'a été fait.
+        # Marqueurs gardés, relances espacées par la rampe ; la raison est la
+        # ligne « ⏸ » du moteur.
+        _restore_markers(markers, log=log)
+        state.clear(target_dir)
+        state.note_failure(target_dir, now)
+        log(_("    \u23f8 two-way sync paused — markers kept"))
+        for line in output.splitlines():
+            if "\u23f8" in line:
+                log("      " + line.strip())
+                break
+        return False
     elif code == 2:
         # L'auth a déjà son propre filtre (keyring_ready, avant le lancement).
         # Un code 2 qui arrive quand même (sonde OK, échec pendant le passage)
@@ -1092,6 +1144,102 @@ def process_ready(state, target_dir, mappings, config_path, log, runner=None,
             for line in output.strip().splitlines()[:ENGINE_OUTPUT_LINES]:
                 log(f"      {line}")
         return False
+
+
+def run_engine_poll(config_path, delete=False, runner=None):
+    """La relève deux sens : `proton_sync.py <fichier> --twoway-poll`.
+    Retourne (code, sortie)."""
+    cmd = [sys.executable, ENGINE, config_path, "--twoway-poll"]
+    if delete:
+        cmd.append("--delete")
+    if runner is not None:
+        return runner(cmd)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except Exception as e:
+        return 1, str(e)
+
+
+def _scheduled_delete():
+    """Le passage planifié propage-t-il les suppressions (--delete) ? La
+    relève suit le même interrupteur maître. Import tolérant : sans
+    schedule_manager, non."""
+    try:
+        import schedule_manager
+        return bool(schedule_manager.read_service_delete())
+    except Exception:
+        return False
+
+
+# Lignes de la sortie d'une relève qui disent ce qui a changé sur le poste.
+_TICK_WORK = ("[download]", "\u2705", "\U0001f5d1", "[restore]", "[trash]")
+_TICK_WORK_LINES = 20
+
+
+class TwowayTicker:
+    """La relève des mappings deux sens : quand la lancer, et quoi en dire.
+
+    Un tick calme ne laisse aucune trace. Une pause ou un échec est dit une
+    fois, pas à chaque tick ; le retour à la normale est dit une fois aussi."""
+
+    def __init__(self, delete_check=None, runner=None):
+        self.next_at = 0.0
+        self.failures = 0
+        self.said = None            # dernière raison journalisée
+        self._delete_check = delete_check or _scheduled_delete
+        self._runner = runner
+
+    def _schedule(self, now):
+        step = TICK_STEPS[min(self.failures, len(TICK_STEPS) - 1)]
+        self.next_at = now + TICK_SECONDS * step
+
+    def maybe_run(self, config_path, now, log):
+        """Lance la relève si son heure est venue. Retourne le code du moteur,
+        ou None quand ce n'était pas l'heure."""
+        if now < self.next_at:
+            return None
+        code, output = run_engine_poll(config_path, self._delete_check(),
+                                       runner=self._runner)
+        if code == 1:
+            # Verrou tenu (un passage tourne) : on repasse au tick suivant,
+            # sans rien dire et sans recul.
+            self.next_at = now + TICK_SECONDS
+            return code
+        if code == 0:
+            if self.said is not None:
+                log(_("\u21c4 Two-way sync from Proton resumed."))
+                self.said = None
+            self.failures = 0
+            self._schedule(now)
+            work = [l.strip() for l in output.splitlines()
+                    if any(t in l for t in _TICK_WORK)]
+            if work:
+                log(_("\u21c4 Changes on Proton for the two-way mappings:"))
+                for line in work[:_TICK_WORK_LINES]:
+                    log("    " + line)
+                if len(work) > _TICK_WORK_LINES:
+                    log("    " + _("… and {n} more").format(
+                        n=len(work) - _TICK_WORK_LINES))
+            return code
+        self.failures += 1
+        self._schedule(now)
+        if code == TWOWAY_PAUSED:
+            reason = next((l.strip() for l in output.splitlines()
+                           if "\u23f8" in l), _("two-way sync paused"))
+        else:
+            # The engine's own warning or error line, not its summary or its
+            # machine line.
+            said = next((l.strip() for l in output.splitlines()
+                         if l.strip().startswith(("\u274c", "\u26a0", "\u2717"))),
+                        "")
+            reason = _("\u2717 two-way poll failed (code {c})").format(c=code)
+            if said:
+                reason += ": " + said[:200]
+        if reason != self.said:
+            log(reason)
+            self.said = reason
+        return code
 
 
 def _cleanup(marker_paths):
@@ -1415,6 +1563,7 @@ def main():
     except Exception:
         _code_watch = None
 
+    ticker = TwowayTicker()
     while True:
         cfg = load_config()  # relu à chaque cycle -> délai modifiable à chaud
         try:
@@ -1425,9 +1574,7 @@ def main():
         try:
             with open(args.config, "r", encoding="utf-8") as f:
                 raw = json.load(f)
-            mappings = raw["mappings"] if isinstance(raw, dict) and "mappings" in raw else raw
-            if not isinstance(mappings, list):
-                mappings = []
+            mappings = followed_mappings(raw)
         except (OSError, ValueError, KeyError):
             mappings = []
 
@@ -1588,6 +1735,10 @@ def main():
             if waiting_reason in ("locked", "busy", "account"):
                 log(_("✓ Pass finished."))
             waiting_reason = None
+
+        # Relève des mappings deux sens côté Proton, à sa propre cadence.
+        if any(is_twoway(m) for m in mappings):
+            ticker.maybe_run(args.config, time.monotonic(), log)
 
         # Battement de cœur : publier l'état courant au thread dédié (qui écrit
         # à intervalle régulier, y compris pendant un long run_once) et forcer un

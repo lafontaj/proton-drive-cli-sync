@@ -34,7 +34,7 @@ Différences avec le watcher local (couche 3) :
 La logique pure (sélection des cibles, aiguillage, rattrapage, diff des watches)
 est testable sans pyinotify. Le branchement pyinotify est testé sur le NAS.
 """
-__version__ = "1.3.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.4.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -58,6 +58,14 @@ except ImportError:
 import json
 import glob
 import time
+
+# Règle des mappings suivis, deux sens compris (voir local_watcher). Import
+# tolérant : un NAS dont mapping_keys.py n'a pas encore été poussé suit les
+# mappings de "mappings" seulement, comme avant.
+try:
+    import mapping_keys
+except ImportError:
+    mapping_keys = None
 
 # Réutilise les helpers de marqueurs de la couche 3 (même format, même logique).
 try:
@@ -143,11 +151,15 @@ def idle_message(n_users, n_mappings, rescan_interval):
 
 
 def _load_mappings_file(path):
+    """Les mappings suivis d'un fichier, mappings deux sens compris (la règle
+    de mapping_keys, poussé au NAS avec les scripts)."""
     try:
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, ValueError):
         return []
+    if mapping_keys is not None:
+        return mapping_keys.realtime_mappings(raw)
     if isinstance(raw, dict) and "mappings" in raw:
         return raw["mappings"]
     if isinstance(raw, list):
