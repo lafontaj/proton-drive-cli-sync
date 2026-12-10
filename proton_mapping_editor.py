@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.35.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.36.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -99,6 +99,27 @@ try:
 except Exception:
     _ENGINE = None
     _HAS_ENGINE = False
+
+# Sonde d'événements de la synchro deux sens : sa session (connectée ? quel
+# compte ?) se lit par la logique PARTAGÉE de twoway_events — celle-là même que
+# le moteur emploie avant chaque passage. Import tolérant : sans elle, la ligne
+# de la sonde reste vide et la connexion ne concerne que le CLI.
+try:
+    import twoway_events as _TWE
+except Exception:
+    _TWE = None
+
+
+def TWO_SIGN_INS_TEXT():
+    """Pourquoi Proton demande les identifiants deux fois (texte validé)."""
+    return _("Signing in to Proton is done twice, with the same account. The "
+             "first connects the Proton Drive CLI, which sends and receives "
+             "your files. The second connects the events probe, which tells "
+             "the program what changed on Proton: this way, two-way folders "
+             "are not read in full on every pass. They are two separate "
+             "programs, and each keeps its own session. That is why Proton "
+             "asks for your credentials twice.")
+
 
 # Classe Exclusions du moteur, réutilisée pour calculer l'empreinte d'exclusions
 # effective courante (indicateur d'état « prêt » (b)) — même logique que le cache,
@@ -1539,6 +1560,13 @@ class MappingEditor(tk.Tk):
         self._auth_lock = threading.Lock()
         self._auth_error_in_status = False
         self._account_email = None   # adresse du VRAI compte connecté (cache)
+        self._cli_ok = None          # dernier verdict du témoin du CLI
+        # Sonde d'événements : dernier état connu (dict de probe-status.json),
+        # verrou (une vérification à la fois) et heure de la dernière, pour ne
+        # pas la solliciter à chaque reprise du focus.
+        self._probe_doc = None
+        self._probe_lock = threading.Lock()
+        self._probe_last = 0.0
         # AMORÇAGE INTELLIGENT de l'identité NAS stable : si le réglage
         # « account_name » est vide et que des unités systemd existent déjà,
         # on le sème avec l'identité ACTUELLE (dérivée du chemin des unités) —
@@ -2069,6 +2097,9 @@ class MappingEditor(tk.Tk):
                         "or locked keyring) — open “⚙ Configuration…” to sign in."))
                     self._auth_error_in_status = True
             self._ui(apply)
+            # Puis la sonde : l'adresse du CLI est connue, la comparaison peut
+            # se faire.
+            self._refresh_probe_line()
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- UI ----------
@@ -2134,6 +2165,23 @@ class MappingEditor(tk.Tk):
         # connexion vit désormais dans « ⚙ Configuration… »).
         statusbar = ttk.Frame(self)
         statusbar.pack(side="bottom", fill="x")
+        # Ligne PERMANENTE de la sonde d'événements, juste au-dessus du témoin
+        # du CLI : présente même vide (aucun mapping deux sens), et de hauteur
+        # fixe — celle du bouton qu'elle peut porter —, pour que rien ne bouge
+        # quand son contenu change. Le témoin du CLI garde sa place.
+        self.probe_row = ttk.Frame(self)
+        self.probe_row.pack(side="bottom", fill="x")
+        self.probe_status = tk.StringVar(value="")
+        self.probe_label = ttk.Label(self.probe_row, textvariable=self.probe_status,
+                                     anchor="e", padding=(8, 0))
+        # Collée au BAS de sa ligne (anchor « se ») : centrée dans la hauteur
+        # du bouton, elle flottait loin du témoin du CLI.
+        self.probe_label.pack(side="right", anchor="se")
+        self.probe_btn = ttk.Button(self.probe_row, text=_("🔑 Sign in to Proton"),
+                                    command=self.on_sign_in_all)
+        self.probe_row.update_idletasks()
+        self.probe_row.configure(height=self.probe_btn.winfo_reqheight())
+        self.probe_row.pack_propagate(False)
         # Emplacement du rappel « application mise à jour » : vide (hauteur
         # nulle) tant qu'il n'y a rien à dire, juste au-dessus de la barre.
         self._update_banner_slot = tk.Frame(self, height=0)
@@ -2242,7 +2290,7 @@ class MappingEditor(tk.Tk):
         self.tree.heading("dest_parent", text=_("Destination (parent folder on Proton Drive)"))
         self.tree.heading("exclusions", text=_("Mapping exclusions"))
         self.tree.column("state", width=48, anchor="center")
-        self.tree.column("type", width=55, anchor="center")
+        self.tree.column("type", width=55, anchor="w")
         self.tree.column("del", width=34, anchor="center")
         # Colonne « révisions » : VIDE dans le cas courant (mode remplacement),
         # donc aucune surcharge visuelle pour la majorité des mappings. Étroite
@@ -2490,6 +2538,11 @@ class MappingEditor(tk.Tk):
                              values=(self._mapping_state_symbol(m),
                                      label, del_sym, rev_sym,
                                      m["source"], m["dest_parent"], excl_txt))
+        # Un mapping deux sens ajouté, retiré ou changé de mode : la ligne de la
+        # sonde suit la liste. Pas encore pendant la construction de la fenêtre
+        # (la ligne n'existe pas) : l'ouverture du fichier s'en charge.
+        if getattr(self, "_probe_lock", None) is not None:
+            self._refresh_probe_line()
 
     # ---------- Indicateur d'état « prêt pour le temps réel » (✅/⏳) ----------
     def _select_all_rows(self, _event=None):
@@ -2683,6 +2736,7 @@ class MappingEditor(tk.Tk):
             self._refresh_tree()
             self._update_excl_summary()
             self.status.set(_("Loaded: {p} ({n} entries)").format(p=path, n=len(self.mappings)))
+            self._refresh_probe_line()
             self._warn_revisions_unsupported()
             self._warn_permanent_delete_unsupported()
             self._warn_arrival_conflicts()
@@ -4429,7 +4483,7 @@ class MappingEditor(tk.Tk):
 
         À n'appeler que depuis le fil principal (Tk n'est pas thread-safe)."""
         if hasattr(self, "auth_status"):
-            self.auth_status.set("🔑 " + _("Proton CLI unusable"))
+            self.auth_status.set(_("🔑 Proton Drive CLI: unusable"))
             self.auth_label.config(foreground="#d2294b")
         if hasattr(self, "status"):
             self.status.set(_("Proton CLI binary unusable — open "
@@ -4441,12 +4495,12 @@ class MappingEditor(tk.Tk):
         ou rouge « session expirée ». Point unique — tous les indicateurs d'auth
         (sonde de démarrage, résultat réel d'un passage, retour de connexion)
         passent par ici."""
+        self._cli_ok = bool(ok)
         if not hasattr(self, "auth_status"):
             return
         user = self._account_email   # le VRAI compte, pas le nom du fichier
+        txt = self._cli_text(ok)
         if ok:
-            txt = (_("🔑 Proton: connected — {u}").format(u=user) if user
-                   else _("🔑 Proton: connected"))
             self.auth_label.config(foreground="#1a9e57")
             # Effacer un message d'erreur d'auth PÉRIMÉ en barre d'état : sans
             # ça, le témoin repasse au vert mais « session indisponible » reste
@@ -4455,9 +4509,18 @@ class MappingEditor(tk.Tk):
                 self.status.set(_("Connected to Proton."))
                 self._auth_error_in_status = False
         else:
-            txt = _("🔑 Proton: session expired")
             self.auth_label.config(foreground="#d2294b")
         self.auth_status.set(txt)
+
+    def _cli_text(self, ok):
+        """Texte du témoin du CLI — le MÊME dans la fenêtre principale et dans
+        la Configuration, et de même forme que celui de la sonde d'événements :
+        depuis qu'il y a deux connexions, chacune est nommée."""
+        user = self._account_email
+        if ok:
+            return (_("🔑 Proton Drive CLI: connected to {u}").format(u=user)
+                    if user else _("🔑 Proton Drive CLI: connected"))
+        return _("🔑 Proton Drive CLI: session expired or locked")
 
     def on_proton_login(self):
         """Ouvre le dialogue de connexion Proton (authentification par navigateur).
@@ -4508,6 +4571,166 @@ class MappingEditor(tk.Tk):
                         self._auth_error_in_status = True
             self._ui(apply)
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------- Sonde d'événements (synchro deux sens) ----------
+    # Sa session se vérifie par twoway_events.check_session — la logique que le
+    # moteur emploie avant chaque passage — et la réponse est consignée dans
+    # probe-status.json, que l'icône lit aussi. Une bonne réponse récente est
+    # réutilisée ; un échec ne l'est jamais.
+
+    PROBE_MIN_INTERVAL = 30   # s entre deux vérifications non forcées
+
+    def _twoway_mappings(self):
+        """Les mappings deux sens de la liste affichée — la même règle que le
+        reste de l'éditeur (sync_mode) : les lignes « ⇄ », celles que
+        l'enregistrement écrit sous « sync_mappings » et que le moteur lance.
+        La liste, et non le fichier : la ligne de la sonde suit ce qu'on voit,
+        avant même l'enregistrement."""
+        return [m for m in self.mappings if sync_mode(m) == "twoway"]
+
+    def _probe_wanted(self):
+        return _TWE is not None and bool(self._twoway_mappings())
+
+    def _probe_needs_login(self, doc):
+        """True quand une connexion de la sonde réglerait le problème."""
+        if not isinstance(doc, dict):
+            return False
+        return (doc.get("state") == "signed-out"
+                or (doc.get("state") == "signed-in"
+                    and doc.get("same_account") is False))
+
+    def _probe_text(self, doc):
+        """(texte, couleur) de la ligne de la sonde. Vert : la synchro deux
+        sens peut tourner ; orange : elle est en pause, avec la cause."""
+        ok, warn = "#1a9e57", "#e8a200"
+        if not isinstance(doc, dict):
+            return _("🔑 Events probe: checking…"), "#555577"
+        state = doc.get("state")
+        primary = doc.get("primary") or ""
+        if state == "signed-in" and doc.get("same_account") is not False:
+            return (_("🔑 Events probe: connected to {u}").format(u=primary), ok)
+        if state == "signed-in":
+            return (_("🔑 Events probe: connected to another account ({u}) — "
+                      "two-way sync paused").format(u=primary), warn)
+        if state == "signed-out" and doc.get("rejected"):
+            return (_("🔑 Events probe: session refused by Proton — two-way "
+                      "sync paused"), warn)
+        if state == "signed-out":
+            return (_("🔑 Events probe: not signed in — two-way sync paused"), warn)
+        if state == "no-answer":
+            return (_("🔑 Events probe: not answering (network or Proton) — "
+                      "two-way sync paused"), warn)
+        if state == "missing":
+            return (_("🔑 Events probe: not installed — two-way sync paused"), warn)
+        if state == "too-old":
+            return (_("🔑 Events probe: too old, install the current one — "
+                      "two-way sync paused"), warn)
+        return (_("🔑 Events probe: not working — two-way sync paused"), warn)
+
+    def _paint_probe_line(self, doc):
+        """Peint la ligne de la sonde (fil principal seulement). Vide quand le
+        fichier ouvert n'a aucun mapping deux sens : la ligne reste en place."""
+        if not hasattr(self, "probe_status"):
+            return
+        if not self._probe_wanted():
+            self.probe_status.set("")
+            self.probe_btn.pack_forget()
+            return
+        if (isinstance(doc, dict) and doc.get("state") == "signed-in"
+                and self._account_email):
+            # Comparer avec l'adresse ACTUELLE du CLI, pas avec celle connue
+            # au moment où la réponse a été consignée.
+            doc = dict(doc, same_account=_TWE.same_account(
+                self._account_email, doc.get("emails") or ()))
+        self._probe_doc = doc
+        text, color = self._probe_text(doc)
+        self.probe_status.set(text)
+        self.probe_label.config(foreground=color)
+        if self._probe_needs_login(doc):
+            self.probe_btn.pack(side="right", anchor="se", padx=(0, 4))
+        else:
+            self.probe_btn.pack_forget()
+
+    def _refresh_probe_line(self, force=False):
+        """Vérifie la session de la sonde en arrière-plan, puis repeint. Sans
+        ``force``, au plus une vérification toutes les PROBE_MIN_INTERVAL s, et
+        une bonne réponse récente est reprise telle quelle."""
+        if not self._probe_wanted():
+            self._ui(lambda: self._paint_probe_line(None))
+            return
+        # Tout de suite, le dernier état connu (la ligne peut venir d'apparaître,
+        # à l'ouverture d'un fichier) ; la vérification le remplace ensuite.
+        known = self._probe_doc or _TWE.read_status()
+        self._ui(lambda: self._paint_probe_line(known))
+        # La comparaison des comptes demande l'adresse du CLI : tant que le
+        # témoin du CLI n'a pas conclu, on attend — sa vérification rappelle
+        # cette méthode une fois l'adresse connue.
+        if not force and self._cli_ok is None:
+            return
+        # Le délai minimal ne vaut que pour une réponse qui parle du compte
+        # actuel du CLI : sinon, on revérifie tout de suite.
+        same_cli = (isinstance(known, dict)
+                    and known.get("cli_account") == self._account_email)
+        now = time.time()
+        if (not force and same_cli
+                and now - self._probe_last < self.PROBE_MIN_INTERVAL):
+            return
+        self._probe_last = now
+
+        def work():
+            if not self._probe_lock.acquire(blocking=False):
+                return   # une vérification est déjà en cours
+            try:
+                doc = _TWE.check_session(self._account_email, force=force)
+            except Exception:
+                doc = None
+            finally:
+                self._probe_lock.release()
+            if doc is not None:
+                self._ui(lambda: self._paint_probe_line(doc))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _reread_probe_line(self):
+        """Après un passage : le moteur a consigné ce que la sonde a répondu ;
+        on le relit sans la solliciter de nouveau."""
+        if self._probe_wanted():
+            doc = _TWE.read_status()
+            if doc is not None:
+                self._paint_probe_line(doc)
+
+    def _sign_in_steps(self, probe_doc=None):
+        """Les connexions à refaire, dans l'ordre : le CLI s'il est déconnecté,
+        puis la sonde (déconnectée d'abord si elle l'est sur un autre compte).
+        Rien de déconnecté : la connexion du CLI, comme avant."""
+        steps = []
+        if self._cli_ok is False:
+            steps.append((_("Proton Drive CLI"),
+                          realtime_manager.auth_login_command()))
+        doc = probe_doc if probe_doc is not None else self._probe_doc
+        if self._probe_wanted() and self._probe_needs_login(doc):
+            if doc.get("state") == "signed-in":
+                steps.append((_("Events probe — sign out of the other account"),
+                              _TWE.logout_command()))
+            steps.append((_("Events probe"), _TWE.login_command()))
+        if not steps:
+            steps.append((_("Proton Drive CLI"),
+                          realtime_manager.auth_login_command()))
+        return steps
+
+    def on_sign_in_all(self, parent=None, on_done=None):
+        """« Se connecter à Proton » : ne refait que les connexions coupées."""
+        if not _HAS_REALTIME:
+            dlg_error(self, _("The realtime_manager.py module was not found."),
+                      title=_("Missing module"))
+            return
+
+        def done():
+            self._refresh_auth_indicator()
+            self._refresh_probe_line(force=True)
+            if on_done:
+                on_done()
+        ProtonLoginDialog(parent or self, on_done=done,
+                          steps=self._sign_in_steps())
 
     def _tray_running(self):
         """True si l'applet de barre des tâches tourne déjà pour CET utilisateur
@@ -4791,6 +5014,38 @@ class MappingEditor(tk.Tk):
             acct_var = tk.StringVar(value=_("Checking…"))
             acct_label = ttk.Label(acct, textvariable=acct_var)
             acct_label.pack(anchor="w")
+            # Ligne de la sonde d'événements AU-DESSUS de celle du CLI — même
+            # ordre que dans la fenêtre principale (demandé) —, puis
+            # l'explication des deux connexions : seulement si le fichier
+            # ouvert a au moins un mapping deux sens.
+            probe_wanted = self._probe_wanted()
+            if probe_wanted:
+                probe_var = tk.StringVar(value=_("🔑 Events probe: checking…"))
+                probe_label = ttk.Label(acct, textvariable=probe_var,
+                                        wraplength=560, justify="left")
+                probe_label.pack(anchor="w", pady=(0, 2), before=acct_label)
+                ttk.Label(acct, text=TWO_SIGN_INS_TEXT(), wraplength=560,
+                          justify="left", foreground="#555577").pack(
+                              anchor="w", fill="x", pady=(6, 0))
+
+            def paint_probe():
+                if not probe_wanted:
+                    return
+                def work():
+                    try:
+                        doc = _TWE.check_session(self._account_email, force=True)
+                    except Exception:
+                        doc = None
+                    def apply_probe():
+                        text, color = self._probe_text(doc)
+                        probe_var.set(text)
+                        probe_label.config(foreground=color)
+                        self._paint_probe_line(doc)   # ligne principale aussi
+                    try:
+                        self._ui(apply_probe)
+                    except tk.TclError:
+                        pass
+                threading.Thread(target=work, daemon=True).start()
 
             def paint_acct():
                 # 1.25.4 — GARDE-FOU BINAIRE, AVANT toute sonde. « --check-auth »
@@ -4804,7 +5059,7 @@ class MappingEditor(tk.Tk):
                 _motif = (appconfig.cli_unusable_reason(cli_path())
                           if _HAS_CONFIG else None)
                 if _motif:
-                    acct_var.set(_("🔑 Proton CLI unusable — fix the path "
+                    acct_var.set(_("🔑 Proton Drive CLI: unusable — fix the path "
                                    "below, then press OK"))
                     acct_label.config(foreground="#d2294b")
                     # Le bouton de connexion lance « proton-drive auth login »
@@ -4826,19 +5081,16 @@ class MappingEditor(tk.Tk):
                     if ok is None:
                         return   # pas conclu -> on garde « Vérification… »
                     def apply_state():
-                        user = self._account_email
-                        if ok:
-                            acct_var.set(_("🔑 Connected — {u}").format(u=user)
-                                         if user else _("🔑 Connected"))
-                            acct_label.config(foreground="#1a9e57")
-                        else:
-                            acct_var.set(_("🔑 Session expired or locked"))
-                            acct_label.config(foreground="#d2294b")
+                        acct_var.set(self._cli_text(ok))
+                        acct_label.config(
+                            foreground="#1a9e57" if ok else "#d2294b")
                         self._set_auth_state(ok)   # témoin du bas, en même temps
                     try:
                         self._ui(apply_state)
                     except tk.TclError:
                         pass   # dialogue fermé entre-temps
+                    # La sonde après le CLI : son adresse sert à comparer.
+                    paint_probe()
                 threading.Thread(target=work, daemon=True).start()
 
             def sign_in():
@@ -4851,7 +5103,8 @@ class MappingEditor(tk.Tk):
                         pass
                     paint_acct()
                     self._refresh_auth_indicator()
-                ProtonLoginDialog(dlg, on_done=done)
+                # Ne refait que les connexions coupées : le CLI, puis la sonde.
+                ProtonLoginDialog(dlg, on_done=done, steps=self._sign_in_steps())
 
             # 1.25.4 — référence conservée : paint_acct() grise ce bouton
             # quand le binaire enregistré est inutilisable.
@@ -6023,6 +6276,7 @@ class MappingEditor(tk.Tk):
                 self._ui(self._mark_auth_disconnected)
             else:
                 self._ui(self._mark_auth_connected)
+            self._ui(self._reread_probe_line)
         except Exception as e:
             self._append_output("\n" + _("=== Launch error: {e} ===").format(e=e) + "\n\n")
             self._ui(lambda: self.status.set(_("Error: {e}").format(e=e)))
@@ -6659,6 +6913,7 @@ class MappingEditor(tk.Tk):
                 self._ui(self._mark_auth_disconnected)
             else:
                 self._ui(self._mark_auth_connected)
+            self._ui(self._reread_probe_line)
 
             # 4) Redémarrer le consommateur et le timer.
             if _HAS_REALTIME:
@@ -7220,22 +7475,52 @@ class ProtonLoginDialog(tk.Toplevel):
     On n'affiche que l'URL de secours (si le navigateur ne s'ouvre pas) et le
     message de succès."""
 
-    def __init__(self, parent, on_done=None):
+    def __init__(self, parent, on_done=None, steps=None):
         super().__init__(parent)
         install_ui_pump(self)                # canal fil-secondaire → fil principal
         self.parent = parent
         self.on_done = on_done
+        # Étapes : [(nom affiché, commande)], lancées l'une après l'autre ; un
+        # échec arrête la suite. Par défaut, la seule connexion du CLI. Avec la
+        # synchro deux sens, la sonde d'événements a sa propre connexion (et,
+        # connectée au mauvais compte, une déconnexion d'abord).
+        self._steps = list(steps) if steps else [
+            (_("Proton Drive CLI"), realtime_manager.auth_login_command())]
+        self._step = 0
         self._proc = None
         self._alive = True
         self._url = None
         self.title(_("Sign in to Proton"))
-        self.geometry("640x360")
-        self.minsize(520, 300)
+        # Sans saut : cachée pendant la construction, puis taille ET position
+        # posées ensemble, un seul affichage, et le grab APRÈS l'affichage.
+        self.withdraw()
         self.transient(parent)
-        _safe_grab(self)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._build()
+        self._place()
+        self.deiconify()
+        _safe_grab(self)
         self._start_login()
+
+    def _place(self):
+        """Taille tirée du contenu (le texte des deux connexions l'allonge),
+        plafonnée à 90 % de l'écran, et position bornée aux deux bouts pour
+        rester entièrement visible. L'état et « Fermer » sont placés AVANT la
+        zone de sortie : à court de place, c'est elle qui rétrécit, jamais eux.
+        Une taille fixe les a fait disparaître sous le texte ajouté."""
+        self.update_idletasks()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = min(max(640, self.winfo_reqwidth()), int(sw * 0.95))
+        h = min(self.winfo_reqheight(), int(sh * 0.90))
+        try:
+            px = self.parent.winfo_rootx() + (self.parent.winfo_width() - w) // 2
+            py = self.parent.winfo_rooty() + (self.parent.winfo_height() - h) // 2
+        except tk.TclError:
+            px, py = (sw - w) // 2, (sh - h) // 2
+        x = max(0, min(px, sw - w))
+        y = max(0, min(py, sh - h))
+        self.minsize(min(520, w), min(300, h))
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _build(self):
         top = ttk.Frame(self, padding=10)
@@ -7244,6 +7529,13 @@ class ProtonLoginDialog(tk.Toplevel):
             "A browser window will open for you to sign in to Proton "
             "(password and 2FA stay in the browser — never handled here).\n"
             "Keep this window open until it confirms success.")).pack(anchor="w")
+        # Une connexion de la sonde : dire pourquoi Proton redemande les
+        # identifiants (validé : « cela peut être déroutant »).
+        if any(cmd and cmd[-1] == "login"
+               and os.path.basename(cmd[0]) == "proton-sync-events"
+               for _n, cmd in self._steps):
+            ttk.Label(top, justify="left", wraplength=600,
+                      text=TWO_SIGN_INS_TEXT()).pack(anchor="w", pady=(6, 0))
 
         # URL de secours (copiable) si le navigateur ne s'ouvre pas seul.
         urow = ttk.Frame(self, padding=(10, 0))
@@ -7255,19 +7547,21 @@ class ProtonLoginDialog(tk.Toplevel):
                                    command=self._copy_url, state="disabled")
         self.copy_btn.pack(side="left", padx=(6, 0))
 
-        # Sortie du CLI.
+        # Le bas d'abord (« Fermer », puis l'état) : emballés avant la sortie,
+        # ils gardent leur place quand la fenêtre manque de hauteur.
+        self.close_btn = ttk.Button(self, text=_("Close"), command=self._close)
+        self.close_btn.pack(side="bottom", pady=8)
+
+        self.status_var = tk.StringVar(value=_("Starting sign-in…"))
+        ttk.Label(self, textvariable=self.status_var,
+                  font=("", 10, "bold")).pack(side="bottom", anchor="w", padx=10)
+
+        # Sortie du CLI : elle prend ce qui reste.
         body = ttk.LabelFrame(self, text=_("Sign-in progress"), padding=6)
         body.pack(side="top", fill="both", expand=True, padx=10, pady=6)
         self.out = tk.Text(body, wrap="word", height=8, font=("monospace", 9),
                            state="disabled")
         self.out.pack(fill="both", expand=True)
-
-        self.status_var = tk.StringVar(value=_("Starting sign-in…"))
-        ttk.Label(self, textvariable=self.status_var,
-                  font=("", 10, "bold")).pack(side="top", anchor="w", padx=10)
-
-        self.close_btn = ttk.Button(self, text=_("Close"), command=self._close)
-        self.close_btn.pack(side="bottom", pady=8)
 
     def _copy_url(self):
         if self._url:
@@ -7295,14 +7589,29 @@ class ProtonLoginDialog(tk.Toplevel):
             self.status_var.set(text)
 
     def _start_login(self):
+        name, cmd = self._steps[self._step]
+        if len(self._steps) > 1:
+            self._set_status(_("Step {i} of {n}: {s}…").format(
+                i=self._step + 1, n=len(self._steps), s=name))
+            self._append("── " + name + " ──\n")
+        # Nouvelle étape : nouvelle URL de secours possible.
+        self._url = None
+        self.url_var.set("")
+        self.copy_btn.config(state="disabled")
         try:
+            if not cmd:
+                raise FileNotFoundError
             self._proc = subprocess.Popen(
-                realtime_manager.auth_login_command(),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, bufsize=1)
-        except FileNotFoundError:
-            self._append(_("[proton-drive binary not found]\n"))
-            self._set_status(_("❌ proton-drive not found — check its path."))
+        except (FileNotFoundError, OSError):
+            self._append(_("[{s}: program not found]\n").format(s=name))
+            self._set_status(_("❌ {s} not found — check its path.").format(s=name))
+            if self.on_done:
+                try:
+                    self.on_done()
+                except Exception:
+                    pass
             return
         threading.Thread(target=self._reader, daemon=True).start()
 
@@ -7323,8 +7632,15 @@ class ProtonLoginDialog(tk.Toplevel):
     def _finished(self, code):
         if not self.winfo_exists():
             return
+        if code == 0 and self._alive and self._step + 1 < len(self._steps):
+            self._step += 1
+            self._start_login()
+            return
         if code == 0:
             self._set_status(_("✓ Connected to Proton."))
+        elif len(self._steps) > 1:
+            self._set_status(_("❌ {s}: sign-in failed (code {c}).").format(
+                s=self._steps[self._step][0], c=code))
         else:
             self._set_status(_("❌ Sign-in failed (code {c}).").format(c=code))
         if self.on_done:

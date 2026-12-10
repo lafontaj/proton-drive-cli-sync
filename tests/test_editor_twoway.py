@@ -35,9 +35,11 @@ def _stub(ed):
         _warn_revisions_unsupported=lambda: None,
         _warn_permanent_delete_unsupported=lambda: None,
         _warn_cross_file_conflicts=lambda: None,
+        _refresh_probe_line=lambda **_k: None,
     )
     stub._warn_arrival_conflicts = lambda: ed.MappingEditor._warn_arrival_conflicts(stub)
     stub._warn_twoway_conflicts = lambda: ed.MappingEditor._warn_twoway_conflicts(stub)
+    stub._twoway_mappings = lambda: ed.MappingEditor._twoway_mappings(stub)
     return stub
 
 
@@ -688,7 +690,7 @@ def _run_commands(ed, monkeypatch, tmp_path, codes, stop_after_first=False):
         _current_log_path=None, _prime_running=False,
         status=types.SimpleNamespace(set=lambda *_a: None))
     for name in ("_mark_auth_connected", "_mark_auth_disconnected", "_check_auth_settled",
-                 "_warn_unreadable", "_refresh_state_column"):
+                 "_warn_unreadable", "_refresh_state_column", "_reread_probe_line"):
         setattr(stub, name, lambda *a, **k: None)
     for name in ("run_button", "prime_button", "reset_button", "cache_stop_button"):
         setattr(stub, name, types.SimpleNamespace(config=lambda **k: None,
@@ -723,3 +725,52 @@ def test_stop_during_the_reset_skips_the_full_check(ed, monkeypatch, tmp_path):
     run, out = _run_commands(ed, monkeypatch, tmp_path, codes=[0, 0], stop_after_first=True)
     assert run == [["reset"]]
     assert "error" not in out.lower()
+
+
+# ── The events probe line follows the two-way mappings of the list ───────────
+
+def test_the_probe_line_sees_the_two_way_mappings_of_a_loaded_file(ed, shown, tmp_path):
+    # Two-way entries are loaded into the list, not left aside: the probe
+    # line must find them there, with the same rule as the rest of the editor.
+    stub = _stub(ed)
+    _load(ed, stub, tmp_path / "m.json",
+          {"mappings": [_m("/h/Up", "/my-files")],
+           "sync_mappings": [_tw("/h/Two", "/my-files", source_kind="local")]})
+    found = ed.MappingEditor._twoway_mappings(stub)
+    assert [m["source"] for m in found] == ["/h/Two"]
+    assert ed.MappingEditor._probe_wanted(stub)
+
+
+def test_the_probe_line_is_not_wanted_without_a_two_way_mapping(ed, shown, tmp_path):
+    stub = _stub(ed)
+    _load(ed, stub, tmp_path / "m.json", {"mappings": [_m("/h/Up", "/my-files")]})
+    assert ed.MappingEditor._twoway_mappings(stub) == []
+    assert not ed.MappingEditor._probe_wanted(stub)
+
+
+def test_the_probe_line_follows_the_list_before_saving(ed, shown, tmp_path):
+    # A two-way mapping added or removed in the window counts at once.
+    stub = _stub(ed)
+    _load(ed, stub, tmp_path / "m.json", {"mappings": []})
+    stub.mappings.append(_tw("/h/Two", "/my-files", source_kind="local"))
+    assert ed.MappingEditor._probe_wanted(stub)
+    mk.set_sync_mode(stub.mappings[0], "upload")
+    assert not ed.MappingEditor._probe_wanted(stub)
+
+
+def test_refreshing_the_list_refreshes_the_probe_line(ed):
+    calls = []
+    rows = []
+    stub = types.SimpleNamespace(
+        mappings=[_tw("/h/Two", "/my-files")],
+        tree=types.SimpleNamespace(get_children=lambda: (), delete=lambda *a: None,
+                                   insert=lambda *a, **k: rows.append(k)),
+        _mapping_state_symbol=lambda m: "",
+        _cli_supports_revisions=lambda: True,
+        _refresh_probe_line=lambda **k: calls.append(k))
+    # While the window is being built there is no probe line yet.
+    ed.MappingEditor._refresh_tree(stub)
+    assert calls == [] and len(rows) == 1
+    stub._probe_lock = object()
+    ed.MappingEditor._refresh_tree(stub)
+    assert calls == [{}]

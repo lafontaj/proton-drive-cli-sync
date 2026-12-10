@@ -71,6 +71,7 @@ def _editor_stub():
         _warn_permanent_delete_unsupported=lambda: None,
         _warn_cross_file_conflicts=lambda: None,
         _warn_twoway_conflicts=lambda: None,
+        _refresh_probe_line=lambda **_k: None,
     )
     stub._warn_arrival_conflicts = lambda: ed.MappingEditor._warn_arrival_conflicts(stub)
     return ed, stub, warnings
