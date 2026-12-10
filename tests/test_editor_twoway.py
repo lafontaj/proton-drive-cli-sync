@@ -535,6 +535,32 @@ def test_reset_of_both_kinds_runs_the_reset_then_the_full_check(
     assert cmds[1][-2:] == ["--only-source", "/h/Share"]
 
 
+
+# The two-way note is read before the question it bears on, not after it.
+
+def test_priming_dialog_puts_the_two_way_note_before_the_question(
+        ed, host, monkeypatch, shown, tmp_path):
+    _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO])
+    said = []
+    monkeypatch.setattr(ed, "dlg_confirm", lambda _w, text, **k: said.append(text) or False)
+    ed.MappingEditor.on_prime_cache(host)
+    [text] = said
+    note = text.index("Two-way mappings are not primed")
+    assert text.rstrip().endswith("Start priming?")
+    assert note < text.index("Start priming?")
+
+
+def test_reset_dialog_puts_the_two_way_note_before_the_question(
+        ed, host, monkeypatch, shown, tmp_path):
+    _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 0, 1)
+    said = []
+    monkeypatch.setattr(ed, "dlg_confirm_checkbox",
+                        lambda _w, text, **k: said.append(text) or (False, False))
+    ed.MappingEditor.on_reset_mapping(host)
+    [text] = said
+    assert text.rstrip().endswith("Start reset?")
+    assert text.index("Two-way mappings are not purged") < text.index("Start reset?")
+
 def _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, mappings):
     """A saved source file holding `mappings`, a picked destination file holding
     `dest_doc`, the first mapping selected, every dialog answered yes."""

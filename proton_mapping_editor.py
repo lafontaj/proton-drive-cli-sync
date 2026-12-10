@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.36.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.36.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -6463,6 +6463,7 @@ class MappingEditor(tk.Tk):
         # lots : un unique passage --delete réalise nativement le comportement
         # « chaque mapping avec ses options ».
         names = "\n  • ".join(os.path.basename(s) for s in sources + twoway_sources)
+        # La note vient AVANT la question finale : on la lit avant de répondre.
         twoway_note = ("\n\n" + _("Two-way mappings are not primed: they get a "
                        "full check instead, which lists Proton again and "
                        "reconciles both sides without deleting anything.")
@@ -6483,8 +6484,9 @@ class MappingEditor(tk.Tk):
               "processing.\n\n"
               "The real-time consumer and the scheduled timer are paused during "
               "priming and restored afterwards. This can take a while on large "
-              "folders (it is interruptible and resumes where it left off).\n\n"
-              "Start priming?").format(scope=scope, names=names) + twoway_note,
+              "folders (it is interruptible and resumes where it left off)."
+              ).format(scope=scope, names=names) + twoway_note
+            + "\n\n" + _("Start priming?"),
             title=_("Prime cache"), kind="question",
             ok_text=_("Start priming"), cancel_text=_("Cancel")):
             self.status.set(_("Priming cancelled."))
@@ -6550,6 +6552,7 @@ class MappingEditor(tk.Tk):
 
         names = "\n  • ".join(os.path.basename(s.rstrip("/"))
                               for s in sources + twoway_sources)
+        # La note vient AVANT la question finale : on la lit avant de répondre.
         twoway_note = ("\n\n" + _("Two-way mappings are not purged: they get a "
                        "full check instead, which lists Proton again and "
                        "reconciles both sides without deleting anything.")
@@ -6572,9 +6575,9 @@ class MappingEditor(tk.Tk):
               "checked the re-upload succeeded.\n\n"
               "Real-time consumer and the scheduled timer are paused during the "
               "reset and restored afterwards. It is interruptible: to resume, just "
-              "press Reset again (idempotent).\n\n"
-              "Start reset?").format(n=len(sources) + len(twoway_sources),
-                                     names=names) + twoway_note,
+              "press Reset again (idempotent).").format(
+                  n=len(sources) + len(twoway_sources), names=names)
+            + twoway_note + "\n\n" + _("Start reset?"),
             checkbox_text=_("Also empty the remote folder (→ Proton trash)"),
             title=_("Reset mapping"), kind="warning",
             ok_text=_("Start reset"), cancel_text=_("Cancel"),
