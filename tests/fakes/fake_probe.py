@@ -3,14 +3,24 @@
 experimental/events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
 
     fake_probe.py events changes [-k] [-e] [-j] <folder>
+    fake_probe.py events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
     fake_probe.py auth status -j
 
-It accepts exactly the options the real probe accepts (-k/--keep, -e/--events,
--j/--json) and rejects every other one. Its state is
-$PROTON_SYNC_EVENTS_DIR/changes-state.json: what the watched folder held at the
-last bookmark. A change is the difference between that snapshot and the fake
-Drive now, found by node uid. The first run on a folder, or on another folder,
-only sets the starting point (and saves it even with --keep, like the real one).
+It accepts exactly the options the real probe accepts (-s/--shared, -k/--keep,
+-e/--events, -j/--json) and rejects every other one. With one folder and no
+-s, its state is $PROTON_SYNC_EVENTS_DIR/changes-state.json: what the watched
+folder held at the last bookmark. A change is the difference between that
+snapshot and the fake Drive now, found by node uid. The first run on a folder,
+or on another folder, only sets the starting point (and saves it even with
+--keep, like the real one).
+
+With -s (or several folders), like the real probe: one record per folder in
+$PROTON_SYNC_EVENTS_DIR/shared/folders/, one JSON object
+{"shared": true, "folders": [...], "forgotten": []} with one entry per folder
+in the order given. A folder without a record is taken over from a state left
+in shared/legacy/ (any file whose folderPath matches), else listed: one per
+run, the others answer "pending". A folder not found or in the trash answers
+"error" and loses its record; the others are read.
 
 `auth status -j` answers like the real probe: exit 0 and
 {"signedIn": true, "primaryEmail": ..., "emails": [...]} for the account of the
@@ -27,6 +37,7 @@ Test controls, all in the environment:
                       hang, badjson, escape, killparent; ":ack" applies to the
                       runs without --keep only, without a suffix to every run
   FAKE_PROBE_NOTE     text added to the notes of every run (to model a probe note)
+  FAKE_PROBE_NO_SHARED  set: behave like a probe older than -s (rejects it)
   FAKE_PROBE_SCRIPT   JSON file {"<run number>" or "ack": [{"op": "write", "path": "/my-files/x",
                       "text": "..."}, {"op": "trash", "path": ...},
                       {"op": "move", "from": ..., "to": ...}]} applied to the
@@ -34,7 +45,7 @@ Test controls, all in the environment:
                       arrives between two runs
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import base64
 import hashlib
@@ -48,7 +59,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import remote_state  # noqa: E402
 
 KNOWN_OPTIONS = {"-k": "keep", "--keep": "keep", "-e": "events",
-                 "--events": "events", "-j": "json", "--json": "json"}
+                 "--events": "events", "-j": "json", "--json": "json",
+                 "-s": "shared", "--shared": "shared"}
 
 HELP = """Usage: proton-sync-events events changes [options] <path>
 
@@ -257,12 +269,15 @@ def main(argv):
         elif token in ("-h", "--help"):
             print(HELP)
             return 0
-        elif token in KNOWN_OPTIONS:
+        elif token in KNOWN_OPTIONS and not (
+                KNOWN_OPTIONS[token] == "shared"
+                and os.environ.get("FAKE_PROBE_NO_SHARED")):
             flags[KNOWN_OPTIONS[token]] = True
         else:
             _fail(_unknown_option_text(token))
-    if len(paths) != 1:
-        _fail("Usage: proton-sync-events events changes [options] <path>")
+    if not paths or (len(paths) > 1 and os.environ.get("FAKE_PROBE_NO_SHARED")):
+        _fail("Expected 1 arguments, got %d" % len(paths))
+    shared = flags.get("shared") or len(paths) > 1
     folder = remote_state.normalize(paths[0])
     data_dir = os.environ.get("PROTON_SYNC_EVENTS_DIR")
     if not data_dir:
@@ -291,6 +306,9 @@ def main(argv):
     drive = os.environ.get("FAKE_PROTON_STATE")
     state = remote_state.load(drive)
     remote_state.assign_uids(state)
+    if shared:
+        return _shared(flags, [remote_state.normalize(p) for p in paths],
+                       state, data_dir, fault)
     node = state["nodes"].get(folder)
     state_path = os.path.join(data_dir, "changes-state.json")
     if not isinstance(node, dict) or node.get("type") != "folder":
@@ -330,6 +348,97 @@ def main(argv):
             advanced = True
     return _print(flags, folder, initialized, events_read, changes, notes,
                   advanced, fault)
+
+
+def _shared_file(data_dir, kind, folder):
+    name = hashlib.sha1(folder.encode("utf-8")).hexdigest() + ".json"
+    return os.path.join(data_dir, "shared", kind, name)
+
+
+def _legacy(data_dir, folder):
+    """(file, saved state) of a single-folder state left to take over."""
+    base = os.path.join(data_dir, "shared", "legacy")
+    for name in sorted(os.listdir(base)) if os.path.isdir(base) else ():
+        path = os.path.join(base, name)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if isinstance(saved, dict) and saved.get("folderPath") == folder:
+            return path, saved
+    return None, None
+
+
+def _shared(flags, folders, state, data_dir, fault):
+    keep = flags.get("keep")
+    turns = 1
+    out = []
+    for folder in dict.fromkeys(folders):
+        record_path = _shared_file(data_dir, "folders", folder)
+        os.makedirs(os.path.dirname(record_path), exist_ok=True)
+        node = state["nodes"].get(folder)
+        entry = {"folder": folder, "initialized": False, "pending": False,
+                 "eventsRead": 0, "changes": [], "notes": [],
+                 "bookmarkAdvanced": False, "caughtUp": False}
+        if not isinstance(node, dict) or node.get("type") != "folder":
+            entry["error"] = "%s was not found" % folder
+        elif node.get("trashed"):
+            entry["error"] = "%s is in the trash" % folder
+        if "error" in entry:
+            if os.path.exists(record_path):
+                os.remove(record_path)
+            out.append(entry)
+            continue
+        cur = _snapshot(state, folder)
+        saved = None
+        try:
+            with open(record_path, "r", encoding="utf-8") as handle:
+                saved = json.load(handle)
+        except (OSError, ValueError):
+            saved = None
+        legacy_path = None
+        if saved is None:
+            legacy_path, saved = _legacy(data_dir, folder)
+            if saved is not None:
+                entry["notes"].append("Taken over from a single-folder state.")
+                entry["caughtUp"] = True
+        if saved is None:
+            if turns <= 0:
+                entry["pending"] = True
+                entry["notes"].append(
+                    "Waits for its turn: one new folder is listed in full per run.")
+                out.append(entry)
+                continue
+            turns -= 1
+            entry["initialized"] = True
+            entry["notes"].append("Starting point set: %d item(s) known in %s."
+                                  % (len(cur), folder))
+            _save(record_path, folder, cur)
+            entry["bookmarkAdvanced"] = True
+            out.append(entry)
+            continue
+        entry["changes"] = _diff(saved["entries"], cur, state, folder)
+        entry["eventsRead"] = len(entry["changes"])
+        if not keep:
+            _save(record_path, folder, cur)
+            entry["bookmarkAdvanced"] = True
+            if legacy_path:
+                os.remove(legacy_path)
+        out.append(entry)
+    if fault == "badjson":
+        print("this is not json {")
+        return 0
+    if fault == "escape":
+        for entry in out:
+            entry["changes"] = [{"action": "created", "type": "file",
+                                 "path": "../outside.txt", "size": 1,
+                                 "sha1": "0" * 40}]
+    if os.environ.get("FAKE_PROBE_NOTE"):
+        for entry in out:
+            entry["notes"].append(os.environ["FAKE_PROBE_NOTE"])
+    print(json.dumps({"shared": True, "folders": out, "forgotten": []}))
+    return 0
 
 
 def _save(path, folder, entries):

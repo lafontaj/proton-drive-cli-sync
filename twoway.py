@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 import os
 import posixpath
@@ -207,6 +207,21 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
     runnable = restrict(runnable, only_source)
     if total is None:
         total = first - 1 + len(runnable)
+    # One probe run for all of them, then one more for those that complete.
+    twoway_events.begin_pass(runnable, config_path, dry_run=dry_run)
+    try:
+        out = _run_each(runnable, first, total, config_path, cache, global_ex,
+                        dry_run, verbose, allow_mass_delete, delete, full_check)
+    except BaseException:
+        twoway_events.abandon_pass()
+        raise
+    twoway_events.end_pass()
+    return out
+
+
+def _run_each(runnable, first, total, config_path, cache, global_ex, dry_run,
+              verbose, allow_mass_delete, delete, full_check):
+    import twoway_events
     out = []
     for i, m in enumerate(runnable, first):
         print(_("\n\u25b6 Two-way mapping {i}/{n}: {s}  =>  {d}").format(

@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.27.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.27.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -3735,8 +3735,10 @@ def _summary_line():
              "mappings {mappings_complete}/{mappings_total}.").format(**_RUN.to_dict())
     paused = _RUN.to_dict().get("twoway_paused", 0)
     if paused:
-        line += " " + _("Two-way sync paused: {n} mapping(s), the events probe "
-                        "could not be used (the reason is above).").format(n=paused)
+        # The reason is on the pause line of each mapping: the probe may have
+        # failed, or simply left a new folder for a later pass.
+        line += " " + _("Two-way sync paused: {n} mapping(s) (the reason is "
+                        "above).").format(n=paused)
     return line
 
 

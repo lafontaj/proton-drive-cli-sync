@@ -47,7 +47,7 @@ def probe(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(target) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("FAKE_PROBE_LOG", str(log))
     for name in ("FAKE_PROBE_FAULT", "FAKE_PROBE_SCRIPT", "FAKE_PROBE_NOTE",
-                 "FAKE_PROBE_AUTH"):
+                 "FAKE_PROBE_AUTH", "FAKE_PROBE_NO_SHARED"):
         monkeypatch.delenv(name, raising=False)
 
     class _Probe:
@@ -504,7 +504,10 @@ def test_the_watched_folder_trashed_gives_a_full_listing_and_loses_nothing(
     fake_drive._update(lambda s: remote_state.trash_tree(s, REMOTE + "/Docs"))
     start = len(fake_drive.calls())
     result = _events(engine, cfg)
-    assert "State reset" in result.stdout or "was lost" in result.stdout
+    # The probe reports it lost, or cannot read it at all: either way the
+    # mapping is not reconciled against an empty Proton side.
+    assert ("State reset" in result.stdout or "was lost" in result.stdout
+            or "\u23f8 Two-way sync paused" in result.stdout), result.stdout
     assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
     assert (src / "Docs" / "sub" / "b.txt").exists()
     assert _verbs(fake_drive, start, "trash") == []
@@ -627,7 +630,7 @@ def test_a_dry_run_does_not_call_the_probe_and_writes_no_data_folder(
 # ── Two mappings ─────────────────────────────────────────────────────────────
 
 
-def test_two_mappings_get_two_data_folders_that_never_overlap(
+def test_the_mappings_of_a_file_share_one_probe_run_and_one_data_folder(
         fake_drive, local_tree, write_mappings, engine, probe, tmp_path):
     one = local_tree({"One/a.txt": (b"A", 1_000_000_000)})
     other = tmp_path / "src2"
@@ -641,14 +644,24 @@ def test_two_mappings_get_two_data_folders_that_never_overlap(
         result = _events(engine, cfg)
         assert result.returncode == 0, result.stdout + result.stderr
     dirs = {run["data_dir"] for run in probe.runs()}
-    assert len(dirs) == 2
-    first, second = sorted(dirs)
-    assert not first.startswith(second + os.sep)
-    assert not second.startswith(first + os.sep)
+    assert len(dirs) == 1
     assert fake_drive.content(REMOTE + "/One/a.txt") == b"A"
     assert fake_drive.content(REMOTE + "/Two/b.txt") == b"B"
     for run in probe.runs():
-        assert run["args"][-1] in (REMOTE + "/One", REMOTE + "/Two")
+        assert "-s" in run["args"]
+        assert run["args"][-2:] == [REMOTE + "/One", REMOTE + "/Two"]
+
+
+def test_another_mappings_file_gets_another_data_folder(
+        fake_drive, local_tree, write_mappings, engine, probe, tmp_path):
+    src = local_tree({"One/a.txt": (b"A", 1_000_000_000)})
+    fake_drive.seed_folder(REMOTE + "/One")
+    first = write_mappings([_mapping(src / "One")])
+    second = tmp_path / "other-mappings.json"
+    second.write_text(first.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _events(engine, first).returncode == 0
+    assert _events(engine, second).returncode == 0
+    assert len({run["data_dir"] for run in probe.runs()}) == 2
 
 
 # ── The probe, read directly ─────────────────────────────────────────────────
