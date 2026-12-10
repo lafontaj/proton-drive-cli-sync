@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 import os
 import posixpath
@@ -153,18 +153,14 @@ def plan(sync_mappings, upload_mappings):
     return runnable, skipped
 
 
-def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
-             only_source=None, dry_run=False, verbose=False, allow_mass_delete=False, delete=False,
-             full_check=False, blocked=None):
-    """Run the two-way pass of one engine run. Returns a list of
-    (source, complete, unreadable) for the health report.
+def scope(sync_mappings, upload_mappings, blocked=None):
+    """The two-way entries a pass runs, before any ``--only-source``:
+    (runnable, skipped), skipped being a list of (mapping, log line).
 
-    Every mapping goes through the events trigger (``twoway_events``); one
-    it paused (``PAUSED``) is not counted and not in the health list.
-    ``upload_mappings`` is the full ``mappings`` list, for the overlap check;
-    ``blocked`` maps id(mapping) to (reason, other, detail, file) for the
-    mappings that overlap a mapping of the other service's file."""
-    import twoway_events
+    ``plan`` plus the overlaps with the other service's file (``blocked``
+    maps id(mapping) to (reason, other, detail, file)). Prints nothing: the
+    engine counts the runnable ones in its header before the pass starts,
+    and ``run_pass`` prints the skipped ones when it gets to them."""
     runnable, skipped = plan(sync_mappings, upload_mappings)
     if blocked:
         still = []
@@ -179,16 +175,42 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
             else:
                 still.append(m)
         runnable = still
+    return runnable, skipped
+
+
+def restrict(runnable, only_source):
+    """Keep the entries whose source is one of ``only_source`` (all of them
+    when it is empty)."""
+    if not only_source:
+        return list(runnable)
+    wanted = {os.path.normpath(s) for s in only_source}
+    return [m for m in runnable if os.path.normpath(m["source"]) in wanted]
+
+
+def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
+             only_source=None, dry_run=False, verbose=False, allow_mass_delete=False, delete=False,
+             full_check=False, blocked=None, first=1, total=None):
+    """Run the two-way pass of one engine run. Returns a list of
+    (source, complete, unreadable) for the health report.
+
+    Every mapping goes through the events trigger (``twoway_events``); one
+    it paused (``PAUSED``) is not counted and not in the health list.
+    ``upload_mappings`` is the full ``mappings`` list, for the overlap check;
+    ``blocked`` as in ``scope``. The mappings are numbered as the upload
+    ones, after them: ``first`` is the number of the first two-way mapping,
+    ``total`` the number of mappings of the whole pass (both kinds); by
+    default they are numbered on their own."""
+    import twoway_events
+    runnable, skipped = scope(sync_mappings, upload_mappings, blocked)
     for _skipped, line in skipped:
         print("  \u23ed " + line)
-    if only_source:
-        wanted = {os.path.normpath(s) for s in only_source}
-        runnable = [m for m in runnable
-                    if os.path.normpath(m["source"]) in wanted]
+    runnable = restrict(runnable, only_source)
+    if total is None:
+        total = first - 1 + len(runnable)
     out = []
-    for m in runnable:
-        print(_("\n\u25b6 Two-way mapping: {s}  =>  {d}").format(
-            s=m["source"], d=m["dest_parent"]))
+    for i, m in enumerate(runnable, first):
+        print(_("\n\u25b6 Two-way mapping {i}/{n}: {s}  =>  {d}").format(
+            i=i, n=total, s=m["source"], d=m["dest_parent"]))
         _ps._RUN.mappings_total += 1
         if not os.path.exists(m["source"]):
             print(_("  \u274c Source not found, skipped: {s}").format(s=m["source"]))
@@ -1219,6 +1241,12 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
             # comes back on the next pass. Nothing waits for --delete, and
             # the row, no longer synced, brings its folder into that pass.
             _set_state(row, "pending-down", ctx)
+            # Said now, not only when it comes back: whoever deleted it should
+            # not wonder, until then, why Proton still has it.
+            print("  ℹ  [restore] " + _(
+                "{p}: deleted here, but deletions are off; it is kept on "
+                "Proton and downloaded again on the next pass.").format(
+                    p=local_path))
             if ctx.opts.get("mount_lost"):
                 ok = False
         else:

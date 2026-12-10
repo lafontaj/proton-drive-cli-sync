@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.26.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.27.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -4272,7 +4272,21 @@ def main():
     if args.delete:
         extras.append("delete")
     extras_str = f" [{', '.join(extras)}]" if extras else ""
-    print(_("== Proton Drive sync — {n} entry(ies) — {m}{x} ==").format(n=len(mappings), m=mode, x=extras_str))
+    # Mappings deux sens que ce passage lancera (avant --only-source) : ils
+    # comptent dans l'en-tête et sont numérotés à la suite des mappings à sens
+    # unique (« ▶ Two-way mapping 4/4 »), pour que l'en-tête annonce le nombre
+    # réel. Ceux qu'un chevauchement ou une entrée invalide écarte gardent leur
+    # ligne « ⏭ » et ne sont pas comptés, comme ils ne sont pas lancés.
+    twoway_runnable = []
+    if sync_mappings and not args.reset_source:
+        try:
+            import twoway
+            twoway_runnable, _tw_skipped = twoway.scope(
+                sync_mappings, mappings, twoway_blocked)
+        except Exception:
+            twoway_runnable = []    # le passage deux sens dira lui-même pourquoi
+    print(_("== Proton Drive sync — {n} entry(ies) — {m}{x} ==").format(
+        n=len(mappings) + len(twoway_runnable), m=mode, x=extras_str))
     # Contrôle de version du CLI : le moteur tourne SANS ÉCRAN (timers systemd,
     # consommateur temps réel). Il ne doit JAMAIS s'interrompre pour un écart de
     # version — un logiciel de sauvegarde qui s'arrête en silence serait pire que
@@ -4344,10 +4358,13 @@ def main():
     if args.only_source:
         wanted = {os.path.normpath(s) for s in args.only_source}
         kept = [m for m in mappings if os.path.normpath(m.get("source", "")) in wanted]
-        skipped = len(mappings) - len(kept)
+        n_all = len(mappings) + len(twoway_runnable)
         mappings = kept
+        twoway_runnable = twoway.restrict(twoway_runnable, args.only_source) \
+            if twoway_runnable else []
         print(_("   ⟳ Restricted to {n} selected mapping(s)"
-                " (of {t}).").format(n=len(mappings), t=len(mappings) + skipped))
+                " (of {t}).").format(n=len(mappings) + len(twoway_runnable),
+                                     t=n_all))
 
     if args.delete:
         n_del = sum(1 for m in mappings if m.get("allow_delete"))
@@ -4530,7 +4547,8 @@ def main():
         # En vérification SHA1, la mention est AJOUTÉE après la ligne d'origine,
         # sans la changer : la lecture des journaux s'appuie sur sa forme.
         _head = _("\n▶ Mapping {i}/{n} : {s}  =>  {d}").format(
-            i=i, n=len(mappings), s=m["source"], d=m["dest_parent"])
+            i=i, n=len(mappings) + len(twoway_runnable), s=m["source"],
+            d=m["dest_parent"])
         if args.verify_hash:
             _head += _("  — SHA1 check of all content")
         print(_head)
@@ -4587,7 +4605,9 @@ def main():
                 only_source=args.only_source, dry_run=args.dry_run,
                 verbose=args.verbose,
                 allow_mass_delete=args.allow_mass_delete, delete=args.delete,
-                full_check=args.twoway_full_check, blocked=twoway_blocked):
+                full_check=args.twoway_full_check, blocked=twoway_blocked,
+                first=len(mappings) + 1,
+                total=len(mappings) + len(twoway_runnable)):
             health.append((src, complete, unreadable))
 
     # Publication de l'état de santé : ce que ce passage a constaté, réécrit
