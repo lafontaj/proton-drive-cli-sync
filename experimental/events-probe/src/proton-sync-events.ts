@@ -1,11 +1,12 @@
 /**
  * proton-sync-events — experimental, read-only probe for proton-drive-cli-sync.
  *
- * Built from the official Proton Drive CLI sources, with only three commands:
- * sign in, sign out, and report the changes in one Drive folder since the last
- * run, read from the Drive event stream. It has its own session (its own entry
- * in the system keyring) and its own data folder, so it never touches the
- * official CLI's session, cache or event bookmarks.
+ * Built from the official Proton Drive CLI sources, with only four commands:
+ * sign in, sign out, say whether it is signed in, and report the changes in
+ * one Drive folder since the last run, read from the Drive event stream. It has
+ * its own session (its own entry in the system keyring) and its own data
+ * folder, so it never touches the official CLI's session, cache or event
+ * bookmarks.
  *
  * This is a third-party application, not officially supported by Proton.
  */
@@ -16,6 +17,7 @@ import { run } from './cli';
 import { applyDefaultCliOptions } from './cli';
 import { CommandAuthLogin } from './commands/auth/commandAuthLogin';
 import { CommandAuthLogout } from './commands/auth/commandAuthLogout';
+import { CommandAuthStatus } from './probe/commandAuthStatus';
 import { CommandEventsChanges } from './probe/commandEventsChanges';
 
 declare const APP_VERSION: string;
@@ -31,6 +33,7 @@ process.env.PROTON_DRIVE_LOG_LEVEL ??= 'INFO';
 const COMMANDS = applyDefaultCliOptions([
     new CommandAuthLogin(),
     new CommandAuthLogout(),
+    new CommandAuthStatus(),
     new CommandEventsChanges(),
 ]);
 
@@ -49,7 +52,8 @@ try {
         enablePersistedEvents: false,
         enableMetrics: false,
     });
-    process.exit(0);
+    // `auth status` sets its own exit code (0, 3 or 4); the others leave it unset.
+    process.exit(process.exitCode ?? 0);
 } catch (error: unknown) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

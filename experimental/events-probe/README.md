@@ -10,8 +10,8 @@ third-party program, **not officially supported by Proton**.
 
 It is built from the sources of the official Proton Drive CLI, in the
 [ProtonDriveApps/sdk](https://github.com/ProtonDriveApps/sdk) repository
-(MIT licence, see [LICENSE.md](LICENSE.md)), with its own entry point and a
-single new command.
+(MIT licence, see [LICENSE.md](LICENSE.md)), with its own entry point and two
+new commands.
 
 ## What it keeps to itself
 
@@ -32,6 +32,7 @@ It writes nothing to Drive.
 ```
 proton-sync-events auth login
 proton-sync-events auth logout
+proton-sync-events auth status [-j]
 proton-sync-events events changes [-k] [-e] [-j] <folder>
 ```
 
@@ -44,7 +45,30 @@ proton-sync-events events changes [-k] [-e] [-j] <folder>
 The first run on a folder, or a run on another folder than the previous one,
 only sets the starting point and reports nothing.
 
-## Output (`--json`)
+## Is it signed in? (`auth status`)
+
+Says whether the probe has a working session, and for which account. It reads
+the account's addresses, which takes a valid session: a session still stored
+here but refused by Proton is reported as signed out. It reads no folder and
+writes nothing to Drive.
+
+| Exit code | Meaning | `--json` |
+|---|---|---|
+| 0 | signed in | `{"signedIn": true, "primaryEmail": "...", "emails": ["...", "..."]}` |
+| 3 | signed out: no session, or Proton refused it | `{"signedIn": false, "reason": "no-session" \| "session-rejected"}` |
+| 4 | could not check (network, server, proxy) | `{"signedIn": null, "reason": "check-failed", "error": "...", "httpCode": 403}` |
+| other | the probe could not start, for example the keyring is locked or unavailable; the message is on standard error | none |
+
+`emails` lists every address of the account, primary first, so that a program
+can check that the probe and the official CLI are signed in to the same account
+even when files were written from a secondary address.
+
+"Session refused" is only reported when Proton refuses to renew the session, a
+case in which the SDK forgets it, as any other command would. An HTTP error on
+its own is not taken as a refusal: a 403 can come from a proxy as well as from
+Proton. Those cases come out as "could not check".
+
+## Output of `events changes` (`--json`)
 
 ```json
 {"folder": "/my-files/Some folder", "initialized": false, "eventsRead": 12,
@@ -96,12 +120,13 @@ You need [Bun](https://bun.sh) **1.4.2**, the version the CLI requires. An older
 version installs the dependencies without error but leaves the patched
 `@protontech/crypto` package incomplete, and the build then fails.
 
-1. Clone the SDK repository at the commit these sources were written against:
+1. Clone the SDK repository at the tag of the CLI version this application is
+   tested with:
 
    ```
    git clone https://github.com/ProtonDriveApps/sdk.git
    cd sdk
-   git checkout 8ffae00
+   git checkout cli/v0.9.0
    ```
 
 2. Copy the probe into the CLI sources:
@@ -131,11 +156,11 @@ version installs the dependencies without error but leaves the patched
    (cd client/js && bun install)
    ```
 
-5. Run the tests (28, on a fake Drive):
+5. Run the tests (33: 28 on a fake Drive, 5 for `auth status`):
 
    ```
    cd cli
-   bun test ./src/probe/changesLogic.probe.test.ts
+   bun test ./src/probe/
    ```
 
 6. Build a single executable:
@@ -143,7 +168,7 @@ version installs the dependencies without error but leaves the patched
    ```
    bun build --compile --bytecode --target=bun-linux-x64-baseline --format=esm --minify --sourcemap=none \
      --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.4.0-alpha"' \
-     --define 'SDK_VERSION="js@git-8ffae00"' --define 'SENTRY_DSN=undefined' \
+     --define 'SDK_VERSION="js@cli-v0.9.0"' --define 'SENTRY_DSN=undefined' \
      src/proton-sync-events.ts --outfile=release-probe/proton-sync-events
    ```
 
