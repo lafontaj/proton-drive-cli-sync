@@ -15,6 +15,8 @@ import {
     type RunResult,
     STATE_VERSION,
 } from './changesLogic';
+import { type FolderOutcome, type Resolved, runShared, type SharedResult, type SharedSdk } from './sharedLogic';
+import { FileSharedStore } from './sharedStore';
 
 const STATE_FILE = 'changes-state.json';
 const LOCK_FILE = 'changes.lock';
@@ -24,9 +26,16 @@ export class CommandEventsChanges implements Command {
     name = 'changes';
     help =
         'Reports what changed inside one Drive folder since the previous run, using the Drive event stream. ' +
-        'The first run (or a run on another folder) only sets the starting point. Read-only: nothing is written to Drive.';
-    args = ['path'];
+        'The first run (or a run on another folder) only sets the starting point. Read-only: nothing is written to Drive. ' +
+        'With several folders (or --shared), the event stream of each volume is read once for all its folders.';
+    args = ['path...'];
     options: Options = {
+        shared: {
+            type: 'boolean',
+            short: 's',
+            default: false,
+            help: 'Keep one bookmark per volume and one record per folder, for several folders (implied by two paths or more).',
+        },
         keep: {
             type: 'boolean',
             short: 'k',
@@ -41,12 +50,19 @@ export class CommandEventsChanges implements Command {
         },
     };
 
-    async action({ sdk, paths, config, args: [pathString], options: { json, keep, events } }: ActionArgs) {
+    async action({ sdk, paths, config, args, options: { json, keep, events, shared } }: ActionArgs) {
         const lockPath = path.join(config.appDir, LOCK_FILE);
         if (!acquireLock(lockPath)) {
             throw new ValidationError(`Another run is in progress (lock: ${lockPath})`);
         }
         try {
+            if (shared || args.length > 1) {
+                const store = new FileSharedStore(config.appDir);
+                const result = await runShared(adaptSharedSdk(sdk, paths), store, args, keep);
+                printShared(result, json, events);
+                return;
+            }
+            const pathString = args[0]!;
             const statePath = path.join(config.appDir, STATE_FILE);
             const state = loadState(statePath);
 
@@ -148,6 +164,32 @@ function adaptSdk(sdk: ProtonDriveClient): ProbeSdk {
                     isTrashed: e.isTrashed,
                 };
             }
+        },
+    };
+}
+
+function adaptSharedSdk(sdk: ProtonDriveClient, paths: ActionArgs['paths']): SharedSdk {
+    return {
+        ...adaptSdk(sdk),
+        async resolveFolder(pathString: string, knownUid?: string): Promise<Resolved> {
+            let folder = knownUid ? await getKnownFolder(sdk, knownUid) : undefined;
+            if (!folder) {
+                try {
+                    folder = await paths.getNode(pathString);
+                } catch (error: unknown) {
+                    if (error instanceof ValidationError) {
+                        return { error: error.message };
+                    }
+                    throw error;
+                }
+            }
+            if (folder.type !== NodeType.Folder) {
+                return { error: `${pathString} is not a folder` };
+            }
+            if (folder.trashTime) {
+                return { error: `${pathString} is in the trash` };
+            }
+            return { uid: folder.uid, scopeId: folder.treeEventScopeId };
         },
     };
 }
@@ -277,4 +319,48 @@ function print(folderPath: string, result: RunResult, saved: boolean, json: bool
 function shortUid(uid: string): string {
     const linkId = uid.split('~').pop() ?? uid;
     return linkId.length > 10 ? `…${linkId.slice(-10)}` : linkId;
+}
+
+function printShared(result: SharedResult, json: boolean, showEvents: boolean): void {
+    if (json) {
+        const folders = result.folders.map((f: FolderOutcome) => {
+            const out: Record<string, unknown> = {
+                folder: f.folder,
+                initialized: f.initialized,
+                pending: f.pending,
+                eventsRead: f.eventsRead,
+                changes: f.changes,
+                notes: f.notes,
+                bookmarkAdvanced: f.bookmarkAdvanced,
+                caughtUp: f.caughtUp,
+            };
+            if (f.error !== undefined) {
+                out.error = f.error;
+            }
+            if (showEvents) {
+                out.events = f.events;
+            }
+            return out;
+        });
+        console.log(sanitizeTerminalText(JSON.stringify({ shared: true, folders, forgotten: result.forgotten })));
+        return;
+    }
+    for (const f of result.folders) {
+        if (f.error !== undefined) {
+            console.log(sanitizeTerminalText(`Watched folder: ${f.folder}`));
+            console.log(sanitizeTerminalText(`  Not read: ${f.error}`));
+            continue;
+        }
+        if (f.pending) {
+            console.log(sanitizeTerminalText(`Watched folder: ${f.folder}`));
+            for (const note of f.notes) {
+                console.log(sanitizeTerminalText(note));
+            }
+            continue;
+        }
+        print(f.folder, { ...f, newState: null }, f.bookmarkAdvanced, false, showEvents);
+    }
+    for (const forgotten of result.forgotten) {
+        console.log(sanitizeTerminalText(`Forgotten (not named for 30 days): ${forgotten}`));
+    }
 }

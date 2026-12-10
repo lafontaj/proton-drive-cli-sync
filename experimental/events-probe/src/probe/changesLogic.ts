@@ -228,8 +228,14 @@ export async function initialize(
     };
 }
 
-/** Later runs: read the events since the bookmark and turn them into changes. */
-export async function detectChanges(sdk: ProbeSdk, state: ProbeState): Promise<RunResult> {
+/**
+ * Later runs: read the events since the bookmark and turn them into changes.
+ *
+ * `read`, when given, is the event stream since `state.lastEventId`, already
+ * read once for several folders of the same volume: the events are taken from
+ * it instead of being read again.
+ */
+export async function detectChanges(sdk: ProbeSdk, state: ProbeState, read?: ProbeEvent[]): Promise<RunResult> {
     const notes: string[] = [];
     const touched: string[] = [];
     const events: EventLogEntry[] = [];
@@ -256,7 +262,7 @@ export async function detectChanges(sdk: ProbeSdk, state: ProbeState): Promise<R
             (!!event.parentNodeUid && parents.has(event.parentNodeUid)));
     let skipped = 0;
 
-    for await (const event of sdk.iterateEvents(state.scopeId, state.lastEventId)) {
+    for await (const event of read ?? sdk.iterateEvents(state.scopeId, state.lastEventId)) {
         events.push({ eventId: event.eventId, type: event.type, nodeUid: event.nodeUid, outcome: '' });
         if (event.type === EVENT.TreeRemove) {
             notes.push('The volume of the watched folder is no longer accessible. State reset; next run starts over.');

@@ -1,12 +1,12 @@
 # proton-sync-events — experimental event probe
 
-A small, **read-only** command-line tool that reports what changed inside one
-Proton Drive folder since its previous run, read from the Drive event stream
+A small, **read-only** command-line tool that reports what changed inside
+Proton Drive folders since its previous run, read from the Drive event stream
 instead of walking the whole tree.
 
-It is an **experiment** for the `twoway` branch of proton-drive-cli-sync. It is
-not part of a release, it is not used by the application, and it is a
-third-party program, **not officially supported by Proton**.
+It is an **experiment** for the `twoway` branch of proton-drive-cli-sync, whose
+two-way mappings use it. It is not part of a release, and it is a third-party
+program, **not officially supported by Proton**.
 
 It is built from the sources of the official Proton Drive CLI, in the
 [ProtonDriveApps/sdk](https://github.com/ProtonDriveApps/sdk) repository
@@ -34,6 +34,7 @@ proton-sync-events auth login
 proton-sync-events auth logout
 proton-sync-events auth status [-j]
 proton-sync-events events changes [-k] [-e] [-j] <folder>
+proton-sync-events events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
 ```
 
 - `-j`, `--json`: one JSON object per run (below).
@@ -41,9 +42,49 @@ proton-sync-events events changes [-k] [-e] [-j] <folder>
   run reports them again.
 - `-e`, `--events`: also list every event read, including those that do not
   concern the folder.
+- `-s`, `--shared`: several folders in one run (implied by two folders or
+  more); see below.
 
 The first run on a folder, or a run on another folder than the previous one,
 only sets the starting point and reports nothing.
+
+## Several folders in one run (`--shared`)
+
+Proton gives one event stream per volume ("My files" is one volume). With
+`--shared`, the stream of each volume is read **once** and handed to every
+watched folder of that volume, instead of being read once per folder. The
+folders are given on the command line, as many as the system accepts for one
+command: 500 always fit, even with paths of 4,096 characters.
+
+- Each folder has its own record, with its own bookmark. A folder left out of a
+  run is not moved on: when it is named again, it first catches up from its own
+  bookmark, then follows the volume's again. So a run on some folders only never
+  makes the others miss an event.
+- A folder seen for the first time is listed in full. Only **one** such folder
+  is listed per run, so that one long first listing does not hold up the
+  others; the others answer `"pending": true` and wait for a later run.
+- A folder that the single-folder layout already follows (a `changes-state.json`
+  placed in `shared/legacy/`, under any name) is taken over from it, without
+  listing it again.
+- A folder that is not there, not a folder or in the trash answers `"error"`
+  and loses its record; the other folders are read.
+- A folder no run has named for **30 days** is forgotten, and so is the bookmark
+  of a volume no folder uses any more.
+
+Output (`--json`), one entry per folder, in the order given:
+
+```json
+{"shared": true,
+ "folders": [
+   {"folder": "/my-files/A", "initialized": false, "pending": false,
+    "eventsRead": 3, "changes": [...], "notes": [], "bookmarkAdvanced": true},
+   {"folder": "/my-files/B", "initialized": false, "pending": true, ...},
+   {"folder": "/my-files/C", "error": "Node not found: C", ...}
+ ],
+ "forgotten": []}
+```
+
+The fields of each entry are those of a single-folder run (below).
 
 ## Is it signed in? (`auth status`)
 
@@ -92,7 +133,10 @@ Proton. Those cases come out as "could not check".
 ## State, and reading safely
 
 The probe keeps its state in its data folder (`changes-state.json`): the event
-bookmark, and what it knows of the watched folder's contents. A lock
+bookmark, and what it knows of the watched folder's contents. With `--shared`,
+the state is under `shared/`: one bookmark per volume (`scopes/`) and one record
+per folder (`folders/`), named by hashes, so no file name shows a folder name.
+A lock
 (`changes.lock`) prevents two runs at once on the same data folder. A network or
 server error fails the run without advancing the bookmark.
 
@@ -108,10 +152,10 @@ the two runs, nothing is lost: the next `--keep` run reports everything again.
 
 ## Limits
 
-- **One folder per data folder.** Watching another folder resets the state. A
-  second folder needs a data folder of its own (`PROTON_SYNC_EVENTS_DIR`); both
-  then share the same session in the keyring, so **never run them at the same
-  time**: the session renewal is not locked between processes.
+- **Without `--shared`, one folder per data folder.** Watching another folder
+  resets the state. Several data folders (`PROTON_SYNC_EVENTS_DIR`) share the
+  same session in the keyring, so **never run them at the same time**: the
+  session renewal is not locked between processes.
 - Built and used on Linux only.
 
 ## Build
@@ -156,7 +200,8 @@ version installs the dependencies without error but leaves the patched
    (cd client/js && bun install)
    ```
 
-5. Run the tests (33: 28 on a fake Drive, 5 for `auth status`):
+5. Run the tests (55: 28 for the change detection and 17 for several folders,
+   on a fake Drive; 5 for the records on disk; 5 for `auth status`):
 
    ```
    cd cli
