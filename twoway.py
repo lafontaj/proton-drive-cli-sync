@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.5.3"
+__version__ = "1.6.0"
 
 import os
 import posixpath
@@ -198,6 +198,9 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
             m, config_path, cache, _ps.mapping_exclusions(m, global_ex),
             dry_run=dry_run, verbose=verbose, allow_mass_delete=allow_mass_delete,
             global_ex=global_ex, delete=delete, full_check=full_check)
+        # Liens laissés de côté : le même bilan, la même ligne qu'un mapping à
+        # sens unique (proton_sync._report_links) ; rien s'il n'y en a pas.
+        _ps._report_links()
         if complete is PAUSED:
             _ps._RUN.mappings_total -= 1
             continue
@@ -366,7 +369,10 @@ def _local_dirty(ctx):
         kept = []
         for name in dirs:
             path = os.path.join(parent, name)
-            if _name_ignored(ctx, name) or os.path.islink(path):
+            if _name_ignored(ctx, name):
+                continue
+            if os.path.islink(path):
+                _note_link(ctx, path)
                 continue
             kept.append(name)
             if path not in known_folders:
@@ -374,6 +380,9 @@ def _local_dirty(ctx):
         dirs[:] = kept
         for name in names:
             path = os.path.join(parent, name)
+            if not _name_ignored(ctx, name) and os.path.islink(path):
+                _note_link(ctx, path)
+                continue
             if (not _name_ignored(ctx, name) and os.path.isfile(path)
                     and not os.path.islink(path)
                     and path not in known_files):
@@ -479,6 +488,18 @@ def _mapping_rows(ctx):
     files = [r for r in ctx.db.rows() if r["local_path"].startswith(prefix)]
     folders = [r for r in ctx.db.folders() if r["local_path"].startswith(prefix)]
     return files, folders
+
+
+def _note_link(ctx, path):
+    """A symbolic link left aside: counted for the mapping's summary line, the
+    same list and the same detail line as an upload mapping. Proton holds no
+    links: the CLI refuses them, so they exist only here. Counted once per
+    pass, where the whole local tree is walked (see _sync_dir and
+    _local_dirty)."""
+    _ps._LINKS_SKIPPED.append(path)
+    if ctx.verbose:
+        print(_("    ⏭  symbolic link not sent: {p} → {t}").format(
+            p=path, t=_ps._link_target(path)))
 
 
 def _name_ignored(ctx, name):
@@ -937,6 +958,15 @@ def _sync_dir(local_dir, remote_parent, ctx, remote_info=None,
             continue
         local_names.add(entry.name)
         if _is_conflict_copy(entry.name):
+            continue
+        if entry.is_symlink():
+            # Left aside; its name stays in local_names, so an ordinary item
+            # of that name on Proton is neither downloaded over it nor
+            # trashed. Counted here in a full listing only: a pass started by
+            # events counts the links in _local_dirty, which walks the whole
+            # local tree, while this one sees only some folders.
+            if not ctx.scoped:
+                _note_link(ctx, entry.path)
             continue
         if entry.is_dir(follow_symlinks=False):
             if not _sync_dir(entry.path, remote_folder, ctx,
