@@ -211,3 +211,33 @@ def test_the_prefix_is_the_one_the_engine_uses():
     import inspect
     import twoway
     assert ('prefix="%s"' % local_watcher.ENGINE_SCRATCH_PREFIX) in inspect.getsource(twoway)
+
+
+# ── Ready for real time ───────────────────────────────────────────────────
+
+def _ready_case(tmp_path, monkeypatch, followed):
+    import realtime_manager
+    import twoway_events
+    up = tmp_path / "up"
+    up.mkdir()
+    path, _doc = _file(tmp_path, upload=[str(up)], twoway=["/data/a", "/data/b"])
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "m.cache").write_text(
+        json.dumps({str(up): {"subtree_complete": True}}), encoding="utf-8")
+    monkeypatch.setattr(realtime_manager, "_HAS_CONFIG", True)
+    monkeypatch.setattr(realtime_manager.appconfig, "CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(twoway_events, "has_state",
+                        lambda m, config_path=None: m["source"] in followed)
+    return realtime_manager, path
+
+
+def test_two_way_mappings_count_and_are_ready_once_the_probe_follows_them(
+        tmp_path, monkeypatch):
+    rm, path = _ready_case(tmp_path, monkeypatch, followed={"/data/a"})
+    assert rm.mappings_ready_count(str(path)) == (2, 3)
+
+
+def test_the_consumer_uses_the_same_count(tmp_path, monkeypatch):
+    rm, path = _ready_case(tmp_path, monkeypatch, followed={"/data/a", "/data/b"})
+    assert rc._count_ready_mappings(str(path)) == rm.mappings_ready_count(str(path)) == (3, 3)

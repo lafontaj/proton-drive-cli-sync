@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.10.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.10.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -1333,38 +1333,14 @@ def run_once(state, queue_dirs, mappings, config_path, debounce_seconds, now,
 
 
 def _count_ready_mappings(config_path):
-    """(prêts, total) mappings de type 'folder' dont la racine est subtree_complete
-    dans le cache. Un mapping n'est utilisable en temps réel que si tout son arbre
-    a été analysé par un passage complet (la complétude de la racine le garantit).
-    Tolérant aux erreurs (retourne (0, N) ou (0, 0) plutôt que d'échouer)."""
+    """(prêts, total) : la règle de realtime_manager.mappings_ready_count,
+    réutilisée telle quelle (mappings deux sens compris). Tolérant : (0, 0) si
+    le module manque ou échoue."""
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        maps = raw["mappings"] if isinstance(raw, dict) and "mappings" in raw else raw
-        sources = [os.path.normpath(m["source"]) for m in maps
-                   if isinstance(m, dict) and m.get("type", "folder") == "folder"
-                   and m.get("source")]
-    except (OSError, ValueError, KeyError, TypeError):
+        import realtime_manager
+        return realtime_manager.mappings_ready_count(config_path)
+    except Exception:
         return (0, 0)
-    total = len(sources)
-    if total == 0:
-        return (0, 0)
-    # Cache au NOUVEL emplacement unifié (config.py) — sinon, après migration,
-    # ce compte lirait l'ancien dossier vide et afficherait toujours 0.
-    cache_dir = (appconfig.CACHE_DIR if _HAS_CONFIG
-                 else os.path.expanduser("~/.proton-drive-sync/cache"))
-    name = os.path.basename(config_path).replace(".json", "") + ".cache"
-    try:
-        with open(os.path.join(cache_dir, name), "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return (0, total)
-    if not isinstance(data, dict):
-        return (0, total)
-    ready = sum(1 for src in sources
-                if isinstance(data.get(src), dict)
-                and data[src].get("subtree_complete", False))
-    return (ready, total)
 
 
 def _write_status(auth_ok, cycle_seconds, mappings_path=None,

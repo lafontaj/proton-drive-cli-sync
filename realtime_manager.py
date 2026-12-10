@@ -24,7 +24,7 @@ Tout est centré sur l'utilisateur courant et son fichier de mappings actif.
 Conçu pour tourner SANS privilèges (session utilisateur). Le linger (sudo) est
 seulement LU et rappelé, jamais modifié ici.
 """
-__version__ = "1.10.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.11.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import re
@@ -1071,28 +1071,53 @@ def services_mappings_files():
 
 def mappings_ready_count(mappings_path):
     """Retourne (prêts, total) : combien de mappings de type 'folder' sont PRÊTS
-    pour le temps réel, c.-à-d. dont la racine (la 'source') est marquée
-    subtree_complete dans le cache. Un mapping n'est pleinement utilisable en temps
-    réel que si TOUT son arbre a été analysé par un passage complet — ce que la
-    complétude de sa racine garantit (la complétude remonte de bas en haut). Un
-    mapping non prêt verra ses changements pris en charge par la planification tant
-    qu'un passage complet ne l'a pas analysé. (0 si le cache ou les mappings sont
-    illisibles — on n'échoue jamais côté GUI.)"""
+    pour le temps réel.
+
+    - Mapping à sens unique : prêt quand sa racine (la 'source') est marquée
+      subtree_complete dans le cache. Il n'est pleinement utilisable en temps
+      réel que si TOUT son arbre a été analysé par un passage complet — ce que
+      la complétude de sa racine garantit (elle remonte de bas en haut).
+    - Mapping deux sens : prêt quand la sonde des événements a son point de
+      départ pour lui (sa relève le suit). Sinon, comme l'autre, ses changements
+      attendent le passage planifié, qui fait ce premier parcours.
+
+    Un mapping non prêt voit ses changements pris en charge par la planification.
+    C'est la seule règle : le consommateur, l'éditeur et l'assistant s'en servent
+    tous. (0 si le cache ou les mappings sont illisibles — on n'échoue jamais côté
+    GUI.)"""
     if not mappings_path:
         return (0, 0)
-    # Racines (sources) des mappings de type 'folder'.
     try:
         with open(mappings_path, "r", encoding="utf-8") as f:
             raw = json.load(f)
-        maps = raw["mappings"] if isinstance(raw, dict) and "mappings" in raw else raw
-        sources = [os.path.normpath(m["source"]) for m in maps
+        try:
+            import mapping_keys
+            maps = mapping_keys.realtime_mappings(raw)
+            mode = mapping_keys.sync_mode
+        except ImportError:
+            maps = (raw["mappings"] if isinstance(raw, dict) and "mappings" in raw
+                    else raw)
+            mode = lambda _m: "upload"
+        folders = [m for m in maps
                    if isinstance(m, dict) and m.get("type", "folder") == "folder"
                    and m.get("source")]
     except (OSError, ValueError, KeyError, TypeError):
         return (0, 0)
-    total = len(sources)
+    total = len(folders)
     if total == 0:
         return (0, 0)
+    twoway = [m for m in folders if mode(m) == "twoway"]
+    upload = [m for m in folders if mode(m) != "twoway"]
+    ready = 0
+    if twoway:
+        try:
+            import twoway_events
+            ready += sum(1 for m in twoway
+                         if twoway_events.has_state(m, mappings_path))
+        except Exception:
+            pass        # sans le module, aucun n'est compté prêt
+    if not upload:
+        return (ready, total)
     # Cache correspondant.
     cache_dir = (appconfig.CACHE_DIR if _HAS_CONFIG
                  else os.path.expanduser("~/.proton-drive-sync/cache"))
@@ -1101,12 +1126,11 @@ def mappings_ready_count(mappings_path):
         with open(os.path.join(cache_dir, name), "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
-        return (0, total)
+        return (ready, total)
     if not isinstance(data, dict):
-        return (0, total)
-    ready = 0
-    for src in sources:
-        entry = data.get(src)
+        return (ready, total)
+    for m in upload:
+        entry = data.get(os.path.normpath(m["source"]))
         if isinstance(entry, dict) and entry.get("subtree_complete", False):
             ready += 1
     return (ready, total)
