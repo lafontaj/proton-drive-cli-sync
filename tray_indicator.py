@@ -13,6 +13,13 @@ consommateur temps réel à chaque cycle :
                         (constaté par le consommateur en tentant de traiter) ;
   • GRIS              : démons arrêtés (battement absent ou trop vieux).
 
+La synchronisation bidirectionnelle ajoute une cause d'avertissement, lue dans
+probe-status.json (écrit par le moteur et par l'éditeur, pas par le consommateur
+temps réel, qui ne traite pas les mappings deux sens) : la sonde d'événements
+déconnectée, connectée à un autre compte que le CLI, muette ou absente. Elle
+prend l'icône VIOLET + « ! » (la synchro tourne, une action est à faire), et
+seulement si un fichier de mappings en service contient un mapping deux sens.
+
 Technologie : XApp.StatusIcon (libxapp, projet Linux Mint) — natif sous
 Cinnamon, MATE et Xfce, disponible sur toutes les grandes distributions
 (paquet Debian/Ubuntu/Mint : gir1.2-xapp-1.0 + python3-gi). AUCUN identifiant
@@ -23,7 +30,7 @@ L'applet se termine de lui-même si le réglage « tray_enabled » passe à Fals
 
 Clic gauche : ouvre l'éditeur de mappings. Clic droit : menu (Ouvrir / Quitter).
 """
-__version__ = "1.4.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.5.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -33,6 +40,8 @@ import time
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP_DIR)
+
+import mapping_keys  # noqa: E402  (après le chemin de l'application)
 
 # i18n (import guardé : sans i18n.py, messages en anglais).
 try:
@@ -50,11 +59,17 @@ except ImportError:
 
 STATUS_FILE = (appconfig.STATUS_FILE if _HAS_CONFIG
                else os.path.expanduser("~/.proton-drive-sync/status.json"))
+PROBE_STATUS_FILE = os.path.join(
+    appconfig.DATA_DIR if _HAS_CONFIG
+    else os.path.expanduser("~/.proton-drive-sync"), "probe-status.json")
 EDITOR = os.path.join(APP_DIR, "proton_mapping_editor.py")
 
 ICONS = {
     "ok":            os.path.join(APP_DIR, "tray_connected.png"),
     "scripts_stale": os.path.join(APP_DIR, "tray_scripts.png"),
+    # Bidirectionnel en pause : la synchro tourne, une action est à faire —
+    # même signal que les scripts NAS à déployer, l'infobulle dit lequel.
+    "twoway_paused": os.path.join(APP_DIR, "tray_scripts.png"),
     # « degraded » réutilise volontairement l'icône de session expirée : elle
     # attire l'œil, et ajouter un cinquième dessin aurait dilué le signal sans
     # rien apprendre de plus. La distinction se fait dans l'infobulle, qui
@@ -88,10 +103,72 @@ def _alert_lists(status):
     return _liste("unreadable"), _liste("cold_roots")
 
 
-def decide_state(status, now):
-    """État de l'icône à partir du contenu de status.json (dict ou None).
+def probe_problem(doc):
+    """Ce qui empêche la synchro deux sens, d'après probe-status.json (dict ou
+    None) : une phrase, ou None quand tout va bien ou que rien n'est connu.
+    Fonction PURE (testable sans GTK)."""
+    if not isinstance(doc, dict):
+        return None
+    state = doc.get("state")
+    if state == "signed-in":
+        if doc.get("same_account") is False:
+            return _("The events probe is signed in to another Proton account "
+                     "than the CLI: open the editor and sign in again.")
+        return None
+    if state == "signed-out":
+        return _("The events probe is not signed in: open the editor and sign "
+                 "in to Proton.")
+    if state == "no-answer":
+        return _("The events probe did not answer at the last check (network "
+                 "or Proton).")
+    if state == "missing":
+        return _("The events probe is not installed.")
+    if state == "too-old":
+        return _("The events probe is too old: install the current one.")
+    if state == "broken":
+        return _("The events probe could not run: open the editor for the "
+                 "reason.")
+    return None
+
+
+def has_twoway(path):
+    """True quand le fichier de mappings `path` contient un mapping deux sens
+    que le moteur lancera — la même règle que le moteur et l'éditeur
+    (mapping_keys). Tolérant : fichier absent ou illisible -> False."""
+    if not isinstance(path, str) or not path:
+        return False
+    return any(mapping_keys.sync_mode(m) == "twoway" for m in
+               mapping_keys.runnable_sync_mappings(
+                   mapping_keys.read_sync_mappings(path)))
+
+
+def read_probe_status():
+    try:
+        with open(PROBE_STATUS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def current_probe_problem(status, scheduled_path):
+    """La phrase de probe_problem, seulement si un fichier de mappings EN
+    SERVICE (celui du temps réel, celui de la planification) contient un
+    mapping deux sens : un ancien état ne doit pas alerter quelqu'un qui n'en
+    a plus."""
+    paths = [scheduled_path]
+    if isinstance(status, dict):
+        paths.append(status.get("mappings_path"))
+    if not any(has_twoway(p) for p in paths):
+        return None
+    return probe_problem(read_probe_status())
+
+
+def decide_state(status, now, probe_issue=None):
+    """État de l'icône à partir du contenu de status.json (dict ou None), et de
+    la phrase de current_probe_problem (None quand la sonde va bien).
     Fonction PURE (testable sans GTK).
-    Retourne 'ok' | 'scripts_stale' | 'degraded' | 'expired' | 'stopped'."""
+    Retourne 'ok' | 'scripts_stale' | 'twoway_paused' | 'degraded' | 'expired'
+    | 'stopped'."""
     if not isinstance(status, dict):
         return "stopped"
     ts = status.get("ts")
@@ -112,6 +189,10 @@ def decide_state(status, now):
     illisibles, racines = _alert_lists(status)
     if illisibles or racines:
         return "degraded"
+    # Après « degraded » (des dossiers ne sont pas sauvegardés du tout), avant
+    # les scripts NAS : ici, les mappings deux sens ne suivent plus Proton.
+    if probe_issue:
+        return "twoway_paused"
     if status.get("nas_scripts_stale"):
         return "scripts_stale"
     return "ok"
@@ -162,6 +243,7 @@ TOOLTIPS = {
                                "open the editor and run Install / Update"),
     "degraded":      lambda: _("Proton Drive sync — some folders are not being "
                                "backed up"),
+    "twoway_paused": lambda: _("Proton Drive sync — two-way sync paused"),
     "expired":       lambda: _("Proton Drive sync — session expired or keyring locked"),
     "stopped":       lambda: _("Proton Drive sync — daemons stopped"),
 }
@@ -172,7 +254,7 @@ TOOLTIPS = {
 _MAX_PATHS_IN_TOOLTIP = 3
 
 
-def build_tooltip(status, state):
+def build_tooltip(status, state, probe_issue=None):
     """Texte de l'infobulle : l'état principal, PUIS toutes les causes actives.
 
     Fonction PURE (testable sans GTK).
@@ -187,6 +269,9 @@ def build_tooltip(status, state):
     rien. C'est aussi pourquoi rien n'est publié dont on ne sache dire la
     cause."""
     lignes = [TOOLTIPS.get(state, TOOLTIPS["ok"])()]
+    if probe_issue:
+        lignes.append("")
+        lignes.append(probe_issue)
     illisibles, racines = _alert_lists(status)
     if illisibles:
         lignes.append("")
@@ -260,8 +345,9 @@ def main():
 
     def _refresh_once():
         status = read_status()
-        state = decide_state(status, time.time())
-        apply_state(state, build_tooltip(status, state))
+        issue = current_probe_problem(status, scheduled_mappings_path())
+        state = decide_state(status, time.time(), issue)
+        apply_state(state, build_tooltip(status, state, issue))
 
     # Relance après mise à jour du code. Personne ne surveille l'icône : elle
     # se relance elle-même, une fois sortie de la boucle GTK. Import tolérant.
