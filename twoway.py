@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 import os
 import posixpath
@@ -65,7 +65,7 @@ PAUSED = _Paused()
 def sync_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                  verbose=False, allow_mass_delete=False, global_ex=None,
                  delete=False, changes=None, events_read=None,
-                 report=None, extra_folders=None):
+                 report=None, extra_folders=None, local_dirs=None):
     """Reconcile one twoway mapping. Returns True when the tree completed.
 
     ``delete`` is the pass's ``--delete`` switch. Without it nothing is
@@ -80,6 +80,11 @@ def sync_mapping(mapping, config_path, cache, exclusions, dry_run=False,
     refused), and ``waiting_folders`` holds the Proton folders concerned
     (relative to the mapping root, "" for the root). ``extra_folders`` is such
     a list kept from an earlier pass: a scoped pass looks at them too.
+
+    ``local_dirs`` (a scoped pass only): the local folders the real-time
+    watchers named. The local side is then limited to them, plus the rows not
+    settled, instead of a walk of the whole tree; an empty list looks at no
+    local folder (the real-time poll, which only follows Proton).
     """
     source = mapping.get("source") or ""
     # The mount is checked before anything is read or written, whichever way
@@ -102,7 +107,8 @@ def sync_mapping(mapping, config_path, cache, exclusions, dry_run=False,
     with ctx.db:
         if changes is not None:
             return _sync_changes(ctx, source, mapping.get("dest_parent") or "",
-                                 changes, events_read, extra_folders)
+                                 changes, events_read, extra_folders,
+                                 local_dirs)
         _apply_moves(ctx, _remote_folder(source, mapping.get("dest_parent") or "", ctx))
         return _sync_dir(source, mapping.get("dest_parent") or "", ctx)
 
@@ -189,7 +195,8 @@ def restrict(runnable, only_source):
 
 def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
              only_source=None, dry_run=False, verbose=False, allow_mass_delete=False, delete=False,
-             full_check=False, blocked=None, first=1, total=None):
+             full_check=False, blocked=None, first=1, total=None,
+             local_dirs=None):
     """Run the two-way pass of one engine run. Returns a list of
     (source, complete, unreadable) for the health report.
 
@@ -199,7 +206,8 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
     ``blocked`` as in ``scope``. The mappings are numbered as the upload
     ones, after them: ``first`` is the number of the first two-way mapping,
     ``total`` the number of mappings of the whole pass (both kinds); by
-    default they are numbered on their own."""
+    default they are numbered on their own. ``local_dirs``: see
+    ``sync_mapping`` (None, the scheduled pass, walks the whole local tree)."""
     import twoway_events
     runnable, skipped = scope(sync_mappings, upload_mappings, blocked)
     for _skipped, line in skipped:
@@ -211,7 +219,8 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
     twoway_events.begin_pass(runnable, config_path, dry_run=dry_run)
     try:
         out = _run_each(runnable, first, total, config_path, cache, global_ex,
-                        dry_run, verbose, allow_mass_delete, delete, full_check)
+                        dry_run, verbose, allow_mass_delete, delete, full_check,
+                        local_dirs)
     except BaseException:
         twoway_events.abandon_pass()
         raise
@@ -220,7 +229,7 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
 
 
 def _run_each(runnable, first, total, config_path, cache, global_ex, dry_run,
-              verbose, allow_mass_delete, delete, full_check):
+              verbose, allow_mass_delete, delete, full_check, local_dirs=None):
     import twoway_events
     out = []
     for i, m in enumerate(runnable, first):
@@ -234,7 +243,8 @@ def _run_each(runnable, first, total, config_path, cache, global_ex, dry_run,
         complete = twoway_events.run_mapping(
             m, config_path, cache, _ps.mapping_exclusions(m, global_ex),
             dry_run=dry_run, verbose=verbose, allow_mass_delete=allow_mass_delete,
-            global_ex=global_ex, delete=delete, full_check=full_check)
+            global_ex=global_ex, delete=delete, full_check=full_check,
+            local_dirs=local_dirs)
         # Liens laissés de côté : le même bilan, la même ligne qu'un mapping à
         # sens unique (proton_sync._report_links) ; rien s'il n'y en a pas.
         _ps._report_links()
@@ -313,7 +323,7 @@ def _source_checked(mapping, guard_root, scoped, verbose=False):
 
 
 def _sync_changes(ctx, source, dest_parent, changes, events_read,
-                  extra_folders=None):
+                  extra_folders=None, local_dirs=None):
     """A pass limited to the folders ``changes`` and the local tree point at.
 
     The mount was checked by ``sync_mapping`` before this pass: when it fails
@@ -326,8 +336,9 @@ def _sync_changes(ctx, source, dest_parent, changes, events_read,
     held = {os.path.join(ctx.source_root, *rel.split("/")) if rel
             else ctx.source_root
             for rel in (extra_folders or ()) if _safe_rel(rel)}
-    dirty = (_event_folders(ctx, changes) | _local_dirty(ctx)
-             | ctx.moved_parents | held)
+    local = (_local_dirty(ctx) if local_dirs is None
+             else _local_named(ctx, local_dirs))
+    dirty = _event_folders(ctx, changes) | local | ctx.moved_parents | held
     wanted = set()
     for folder in dirty:
         while folder not in wanted and _inside_or_root(ctx, folder):
@@ -424,6 +435,28 @@ def _local_dirty(ctx):
                     and not os.path.islink(path)
                     and path not in known_files):
                 dirty.add(parent)
+    return dirty
+
+
+def _local_named(ctx, local_dirs):
+    """The local side of a real-time pass: the folders the watchers named,
+    and those holding a row that is not settled (a failed transfer is tried
+    again). Read from the database only: no walk of the tree, no stat. A
+    folder the watchers missed is seen by the next scheduled pass."""
+    files, folders = _mapping_rows(ctx)
+    dirty = set()
+    for row in files:
+        if (_local_inside_mapping(ctx, row["local_path"])
+                and row.get("state") != "synced"):
+            dirty.add(os.path.dirname(row["local_path"]))
+    for row in folders:
+        if (_local_inside_mapping(ctx, row["local_path"])
+                and not (row.get("local_seen") and row.get("remote_seen"))):
+            dirty.add(os.path.dirname(row["local_path"]))
+    for folder in local_dirs:
+        folder = os.path.normpath(folder)
+        if _inside_or_root(ctx, folder):
+            dirty.add(folder)
     return dirty
 
 

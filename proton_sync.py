@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.27.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.28.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -3716,6 +3716,10 @@ def _pass_mode(args):
     """Libellé stable du type de passage, pour [run-result] et last-run.json."""
     if getattr(args, "subpath", None):
         return "subpath"
+    if getattr(args, "twoway_poll", False):
+        return "twoway-poll"
+    if getattr(args, "twoway_local", None):
+        return "twoway-local"
     if getattr(args, "reset_source", None):
         return "reset"
     if getattr(args, "only_source", None):
@@ -3857,7 +3861,10 @@ def _write_last_run(exit_code, mode):
         "engine_version": __version__,
         "cli_version": cli_version(),
     }
-    key = "last_subpath" if mode == "subpath" else "last_full"
+    # Le temps réel (sous-chemin, relève et dossiers locaux du deux sens) ne
+    # prend pas la place du dernier passage complet.
+    key = ("last_subpath" if mode in ("subpath", "twoway-poll", "twoway-local")
+           else "last_full")
     data = {}
     try:
         with open(LAST_RUN_FILE, "r", encoding="utf-8") as f:
@@ -3996,6 +4003,21 @@ def main():
              "les mappings sont traités.",
     )
     parser.add_argument(
+        "--twoway-poll", action="store_true",
+        help="Relève du temps réel pour les mappings deux sens (lancée par le "
+             "consommateur toutes les 30 s) : une lecture de la sonde pour tous ; "
+             "rien de nouveau -> sortie 0 sans rien écrire ni afficher ; sinon un "
+             "passage deux sens, sans parcours du côté local. Code 6 : synchro "
+             "deux sens en pause (la raison est affichée). Code 1 : verrou tenu.",
+    )
+    parser.add_argument(
+        "--twoway-local", action="append", default=None, metavar="CHEMIN",
+        help="Avec --only-source, pour un mapping deux sens : le côté local se "
+             "limite à ces dossiers (ceux que les veilleurs du temps réel ont "
+             "signalés) au lieu d'un parcours de tout l'arbre. Répétable. Code 6 : "
+             "synchro deux sens en pause.",
+    )
+    parser.add_argument(
         "--reset-source", action="append", default=None, metavar="CHEMIN",
         help="RÉINITIALISE le(s) mapping(s) dont la 'source' est listée (répétable) : "
              "purge d'abord les entrées de cache du sous-arbre (le mapping retombe "
@@ -4127,6 +4149,23 @@ def main():
     # juste après. Pas avant le verrou : un code 1 ne publie rien.
     _RUN.reset()
     _RUN.started_at = _iso_offset_now()
+
+    # Relève du temps réel (--twoway-poll) : une lecture de la sonde pour tous
+    # les mappings deux sens, AVANT tout appel au CLI. Rien de nouveau : on sort
+    # sans rien afficher ni écrire (un tick calme ne laisse aucune trace). Sinon
+    # le passage continue, limité aux mappings deux sens, avec la lecture déjà
+    # faite et sans parcours du côté local (les veilleurs s'en chargent).
+    if args.twoway_poll:
+        import twoway_events
+        _poll_sources, _poll_pause = twoway_events.poll(
+            args.config, load_sync_mappings(args.config),
+            load_config(args.config)[0])
+        if _poll_pause:
+            print("  \u23f8 " + _("Two-way sync paused: {r}").format(r=_poll_pause))
+            sys.exit(6)
+        if not _poll_sources:
+            sys.exit(0)
+        args.only_source = _poll_sources
 
     _cli = cli_path()
     if not (appconfig.cli_is_usable(_cli) if _HAS_CONFIG else os.path.isfile(_cli)):
@@ -4287,6 +4326,8 @@ def main():
                 sync_mappings, mappings, twoway_blocked)
         except Exception:
             twoway_runnable = []    # le passage deux sens dira lui-même pourquoi
+    if args.twoway_poll or args.twoway_local:
+        mappings = []       # le temps réel du deux sens ne lance que lui
     print(_("== Proton Drive sync — {n} entry(ies) — {m}{x} ==").format(
         n=len(mappings) + len(twoway_runnable), m=mode, x=extras_str))
     # Contrôle de version du CLI : le moteur tourne SANS ÉCRAN (timers systemd,
@@ -4609,7 +4650,8 @@ def main():
                 allow_mass_delete=args.allow_mass_delete, delete=args.delete,
                 full_check=args.twoway_full_check, blocked=twoway_blocked,
                 first=len(mappings) + 1,
-                total=len(mappings) + len(twoway_runnable)):
+                total=len(mappings) + len(twoway_runnable),
+                local_dirs=([] if args.twoway_poll else args.twoway_local)):
             health.append((src, complete, unreadable))
 
     # Publication de l'état de santé : ce que ce passage a constaté, réécrit
@@ -4631,6 +4673,10 @@ def main():
                     print("   • " + chemin)
 
     exit_code = 5 if _RUN.has_failures() else 0
+    if (exit_code == 0 and (args.twoway_poll or args.twoway_local)
+            and _RUN.to_dict().get("twoway_paused", 0)):
+        # Le temps réel garde alors ses marqueurs et espace ses relances.
+        exit_code = 6
     _finish_pass(exit_code, _pass_mode(args), args.dry_run, completed=True)
 
 

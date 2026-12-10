@@ -25,7 +25,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 import hashlib
 import json
@@ -420,6 +420,8 @@ def begin_pass(mappings, config_path, dry_run=False):
     pass; ``read_changes`` then gives each mapping its part. Nothing is asked
     on a dry run, nor when the probe's session cannot be used (each mapping
     then says why it pauses)."""
+    if _BATCH.get("prepared"):
+        return              # the real-time poll has already read the probe
     _BATCH.clear()
     if dry_run:
         return
@@ -444,6 +446,44 @@ def begin_pass(mappings, config_path, dry_run=False):
     _BATCH.update(
         config_path=config_path, acks=[],
         results={mapping_id(m): found[remote_folder(m)] for m in batch})
+
+
+def poll(config_path, sync_mappings, upload_mappings):
+    """The real-time poll (``--twoway-poll``): one read of the probe, with
+    ``--keep``, for every two-way mapping it already follows. Returns
+    (sources, reason): ``reason`` when two-way sync is paused; else the sources
+    of the mappings to run now, empty when nothing is new. The read is kept for
+    ``begin_pass``, so the pass that follows does not read the probe again.
+
+    All the mappings it read run when one has something: the quiet ones look
+    at no local folder and no Proton folder, and are acknowledged with the
+    others, so that their bookmarks keep up. A mapping the probe has never
+    listed is left to the scheduled pass (no first walk every 30 s)."""
+    import twoway
+    _BATCH.clear()
+    runnable, _skipped = twoway.scope(sync_mappings, upload_mappings)
+    wanted = []
+    for m in runnable:
+        if m.get("type") == "file" or not os.path.exists(m.get("source") or ""):
+            continue
+        _take_over(m, config_path)
+        if has_state(m, config_path):
+            wanted.append(m)
+    if not wanted:
+        return [], None
+    blocked = session_gate(quiet=True)
+    if blocked is not None:
+        return [], blocked
+    folders = list(dict.fromkeys(remote_folder(m) for m in wanted))
+    found = _run_shared(folders, config_path, keep=True, timeout=PROBE_TIMEOUT)
+    results = {mapping_id(m): found[remote_folder(m)] for m in wanted}
+    if not any(r.ok or r.pending for r in results.values()):
+        return [], next(iter(results.values())).reason
+    if not any(r.ok and (r.changes or r.caught_up) for r in results.values()):
+        return [], None
+    _BATCH.update(config_path=config_path, acks=[], results=results,
+                  prepared=True)
+    return [m["source"] for m in wanted], None
 
 
 def abandon_pass():
@@ -678,15 +718,21 @@ def check_session(cli_account, force=False):
 _GATE = {}      # one check per pass: {"done": True, "reason": ...}
 
 
-def session_gate():
+def session_gate(quiet=False):
     """Check the probe's session once per pass. Returns None when the probe may
-    be used, else the reason it may not."""
+    be used, else the reason it may not. ``quiet``: the real-time poll, which
+    writes nothing when all is well."""
     if _GATE.get("done"):
         return _GATE["reason"]
     cli_account = getattr(twoway._ps, "CURRENT_ACCOUNT", None)
+    if cli_account is None and quiet:
+        # The poll does not call the CLI: the account the last pass or the
+        # editor found is the one to compare with.
+        cli_account = (read_status() or {}).get("cli_account")
     doc = check_session(cli_account)
     reason = gate_reason(doc)
-    if doc.get("state") == SIGNED_IN and doc.get("same_account") is None:
+    if (doc.get("state") == SIGNED_IN and doc.get("same_account") is None
+            and not quiet):
         _say(_("The CLI's account is not known (nothing it created was found), "
                "so the events probe's account ({p}) could not be compared with "
                "it.").format(p=doc.get("primary")))
@@ -792,7 +838,7 @@ def _has_history(config_path, mapping):
 
 def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                 verbose=False, allow_mass_delete=False, global_ex=None,
-                delete=False, full_check=False):
+                delete=False, full_check=False, local_dirs=None):
     """Reconcile one two-way mapping, using the events probe to look only at
     the folders that changed. Returns True when the pass completed, False when
     it did not, and ``twoway.PAUSED`` when the probe could not be used and
@@ -807,7 +853,8 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
         report.clear()
         done = twoway.sync_mapping(
             mapping, config_path, cache, exclusions, changes=changes,
-            events_read=events_read, report=report, extra_folders=extra, **kw)
+            events_read=events_read, report=report, extra_folders=extra,
+            local_dirs=local_dirs if changes is not None else None, **kw)
         still.update(report.get("waiting_folders") or ())
         return done
 

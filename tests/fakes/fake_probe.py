@@ -45,7 +45,7 @@ Test controls, all in the environment:
                       arrives between two runs
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 import base64
 import hashlib
@@ -351,7 +351,9 @@ def main(argv):
 
 
 def _shared_file(data_dir, kind, folder):
-    name = hashlib.sha1(folder.encode("utf-8")).hexdigest() + ".json"
+    """Named like the real probe's records: <volume>-<path>.json, hashes (the
+    fake Drive has one volume)."""
+    name = "0" * 16 + "-" + hashlib.sha1(folder.encode("utf-8")).hexdigest() + ".json"
     return os.path.join(data_dir, "shared", kind, name)
 
 
