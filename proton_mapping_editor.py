@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.36.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.37.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -108,6 +108,13 @@ try:
     import twoway_events as _TWE
 except Exception:
     _TWE = None
+
+# Moteur deux sens : la note « à réinitialiser » d'un mapping dont le dossier
+# Proton a disparu se lit par sa propre fonction (needs_reset), jamais ici.
+try:
+    import twoway as _TW
+except Exception:
+    _TW = None
 
 
 def TWO_SIGN_INS_TEXT():
@@ -705,19 +712,17 @@ OPTION_HELP = {
         "Reset ignore it: they always follow each mapping's own configuration "
         "(its trash field).\n\n"
         "MASTER SWITCH for a manual run. Without this box, a manual sync is "
-        "purely additive: it sends, but never erases anything on Proton — even "
-        "for mappings set to mirror. With this box, every mapping that has "
-        "“Allow deletion” (set in Edit) propagates local deletions: what is on "
-        "Proton but was deleted locally gets deleted.\n\n"
-        "The deletion MODE (trash, recoverable until you empty it, or permanent) is "
-        "the one defined in each mapping. This box only enables the "
-        "propagation; the mapping decides trash or permanent.\n\n"
-        "That mode only covers files DELETED locally. A file you MODIFIED "
-        "always sends its previous version to the trash, whatever the mode: "
-        "the Proton CLI imposes it, and none of its strategies deletes "
-        "permanently. On a working folder the trash therefore fills up with "
-        "intermediate versions even in permanent mode — empty it yourself, or "
-        "set the mapping to keep revisions instead.\n\n"
+        "purely additive: it sends, but never erases anything, on either side "
+        "— even for mappings set to mirror. With this box, every mapping that "
+        "has “Allow deletion” (set in Edit) propagates deletions: what is on "
+        "Proton but was deleted locally goes to the Proton trash; for a two-way "
+        "mapping, what was deleted on Proton is also deleted here.\n\n"
+        "Nothing is deleted for good: what is deleted stays in the Proton "
+        "trash, recoverable until you empty it. A file you MODIFIED also "
+        "sends its previous version to the trash: the Proton CLI imposes it. "
+        "On a working folder the trash therefore fills up with intermediate "
+        "versions — empty it yourself, or set the mapping to keep revisions "
+        "instead.\n\n"
         "A safety check first verifies that the source is healthy (NAS "
         "mount alive); when in doubt, deletions for that mapping are "
         "disabled and only uploads happen.\n\n"
@@ -2522,7 +2527,7 @@ class MappingEditor(tk.Tk):
                 # n'est PLUS honoré (le CLI ne le permet plus de façon fiable),
                 # la suppression se fait vers la corbeille. Garder ⛔ ferait
                 # croire à un comportement qui n'a plus lieu.
-                del_sym = "⚠" if m.get("delete_mode") == "permanent" else "🗑"
+                del_sym = "🗑"   # plus de mode « définitif » honoré : toujours la corbeille
             else:
                 del_sym = ""
             # Symbole de révision :
@@ -2643,16 +2648,26 @@ class MappingEditor(tk.Tk):
             when = self._sha1_verified_at(m, data)
             self.status.set(_("Content checked by SHA1 on {date}.").format(
                 date=time.strftime("%Y-%m-%d %H:%M", time.localtime(when))))
-        elif symbol == "✅":
+        elif symbol == "✅" and sync_mode(m) != "twoway":
             self.status.set(_("No SHA1 content check on record for this mapping."))
+        elif symbol == "♻":
+            self.status.set(_("The Proton folder of this mapping no longer exists: "
+                              "“♻ Reset mapping” recreates it from the files here."))
 
     def _mapping_state_symbol(self, mapping, cache_data=None):
         """✅ si le mapping est PRÊT pour le temps réel (racine subtree_complete ET
         empreinte d'exclusions courante == celle stockée), sinon ⏳ ; ✅✅ quand,
         en plus, son contenu a été vérifié par SHA1 (noté par le moteur). Les
-        mappings de type 'file' n'ont pas d'arbre à analyser -> pas d'indicateur (—)."""
-        if mapping.get("type") != "folder" or sync_mode(mapping) == "twoway":
+        mappings de type 'file' n'ont pas d'arbre à analyser -> pas d'indicateur (—).
+
+        Deux sens : la même règle que le compte « prêts pour le temps réel »
+        (realtime_manager.mappings_ready_count) — prêt quand la sonde des
+        événements le suit (✅), sinon ⏳ ; ♻ quand le dernier passage a trouvé
+        son dossier Proton disparu (sortie : « Réinitialiser »)."""
+        if mapping.get("type") != "folder":
             return "—"
+        if sync_mode(mapping) == "twoway":
+            return self._twoway_state_symbol(mapping)
         data = cache_data if cache_data is not None else self._read_cache_data()
         src = os.path.normpath(mapping.get("source", ""))
         entry = data.get(src)
@@ -2664,6 +2679,17 @@ class MappingEditor(tk.Tk):
         if self._effective_excl_fingerprint(mapping) != cached_fp:
             return "⏳"
         return "✅✅" if self._sha1_verified_at(mapping, data) is not None else "✅"
+
+    def _twoway_state_symbol(self, mapping):
+        if _TWE is None or not self.config_path or not mapping.get("source"):
+            return "—"
+        try:
+            if _TW is not None and _TW.needs_reset(self.config_path,
+                                                   mapping["source"]):
+                return "♻"
+            return "✅" if _TWE.has_state(mapping, self.config_path) else "⏳"
+        except Exception:
+            return "—"
 
     def _refresh_state_column(self):
         """Recalcule et met à jour la seule colonne d'état de chaque ligne (léger :
@@ -3200,24 +3226,41 @@ class MappingEditor(tk.Tk):
             else:
                 shared_note.pack_forget()
 
-        mode_row = ttk.Frame(sub)
-        mode_row.pack(anchor="w", pady=1)
-        ttk.Label(mode_row, text=_("Mode: ")).pack(side="left")
-        rb_trash = ttk.Radiobutton(mode_row, text=_("Proton trash (recoverable)"),
-                                   variable=mode_var, value="trash")
-        rb_trash.pack(side="left", padx=(0, 10))
-        # Le choix « définitif » N'EST PLUS PROPOSÉ : le CLI Proton ne permet plus
-        # de supprimer définitivement de façon fiable (il faut passer par /trash,
-        # où seul le NOM désigne l'élément — donc ambigu dès qu'un homonyme
-        # existe). On ne l'offre plus, mais on n'efface pas la valeur d'un
-        # mapping déjà réglé ainsi : elle reste dans le fichier, simplement non
+        # Où va ce qui est supprimé, selon le mode : une phrase, plus de choix.
+        # Le choix « définitif » n'est plus proposé (le CLI Proton ne permet plus
+        # de supprimer définitivement de façon fiable : il faut passer par
+        # /trash, où seul le NOM désigne l'élément). Le bouton radio qui restait
+        # seul, « Corbeille Proton », ne choisissait plus rien ; il est remplacé
+        # par cette phrase. La valeur « permanent » d'un ancien mapping n'est
+        # pas effacée (décision du 11 déc.) : elle reste dans le fichier, non
         # honorée, et redeviendra effective si le CLI le permet un jour.
+        trash_lbl = ttk.Label(sub, text="", wraplength=600, foreground="#444466",
+                              justify="left")
+        trash_lbl.pack(anchor="w", pady=1)
         if mode_init == "permanent":
-            ttk.Label(mode_row, foreground="#7a5c00", wraplength=560, justify="left",
+            ttk.Label(sub, foreground="#7a5c00", wraplength=600, justify="left",
                       text=_("This mapping is set to permanent deletion, which the "
                              "Proton CLI no longer allows reliably: it deletes to the "
-                             "trash instead. Pick trash mode to make that explicit.")
-                      ).pack(side="left", padx=(6, 0))
+                             "trash instead. The setting is kept.")
+                      ).pack(anchor="w", pady=1)
+
+        def show_trash_text():
+            # La case dit ce qu'elle autorise dans le mode choisi : en deux sens,
+            # elle autorise aussi la suppression ici de ce qui a été supprimé sur
+            # Proton.
+            allow_chk.config(text=_(
+                "Allow this mapping to propagate deletions both ways")
+                if sync_var.get() == "twoway" else _(
+                "Allow this mapping to delete on Proton what was deleted locally"))
+            if sync_var.get() == "twoway":
+                trash_lbl.config(text=_(
+                    "Deleted here → it goes to the Proton trash. Deleted on "
+                    "Proton → it is deleted here; the deleted version stays in "
+                    "the Proton trash. Recoverable until you empty it."))
+            else:
+                trash_lbl.config(text=_(
+                    "What is deleted here goes to the Proton trash, recoverable "
+                    "until you empty it."))
 
         # Détection du type de source
         detect_lbl = ttk.Label(sub, text="", wraplength=600, foreground="#444466",
@@ -3288,8 +3331,8 @@ class MappingEditor(tk.Tk):
             # rb_perm retiré : le choix « définitif » n'est plus proposé.
             for w in (rb_nfs, rb_local):
                 w.config(state=kind_state)
-            for w in (rb_trash, keep_excluded_chk):
-                w.config(state=upload_state)
+            keep_excluded_chk.config(state=upload_state)
+            show_trash_text()
             if kind_needed():
                 # probe=False : appel venu d'une TRACE de frappe
                 # (apply_shared_lock suit dest_var/src_var à chaque caractère).
@@ -3570,16 +3613,8 @@ class MappingEditor(tk.Tk):
                           "(NFS or local) before saving."),
                         title=_("Source type required"))
                     return
-                # Avertissement fort pour le mode définitif
-                if mode_var.get() == "permanent":
-                    if not dlg_confirm(
-                        dlg,
-                        _("You chose PERMANENT deletion (no trash).\n\n"
-                        "Files deleted locally will be erased from Proton with "
-                        "no possibility of recovery.\n\nConfirm this choice?"),
-                        title=_("Permanent deletion"), kind="warning",
-                        ok_text=_("Confirm"), cancel_text=_("Cancel")):
-                        return
+                # Plus de confirmation « définitif » : ce mode n'est plus
+                # proposé ni honoré ; un ancien mapping garde seulement sa valeur.
                 # AVERTISSEMENT FORT : miroir vers un dossier appartenant à AUTRUI.
                 # Depuis le CLI 0.5.0 la suppression y fonctionne — et atterrit dans
                 # la corbeille DU PROPRIÉTAIRE. Sur un espace collaboratif, un
@@ -6155,11 +6190,9 @@ class MappingEditor(tk.Tk):
         # Confirmation de sécurité si la propagation des suppressions est active
         # en mode RÉEL (le dry-run ne supprime rien, donc pas de confirmation).
         if self.opt_delete.get() and not self.opt_dry_run.get():
-            # Le mode (corbeille/définitif) vient de chaque mapping. On regarde
-            # s'il existe au moins un mapping qui supprime ET en mode définitif,
-            # pour renforcer l'avertissement le cas échéant — restreint à la portée.
-            perm_mappings = [m for m in eff_mappings
-                             if m.get("allow_delete") and m.get("delete_mode") == "permanent"]
+            # Plus de mode « définitif » honoré (le CLI ne le permet plus) : un
+            # ancien mapping réglé ainsi va à la corbeille comme les autres, et
+            # l'avertissement « IRRÉVERSIBLE » qui le distinguait a été retiré.
             any_delete = any(m.get("allow_delete") for m in eff_mappings)
             if not any_delete:
                 msg = (scope_line + "\n\n" +
@@ -6167,24 +6200,15 @@ class MappingEditor(tk.Tk):
                        "allows deletion (set it via Edit). Nothing will be "
                        "deleted.\n\nRun anyway?"))
                 kind = "info"
-            elif perm_mappings:
-                noms = "\n  • ".join(os.path.basename(m["source"]) for m in perm_mappings)
-                msg = (scope_line + "\n\n" +
-                       _("You are launching a sync with “Propagate deletions”.\n\n"
-                       "⚠  {n} mapping(s) are in PERMANENT mode "
-                       "(deletion without trash, IRREVERSIBLE):\n  • {names}"
-                       "\n\nThe other mappings allowing deletion will go to the "
-                       "trash, where they stay recoverable until you empty it.\n\n"
-                       "Tip: a “Test (dry-run)” first shows what would be "
-                       "deleted.\n\nRun anyway?").format(n=len(perm_mappings), names=noms))
-                kind = "warning"
             else:
                 msg = (scope_line + "\n\n" +
                        _("You are launching a sync with “Propagate deletions”.\n\n"
                        "For the mappings that allow deletion, what was deleted "
-                       "locally will be sent to the Proton trash "
-                       "(recoverable until you empty the trash, which never "
-                       "empties itself).\n\n"
+                       "locally will be sent to the Proton trash. For two-way "
+                       "mappings, what was deleted on Proton is also deleted "
+                       "here; its version stays in the Proton trash. Everything "
+                       "is recoverable until you empty the trash, which never "
+                       "empties itself.\n\n"
                        "Tip: a “Test (dry-run)” first shows what would be "
                        "deleted.\n\nRun?"))
                 kind = "question"
@@ -6319,8 +6343,12 @@ class MappingEditor(tk.Tk):
             lines.append(_("… and {k} more").format(k=len(refused) - len(shown)))
         allowed = dlg_confirm(
             self,
-            _("The mass-deletion guard refused to trash items in these folders. "
-              "Those items are still on Proton:") + "\n\n" + "\n".join(lines)
+            # Les refus des mappings deux sens arrivent ici aussi : des fichiers
+            # supprimés sur Proton que le moteur n'a pas supprimés ici. Le
+            # texte vaut donc pour les deux sens.
+            _("The mass-deletion guard refused deletions in these Proton "
+              "folders; nothing was deleted there, on either side:")
+            + "\n\n" + "\n".join(lines)
             + "\n\n" + _(
                 "Run this same pass again with the guard lifted for these "
                 "folders only? It stays on for every other folder, and for "
@@ -6457,8 +6485,8 @@ class MappingEditor(tk.Tk):
         # mapping par mapping : `mapping_delete = delete and allow_delete` (voir
         # proton_sync). Donc chaque mapping suit SA vocation, en un seul passage :
         #   - corbeille vide  (allow_delete absent) -> additif : rien n'est supprimé
-        #   - corbeille       (delete_mode=trash)   -> miroir corbeille
-        #   - suppr. immédiate(delete_mode=permanent)-> miroir définitif
+        #   - allow_delete coché                    -> miroir, vers la corbeille
+        #     (delete_mode=permanent n'est plus honoré : corbeille aussi)
         # Le delete_mode est lui aussi lu par mapping. Pas besoin de regrouper en
         # lots : un unique passage --delete réalise nativement le comportement
         # « chaque mapping avec ses options ».
@@ -6479,7 +6507,7 @@ class MappingEditor(tk.Tk):
             _("Prime {scope}:\n  • {names}\n\n"
               "Each mapping is primed with the options set in its own "
               "configuration (the trash field): additive mappings upload without "
-              "ever deleting; mirror mappings (trash / permanent) reconcile the "
+              "ever deleting; mirror mappings (to the trash) reconcile the "
               "destination. Once done, the mappings become available for real-time "
               "processing.\n\n"
               "The real-time consumer and the scheduled timer are paused during "
@@ -6540,8 +6568,9 @@ class MappingEditor(tk.Tk):
             dlg_info(self, _("Select the mapping(s) to reset in the list first."),
                      title=_("No selection"))
             return
-        # Deux sens : pas de cache à purger ; l'équivalent est le parcours
-        # complet (--twoway-full-check), qui ne supprime rien.
+        # Deux sens : pas de cache à purger ; le moteur oublie ce dont le
+        # mapping se souvient (--twoway-reset) puis le rapproche sans rien
+        # supprimer.
         sources = [m["source"] for m in chosen
                    if m.get("source") and sync_mode(m) == "upload"]
         twoway_sources = [m["source"] for m in chosen
@@ -6553,22 +6582,32 @@ class MappingEditor(tk.Tk):
         names = "\n  • ".join(os.path.basename(s.rstrip("/"))
                               for s in sources + twoway_sources)
         # La note vient AVANT la question finale : on la lit avant de répondre.
-        twoway_note = ("\n\n" + _("Two-way mappings are not purged: they get a "
-                       "full check instead, which lists Proton again and "
-                       "reconciles both sides without deleting anything.")
+        twoway_note = ("\n\n" + _("Two-way mappings are not purged: what "
+                       "they remember is forgotten, then a pass brings both "
+                       "sides together again without deleting anything — what "
+                       "is only here is sent, what is only on Proton is "
+                       "downloaded. Use it when the Proton folder of a mapping "
+                       "no longer exists.")
                        if twoway_sources else "")
-        only_twoway = _("Full check of {n} selected mapping(s):\n  • {names}").format(
+        only_twoway = _("Reset {n} selected two-way mapping(s):\n  • {names}").format(
             n=len(twoway_sources), names=names) + twoway_note
-        ok, wipe = dlg_confirm_checkbox(
+        if not sources:
+            # Que des deux sens : la case de vidage n'aurait pas de sens (un
+            # mapping deux sens n'est jamais vidé) ; elle n'est pas proposée.
+            ok = dlg_confirm(self, only_twoway + "\n\n" + _("Start reset?"),
+                             title=_("Reset mapping"), kind="warning",
+                             ok_text=_("Start reset"), cancel_text=_("Cancel"))
+            wipe = False
+        else:
+            ok, wipe = dlg_confirm_checkbox(
             self,
-            only_twoway if not sources else
             _("Reset {n} selected mapping(s):\n  • {names}\n\n"
               "This PURGES their local cache (they fall back to ⏳ “pending”) and "
               "rebuilds them with a targeted pass — like priming. Each mapping is "
               "rebuilt according to ITS OWN configuration (the trash field): "
               "additive mappings come back ready for real-time without deleting "
               "anything; mirror mappings come back fully armed for their deletions "
-              "(trash or permanent, as configured).\n\n"
+              "(to the Proton trash).\n\n"
               "Optionally, tick below to also empty each mapping's REMOTE folder "
               "(sent to Proton TRASH, recoverable until emptied) before rebuilding — under "
               "the mount guard. You will purge the trash yourself once you have "
@@ -6700,12 +6739,17 @@ class MappingEditor(tk.Tk):
             .format(n=len(chemins), list=liste),
             title=_("Folders that could not be read"))
 
-    def _twoway_full_check_cmd(self, sources):
+    def _twoway_full_check_cmd(self, sources, reset=False):
         """Commande du parcours complet des mappings deux sens `sources` : il
         relit Proton et réconcilie les deux côtés. Sans --delete : rien n'est
-        supprimé."""
+        supprimé. `reset` (Réinitialiser) : le moteur oublie d'abord ce dont
+        ces mappings se souviennent (--twoway-reset), seule sortie quand leur
+        dossier Proton a disparu ; le passage les rapproche alors comme au
+        premier jour."""
         cmd = ["python3", DEFAULT_ENGINE, self.config_path, "-v",
                "--accept-account-change", "--twoway-full-check"]
+        if reset:
+            cmd.append("--twoway-reset")
         for s in sources:
             cmd += ["--only-source", s]
         return cmd
@@ -6745,7 +6789,7 @@ class MappingEditor(tk.Tk):
             cmd.append("--wipe-remote")
         cmds = [cmd] if sources else []
         if twoway_sources:
-            cmds.append(self._twoway_full_check_cmd(twoway_sources))
+            cmds.append(self._twoway_full_check_cmd(twoway_sources, reset=True))
         self._orchestrated_run(cmds, "reset", len(sources) + len(twoway_sources))
 
     def _orchestrated_run(self, cmds, kind, n_sources):

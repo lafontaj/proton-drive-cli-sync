@@ -379,9 +379,17 @@ def test_upload_without_deletion_still_writes_no_source_type(ed, host, monkeypat
     assert "source_kind" not in new
 
 
-_TRASH = "Proton trash (recoverable)"
+_TRASH_UPLOAD = ("What is deleted here goes to the Proton trash, recoverable "
+                 "until you empty it.")
+_TRASH_TWOWAY = ("Deleted here → it goes to the Proton trash. Deleted on Proton → "
+                 "it is deleted here; the deleted version stays in the Proton "
+                 "trash. Recoverable until you empty it.")
 _KEEP = ("Keep already-uploaded files and folders on Proton once they are excluded")
 _KEPT_ACTIVE = ("NFS (network/NAS)", "Local (internal disk)")
+
+
+def _has_text(dlg, text):
+    return any(_text(w) == text for w in _walk(dlg))
 
 
 def test_dialog_greys_the_upload_only_controls_for_two_way(ed, host, monkeypatch, shown):
@@ -390,27 +398,50 @@ def test_dialog_greys_the_upload_only_controls_for_two_way(ed, host, monkeypatch
     def state(dlg, text):
         return str(_find(dlg, text).cget("state"))
 
+    def snapshot(dlg):
+        got = {t: state(dlg, t) for t in (_KEEP, *_KEPT_ACTIVE)}
+        got["upload text"] = _has_text(dlg, _TRASH_UPLOAD)
+        got["twoway text"] = _has_text(dlg, _TRASH_TWOWAY)
+        return got
+
     def steps(dlg):
         allow = _find(dlg, "Allow this mapping to delete on Proton what was "
                            "deleted locally")
         if "selected" not in allow.state():
             allow.invoke()
         dlg.update()
-        seen["upload"] = {t: state(dlg, t) for t in (_TRASH, _KEEP, *_KEPT_ACTIVE)}
+        seen["upload"] = snapshot(dlg)
         _find(dlg, "Two-way").invoke()
         dlg.update()
-        seen["twoway"] = {t: state(dlg, t) for t in (_TRASH, _KEEP, *_KEPT_ACTIVE)}
+        seen["twoway"] = snapshot(dlg)
+        seen["twoway label"] = _has_text(
+            dlg, "Allow this mapping to propagate deletions both ways")
         _find(dlg, "Upload").invoke()
         dlg.update()
-        seen["back"] = {t: state(dlg, t) for t in (_TRASH, _KEEP, *_KEPT_ACTIVE)}
+        seen["back"] = snapshot(dlg)
     _drive(ed, monkeypatch, steps)
     host._mapping_dialog("folder")
-    assert seen["upload"][_TRASH] == "normal" and seen["upload"][_KEEP] == "normal"
-    assert seen["twoway"][_TRASH] == "disabled" and seen["twoway"][_KEEP] == "disabled"
+    assert seen["upload"][_KEEP] == "normal"
+    assert seen["twoway"][_KEEP] == "disabled"
     # allow_delete and the source kind stay available.
     for t in _KEPT_ACTIVE:
         assert seen["twoway"][t] == "normal"
+    # No choice of deletion mode any more: a sentence says where it goes.
+    assert seen["upload"]["upload text"] and not seen["upload"]["twoway text"]
+    assert seen["twoway"]["twoway text"] and not seen["twoway"]["upload text"]
     assert seen["back"] == seen["upload"]
+    # In two-way the box says what it allows: deletions both ways.
+    assert seen["twoway label"]
+
+
+def test_dialog_has_no_orphan_trash_radio(ed, host, monkeypatch, shown):
+    seen = {}
+
+    def steps(dlg):
+        seen["radio"] = _has_text(dlg, "Proton trash (recoverable)")
+    _drive(ed, monkeypatch, steps)
+    host._mapping_dialog("folder")
+    assert seen["radio"] is False
 
 
 def test_a_file_mapping_cannot_be_set_to_two_way(ed, host, monkeypatch, shown):
@@ -492,12 +523,19 @@ _UP = _m("/h/Docs", "/my-files/S")
 _TWO = _tw("/h/Share", "/my-files")
 
 
-def test_wipe_is_still_refused_for_two_way(ed, host, monkeypatch, shown, tmp_path):
+def test_two_way_only_reset_offers_no_wipe_box(ed, host, monkeypatch, shown, tmp_path):
+    """A two-way mapping is never wiped: with only two-way mappings selected,
+    the box is not offered at all."""
     runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 1)
-    _yes(ed, monkeypatch, wipe=True)
+    asked = []
+    monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: asked.append(a[1]) or True)
+
+    def no_box(*_a, **_k):
+        raise AssertionError("the wipe box was offered")
+    monkeypatch.setattr(ed, "dlg_confirm_checkbox", no_box)
     ed.MappingEditor.on_reset_mapping(host)
-    assert runs == []
-    assert len(shown) == 1 and shown[0].startswith("⚠")
+    assert len(runs) == 1 and shown == []
+    assert "two-way" in asked[0]
 
 
 def test_wipe_is_refused_when_a_two_way_mapping_is_among_the_selection(
@@ -508,7 +546,8 @@ def test_wipe_is_refused_when_a_two_way_mapping_is_among_the_selection(
     assert runs == [] and len(shown) == 1 and shown[0].startswith("⚠")
 
 
-def test_reset_of_a_two_way_mapping_runs_the_full_check(ed, host, monkeypatch, shown, tmp_path):
+def test_reset_of_a_two_way_mapping_forgets_it_then_runs_the_full_check(
+        ed, host, monkeypatch, shown, tmp_path):
     runs = _ready_to_run(host, monkeypatch, ed, tmp_path, [_UP, _TWO], 1)
     _yes(ed, monkeypatch)
     ed.MappingEditor.on_reset_mapping(host)
@@ -517,7 +556,7 @@ def test_reset_of_a_two_way_mapping_runs_the_full_check(ed, host, monkeypatch, s
     assert kind == "reset" and n == 1
     assert cmds == [["python3", __file__, host.config_path, "-v",
                      "--accept-account-change", "--twoway-full-check",
-                     "--only-source", "/h/Share"]]
+                     "--twoway-reset", "--only-source", "/h/Share"]]
     # Nothing is deleted or purged: none of these flags.
     assert not {"--delete", "--reset-source", "--wipe-remote"} & set(cmds[0])
 
@@ -532,6 +571,7 @@ def test_reset_of_both_kinds_runs_the_reset_then_the_full_check(
     assert cmds[0][cmds[0].index("--reset-source") + 1] == "/h/Docs"
     assert "--twoway-full-check" not in cmds[0] and "/h/Share" not in cmds[0]
     assert "--twoway-full-check" in cmds[1] and "--delete" not in cmds[1]
+    assert "--twoway-reset" in cmds[1]
     assert cmds[1][-2:] == ["--only-source", "/h/Share"]
 
 
@@ -675,6 +715,8 @@ def test_priming_everything_primes_the_uploads_and_checks_the_two_way_ones(
     assert "--delete" in cmds[0] and "--twoway-full-check" not in cmds[0]
     assert cmds[0][-2:] == ["--only-source", "/h/Docs"]
     assert "--twoway-full-check" in cmds[1] and "--delete" not in cmds[1]
+    # Priming checks; only a reset forgets.
+    assert "--twoway-reset" not in cmds[1]
     assert cmds[1][-2:] == ["--only-source", "/h/Share"]
 
 
@@ -800,3 +842,33 @@ def test_refreshing_the_list_refreshes_the_probe_line(ed):
     stub._probe_lock = object()
     ed.MappingEditor._refresh_tree(stub)
     assert calls == [{}]
+
+
+# The “Ready” column for a two-way mapping: the rule of the real-time count,
+# plus ♻ when the last pass found its Proton folder gone.
+
+def test_ready_column_follows_the_probe_and_the_reset_note(ed, host, monkeypatch, tmp_path):
+    host.config_path = str(tmp_path / "m.json")
+    m = {"type": "folder", "source": "/h/Share", "dest_parent": "/my-files",
+         "direction": "twoway"}
+    state = {"probe": False, "reset": False}
+    monkeypatch.setattr(ed._TWE, "has_state", lambda mapping, path: state["probe"])
+    monkeypatch.setattr(ed._TW, "needs_reset", lambda path, source: state["reset"])
+    assert host._mapping_state_symbol(m, {}) == "⏳"
+    state["probe"] = True
+    assert host._mapping_state_symbol(m, {}) == "✅"
+    state["reset"] = True
+    assert host._mapping_state_symbol(m, {}) == "♻"
+    file_mapping = dict(m, type="file")
+    assert host._mapping_state_symbol(file_mapping, {}) == "—"
+
+
+def test_ready_column_survives_a_failing_probe_read(ed, host, monkeypatch, tmp_path):
+    host.config_path = str(tmp_path / "m.json")
+    m = {"type": "folder", "source": "/h/Share", "dest_parent": "/my-files",
+         "direction": "twoway"}
+
+    def boom(*_a):
+        raise OSError("unreadable")
+    monkeypatch.setattr(ed._TW, "needs_reset", boom)
+    assert host._mapping_state_symbol(m, {}) == "—"
