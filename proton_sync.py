@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.28.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.29.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -3957,6 +3957,14 @@ def main():
              "n'a lieu que sur demande explicite.",
     )
     parser.add_argument(
+        "--twoway-reset", action="store_true",
+        help="Oublie ce dont se souviennent les mappings deux sens visés "
+             "(--only-source), puis les rapproche comme au premier passage : "
+             "ce qui n'est qu'ici est envoyé, ce qui n'est que sur Proton est "
+             "téléchargé, rien n'est supprimé. Sortie prévue quand le dossier "
+             "Proton d'un mapping a disparu.",
+    )
+    parser.add_argument(
         "--allow-mass-delete", action="store_true",
         help="Coupe, pour CE passage seulement, le garde-fou de suppression de "
              "masse ([delete-guard]), même s'il est allumé dans les réglages. "
@@ -4263,6 +4271,14 @@ def main():
             cache.data = {Cache.META_KEY: {"account": current_account,
                                            "sha1_logs_read": Cache.SHA1_LOGS_READ}}
             cache.dirty = True
+            # Same for the two-way mappings: what their database remembers
+            # describes the old account's Drive. Forgotten, they are
+            # reconciled as on a first pass, which deletes nothing.
+            if sync_mappings and not args.dry_run:
+                import twoway
+                for m in sync_mappings:
+                    if isinstance(m, dict) and m.get("source"):
+                        twoway.forget_mapping(args.config, m["source"])
         else:
             print("⚠ [account-changed] " + _("The connected Proton account has "
                   "changed: this cache was built for {a}, but the session is "
@@ -4647,11 +4663,12 @@ def main():
                 sync_mappings, all_mappings, args.config, cache, global_ex,
                 only_source=args.only_source, dry_run=args.dry_run,
                 verbose=args.verbose,
-                allow_mass_delete=args.allow_mass_delete, delete=args.delete,
+                allow_mass_delete=allow_mass, delete=args.delete,
                 full_check=args.twoway_full_check, blocked=twoway_blocked,
                 first=len(mappings) + 1,
                 total=len(mappings) + len(twoway_runnable),
-                local_dirs=([] if args.twoway_poll else args.twoway_local)):
+                local_dirs=([] if args.twoway_poll else args.twoway_local),
+                reset=args.twoway_reset):
             health.append((src, complete, unreadable))
 
     # Publication de l'état de santé : ce que ce passage a constaté, réécrit

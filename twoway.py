@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.9.1"
+__version__ = "1.10.0"
 
 import os
 import posixpath
@@ -13,7 +13,6 @@ import re
 import shutil
 import sys
 import tempfile
-import time
 
 import syncdb
 
@@ -196,7 +195,7 @@ def restrict(runnable, only_source):
 def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
              only_source=None, dry_run=False, verbose=False, allow_mass_delete=False, delete=False,
              full_check=False, blocked=None, first=1, total=None,
-             local_dirs=None):
+             local_dirs=None, reset=False):
     """Run the two-way pass of one engine run. Returns a list of
     (source, complete, unreadable) for the health report.
 
@@ -207,12 +206,25 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
     ones, after them: ``first`` is the number of the first two-way mapping,
     ``total`` the number of mappings of the whole pass (both kinds); by
     default they are numbered on their own. ``local_dirs``: see
-    ``sync_mapping`` (None, the scheduled pass, walks the whole local tree)."""
+    ``sync_mapping`` (None, the scheduled pass, walks the whole local tree).
+    ``reset``: forget what the database remembers of each mapping run
+    (``forget_mapping``) before it runs, so it is reconciled as a first pass."""
     import twoway_events
     runnable, skipped = scope(sync_mappings, upload_mappings, blocked)
     for _skipped, line in skipped:
         print("  \u23ed " + line)
     runnable = restrict(runnable, only_source)
+    if reset and not dry_run:
+        for m in runnable:
+            forget_mapping(config_path, m.get("source") or "")
+            print("  ♻ [reset] " + _(
+                "{s}: what this two-way mapping remembered is forgotten; this "
+                "pass brings both sides together again without deleting "
+                "anything.").format(s=m.get("source") or ""))
+    # Before anything reads the memory (twoway_events decides on it whether to
+    # list everything): a memory built for another destination is not used.
+    runnable = [m for m in runnable
+                if check_identity(config_path, m, dry_run=dry_run)]
     if total is None:
         total = first - 1 + len(runnable)
     # One probe run for all of them, then one more for those that complete.
@@ -504,7 +516,7 @@ class _Ctx:
         self.source_root = source_root
         self.config_path = config_path
         self.delete = bool(delete)
-        self.hold_queue = None
+        self.delete_queue = None
         # Remote folders known to be missing on Proton; one is created only
         # when a file has to be sent into it.
         self.absent = set()
@@ -535,10 +547,6 @@ def _context(mapping, config_path, cache, exclusions, dry_run, verbose,
     opts = _ps.build_delete_opts(
         mapping, source_root, global_ex=global_ex,
         allow_mass_delete=allow_mass_delete, verbose=verbose)
-    if allow_mass_delete is True:
-        # The thresholds on local holds apply whatever the setting says, so
-        # --allow-mass-delete has to reach them too.
-        opts["allow_mass_delete"] = True
     db = syncdb.SyncDB(syncdb.database_path(config_path))
     return _Ctx(mapping, db, cache, exclusions, dry_run, verbose, opts,
                 source_root, config_path, delete=delete)
@@ -995,6 +1003,11 @@ def _sync_dir(local_dir, remote_parent, ctx, remote_info=None,
             return False
         if listing.ok:
             _ps._remember_remote(remote_folder)
+    if (not parent_listed and not ctx.dry_run
+            and os.path.normpath(local_dir) == os.path.normpath(ctx.source_root)):
+        # The mapping's folder is there again (brought back from the Proton
+        # trash, say): the note of an earlier pass no longer holds.
+        ctx.db.delete_meta(needs_reset_key(local_dir))
     if listing is None or listing.ok:
         if not gone and not ctx.dry_run:
             if not _ps.ensure_remote_path(remote_folder):
@@ -1020,8 +1033,8 @@ def _sync_dir(local_dir, remote_parent, ctx, remote_info=None,
     local_names = set()
     dir_failed = False
     all_children = True
-    outer_queue, ctx.hold_queue = ctx.hold_queue, []
-    my_queue = ctx.hold_queue
+    outer_queue, ctx.delete_queue = ctx.delete_queue, []
+    my_queue = ctx.delete_queue
     n_files = 0
     for entry in entries:
         if _ps._name_excluded(ctx.exclusions, entry.name):
@@ -1049,8 +1062,8 @@ def _sync_dir(local_dir, remote_parent, ctx, remote_info=None,
                     entry.path, remote_folder, listing.get(entry.name), ctx):
                 dir_failed = True
 
-    ctx.hold_queue = outer_queue
-    if not _flush_holds(my_queue, n_files, remote_folder, ctx):
+    ctx.delete_queue = outer_queue
+    if not _flush_deletions(my_queue, n_files, remote_folder, ctx):
         dir_failed = True
     if not _remote_only(local_dir, remote_folder, listing, local_names, ctx):
         dir_failed = True
@@ -1072,12 +1085,132 @@ def _sync_dir(local_dir, remote_parent, ctx, remote_info=None,
 def _report_folder_gone(local_dir, remote_folder, ctx):
     """This folder is missing on Proton while the database still has synced
     files under it. It was renamed or removed as a whole, so nothing under it
-    is held, uploaded or recreated on this pass."""
-    print("  ⚠  [folder-missing] " + _(
-        "{p}: this folder no longer exists on Proton. "
-        "To be safe, nothing was changed in it here.").format(p=local_dir))
+    is deleted, uploaded or recreated on this pass.
+
+    When it is the mapping's own folder, the mapping is noted as needing a
+    reset: that is the way out, as the line says (forget_mapping)."""
+    if os.path.normpath(local_dir) == os.path.normpath(ctx.source_root):
+        print("  ⚠  [folder-missing] " + _(
+            "{p}: the Proton folder of this mapping no longer exists, so "
+            "nothing was changed here. To recreate it from the files here: "
+            "select the mapping in the editor and press “♻ Reset mapping”. "
+            "If the mapping is no longer wanted: remove it.").format(p=local_dir))
+        if not ctx.dry_run:
+            ctx.db.set_meta(needs_reset_key(local_dir), "1")
+    else:
+        print("  ⚠  [folder-missing] " + _(
+            "{p}: this folder no longer exists on Proton. "
+            "To be safe, nothing was changed in it here.").format(p=local_dir))
     _ps._RUN.add("deletions_refused")
     _mark_remote_missing(local_dir, remote_folder, ctx)
+
+
+def needs_reset_key(source):
+    """The meta key set when a mapping's own Proton folder was found missing."""
+    return "needs_reset:" + os.path.normpath(source)
+
+
+def needs_reset(config_path, source):
+    """True when the last pass found this mapping's Proton folder missing.
+    Read only: no database is created for a file that has none."""
+    path = syncdb.database_path(config_path)
+    if not os.path.isfile(path):
+        return False
+    db = syncdb.SyncDB(path)
+    try:
+        return db.get_meta(needs_reset_key(source)) is not None
+    finally:
+        db.close()
+
+
+def _identity_key(source):
+    return "identity:" + os.path.normpath(source)
+
+
+def _identity_of(mapping):
+    """What the memory of a mapping belongs to: its Proton folder. The account
+    is checked for the whole pass by the engine's account guard."""
+    return _remote_folder(mapping.get("source") or "",
+                          mapping.get("dest_parent") or "", None)
+
+
+def _identity_from_rows(db, source):
+    """The Proton folder a memory written before identities were recorded
+    belongs to, read from its own rows; None when it has no row."""
+    base = os.path.normpath(source)
+    row = db.get_folder(base)
+    if row and row.get("remote_path"):
+        return row["remote_path"].rstrip("/")
+    prefix = base + os.sep
+    for row in db.rows():
+        path = row["local_path"]
+        if path.startswith(prefix) and row.get("remote_path"):
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            remote = row["remote_path"].rstrip("/")
+            if remote.endswith("/" + rel):
+                return remote[:-(len(rel) + 1)]
+    return None
+
+
+def check_identity(config_path, mapping, dry_run=False):
+    """Make sure the memory of this mapping belongs to it, as the cache of an
+    upload mapping does: each cache entry holds its Proton folder, and an
+    entry for another one is not used.
+
+    The memory records the Proton folder it was built for. When the mapping
+    now points elsewhere, that memory describes another pair of folders: it
+    is forgotten, and the pass brings both sides together as for a new
+    mapping (same content on both sides: nothing is transferred; nothing is
+    deleted). Returns False on a dry run that would forget: that mapping is
+    not simulated further, its memory being wrong for it."""
+    source = mapping.get("source") or ""
+    current = _identity_of(mapping)
+    db = syncdb.SyncDB(syncdb.database_path(config_path))
+    try:
+        stored = db.get_meta(_identity_key(source))
+        if stored is None:
+            stored = _identity_from_rows(db, source)
+        if stored is None or stored == current:
+            if not dry_run:
+                db.set_meta(_identity_key(source), current)
+            return True
+        if dry_run:
+            print("  ⇄ [destination-changed] " + _(
+                "[DRY-RUN] {s}: its Proton destination changed ({o} → {n}). A "
+                "real pass would forget what this two-way mapping remembered "
+                "and bring both sides together without deleting anything; it "
+                "is not simulated further.").format(s=source, o=stored, n=current))
+            return False
+        db.forget_tree(os.path.normpath(source))
+        db.delete_meta(needs_reset_key(source))
+        db.set_meta(_identity_key(source), current)
+    finally:
+        db.close()
+    print("  ⇄ [destination-changed] " + _(
+        "{s}: its Proton destination changed ({o} → {n}). What this two-way "
+        "mapping remembered belongs to the old destination and is forgotten; "
+        "this pass brings both sides together without deleting anything.").format(
+            s=source, o=stored, n=current))
+    return True
+
+
+def forget_mapping(config_path, source):
+    """Forget what the database remembers of this mapping: its file and folder
+    rows, and the note that it needs a reset.
+
+    The next pass is then a first pass: it lists both sides whole, sends what
+    is only here, downloads what is only on Proton and deletes nothing, as
+    nothing is known to have been deleted. Used by a reset, after an accepted
+    change of Proton account, and when the destination changed."""
+    path = syncdb.database_path(config_path)
+    if not os.path.isfile(path):
+        return
+    db = syncdb.SyncDB(path)
+    try:
+        db.forget_tree(os.path.normpath(source))
+        db.delete_meta(needs_reset_key(source))
+    finally:
+        db.close()
 
 
 def _mark_remote_missing(local_dir, remote_folder, ctx):
@@ -1128,7 +1261,7 @@ def _may_follow_deletion(local_dir, remote_folder, ctx):
     """False when this folder, gone from Proton, must be left as it is.
 
     Needs the pass's --delete and the mapping's allow_delete. Only local files
-    are moved, so the Proton-side checks of _can_trash do not apply; a lost
+    are deleted, so the Proton-side checks of _can_trash do not apply; a lost
     mount does. The mass-delete thresholds count the files of the whole tree
     once, at its top folder."""
     if not _deletion_switched_on(ctx) or ctx.opts.get("mount_lost"):
@@ -1138,11 +1271,8 @@ def _may_follow_deletion(local_dir, remote_folder, ctx):
     if root and (local_dir == root or local_dir.startswith(root.rstrip(os.sep) + os.sep)):
         return True
     files = _synced_files_under(local_dir, ctx)
-    if _refusing_mass_delete(files, len(files), ctx, always=True):
-        print("  ⚠  [delete-guard] " + _(
-            "refusing to hold {n} of {t} local file(s) in {p}").format(
-                n=len(files), t=len(files), p=local_dir))
-        _ps._RUN.add("deletions_refused")
+    if _refusing_mass_delete(files, len(files), remote_folder, ctx):
+        _report_local_refusal(len(files), len(files), remote_folder, ctx)
         _mark_remote_missing(local_dir, remote_folder, ctx)
         return False
     ctx.gone_root = local_dir
@@ -1155,7 +1285,7 @@ def _finish_gone_dir(local_dir, remote_folder, ctx):
     A file that won was sent again, so the folder is back on Proton: it is
     remembered. Otherwise the folder is removed here with rmdir only, so
     anything still in it (an excluded name, a conflict copy, a file that
-    could not be moved) keeps it; its rows go when it is gone."""
+    could not be deleted) keeps it; its rows go when it is gone."""
     if ctx.dry_run:
         return
     if remote_folder not in ctx.absent:
@@ -1267,11 +1397,8 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
         else:
             restores.append((local_path, remote_path, info))
 
-    if _refusing_mass_delete(gone, listing, ctx):
-        print("  ⚠  [delete-guard] " + _(
-            "refusing to trash {n} of {t} remote item(s) in {p}").format(
-                n=len(gone), t=len(listing), p=remote_folder))
-        _ps._RUN.add("deletions_refused")
+    if _refusing_mass_delete(gone, listing, remote_folder, ctx):
+        _report_remote_refusal(len(gone), len(listing), remote_folder, ctx)
         # The rows stay as they are (synced): the next pass decides again
         # from scratch, so a refused deletion is never turned into a restore.
         return False
@@ -1377,11 +1504,8 @@ def _folder_deleted_here(local_path, remote_path, parent_listing, ctx):
         ctx.restored_dirs.add(local_path)
         return None
     total = len(parent_listing) - 1 + len(files)
-    if _refusing_mass_delete(files, total, ctx):
-        print("  ⚠  [delete-guard] " + _(
-            "refusing to trash {n} of {t} remote item(s) in {p}").format(
-                n=len(files), t=total, p=remote_path))
-        _ps._RUN.add("deletions_refused")
+    if _refusing_mass_delete(files, total, remote_path, ctx):
+        _report_remote_refusal(len(files), total, remote_path, ctx)
         return False
     if not _can_trash(ctx, remote_path):
         # A guard refused: the rows stay, the next pass decides again.
@@ -1639,8 +1763,8 @@ def _remote_gone(local_path, remote_folder, remote_info, row, ctx):
     """The Proton copy was removed after the last sync.
 
     An edit made here since then wins and is sent again. An unchanged file
-    is moved to the holding folder, never deleted, and only on a pass that
-    allows deletions.
+    is deleted here, only on a pass that allows deletions: its content is the
+    version that was on Proton, which keeps it in its trash.
     """
     if _ps._local_differs_from_row(local_path, row) is not False:
         print("[restore] " + _(
@@ -1654,10 +1778,10 @@ def _remote_gone(local_path, remote_folder, remote_info, row, ctx):
         ctx.report["deletions_waiting"] = True
         _note_waiting(ctx, remote_folder)
         return True
-    if ctx.hold_queue is not None:
-        ctx.hold_queue.append(local_path)
+    if ctx.delete_queue is not None:
+        ctx.delete_queue.append(local_path)
         return True
-    return _hold(local_path, ctx)
+    return _delete_here(local_path, ctx)
 
 
 def _remote_changed_since(remote_info, row):
@@ -1671,74 +1795,43 @@ def _remote_changed_since(remote_info, row):
         row)
 
 
-def _hold(local_path, ctx):
-    """Move the local file into <source>/.proton-sync-holding-<user>/.
+def _delete_here(local_path, ctx):
+    """Delete the local file: it was deleted on Proton.
 
-    The move is os.rename on the same filesystem only. Anything else leaves the
-    file where it is, counts one failure and keeps the sync row. Never a copy.
+    Only a file that is still the version last synced comes here (see
+    _remote_gone and _synced_files_under), so its content is the one Proton
+    put in its trash, which never empties itself. A file that cannot be
+    deleted stays where it is, counts one failure and keeps its sync row.
     """
     if ctx.dry_run:
-        print("[held] " + _("[DRY-RUN] would move aside: {p}").format(p=local_path))
+        print("[deleted] " + _(
+            "[DRY-RUN] would delete here: {p}").format(p=local_path))
         return True
-    dest = _holding_destination(ctx, local_path)
-    dest_dir = os.path.dirname(dest)
     try:
-        if _device_of_nearest_parent(dest_dir) != os.lstat(local_path).st_dev:
-            raise OSError(
-                "the holding folder is on another filesystem")
-        os.makedirs(dest_dir, exist_ok=True)
-        # A file held earlier under the same name is never replaced.
-        dest = _timed_name(dest)
-        os.rename(local_path, dest)
+        os.remove(local_path)
     except OSError as exc:
-        print("  ❌ [held-failed] " + _(
-            "kept in place, not moved aside: {p} ({e})").format(
-                p=local_path, e=exc))
+        print("  ❌ [delete-failed] " + _(
+            "could not delete here: {p} ({e})").format(p=local_path, e=exc))
         _ps._RUN.add("files_failed")
         return False
     ctx.db.delete(local_path)
-    print("[held] " + local_path + " -> " + dest)
+    print("[deleted] " + _(
+        "deleted here, it was deleted on Proton (look in the Proton trash to "
+        "get it back): {p}").format(p=local_path))
     return True
 
 
-def _timed_name(dest):
-    """``a.txt`` -> ``a~20261022-073300.txt`` (local time); ``-2``, ``-3`` when
-    that second is already taken. The extension stays last."""
-    stem, ext = os.path.splitext(dest)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    candidate = "{s}~{t}{e}".format(s=stem, t=stamp, e=ext)
-    n = 2
-    while os.path.lexists(candidate):
-        candidate = "{s}~{t}-{n}{e}".format(s=stem, t=stamp, n=n, e=ext)
-        n += 1
-    return candidate
-
-
-def _device_of_nearest_parent(path):
-    while True:
-        try:
-            return os.stat(path).st_dev
-        except FileNotFoundError:
-            parent = os.path.dirname(path)
-            if parent == path:
-                raise
-            path = parent
-
-
-def _flush_holds(queue, local_count, remote_folder, ctx):
-    """Hold the files queued for one folder, unless the mass-delete guard
-    refuses. Returns False when something stayed behind."""
+def _flush_deletions(queue, local_count, remote_folder, ctx):
+    """Delete here the files queued for one folder, unless the mass-delete
+    guard refuses. Returns False when something stayed behind."""
     if not queue:
         return True
-    if _refusing_mass_delete(queue, local_count, ctx, always=True):
-        print("  ⚠  [delete-guard] " + _(
-            "refusing to hold {n} of {t} local file(s) in {p}").format(
-                n=len(queue), t=local_count, p=remote_folder))
-        _ps._RUN.add("deletions_refused")
+    if _refusing_mass_delete(queue, local_count, remote_folder, ctx):
+        _report_local_refusal(len(queue), local_count, remote_folder, ctx)
         return False
     ok = True
     for local_path in queue:
-        if not _hold(local_path, ctx):
+        if not _delete_here(local_path, ctx):
             ok = False
     return ok
 
@@ -1775,15 +1868,18 @@ def _can_trash(ctx, remote_path):
     return False
 
 
-def _refusing_mass_delete(gone, total, ctx, always=False):
+def _refusing_mass_delete(gone, total, remote_folder, ctx):
     """``total`` is the number of items the folder holds (a listing, or a count).
 
-    ``always``: apply the thresholds even when the mass_delete_guard setting is
-    off (used for local holds, which are guarded whatever the setting says).
+    The same rule in both directions, as for upload mappings: the guard in
+    the Configuration decides, and so do --allow-mass-delete (the guard is
+    then off for the whole pass) and --allow-mass-delete-in (off for the
+    Proton folders it names). ``remote_folder`` is the Proton folder the
+    refusal names, so the editor can offer to run the pass again for it.
     """
-    if not gone or ctx.opts.get("allow_mass_delete"):
+    if not gone or not ctx.opts.get("mass_delete_guard"):
         return False
-    if not always and not ctx.opts.get("mass_delete_guard"):
+    if remote_folder.rstrip("/") in ctx.opts.get("mass_delete_allowed_in", ()):
         return False
     n_remote = total if isinstance(total, int) else len(total)
     if not n_remote:
@@ -1791,6 +1887,39 @@ def _refusing_mass_delete(gone, total, ctx, always=False):
     max_min = ctx.opts.get("max_delete_min", 20)
     max_ratio = ctx.opts.get("max_delete_ratio", 0.5)
     return len(gone) >= max_min and len(gone) / n_remote > max_ratio
+
+
+def _guard_limits(ctx):
+    return ctx.opts.get("max_delete_min", 20), ctx.opts.get("max_delete_ratio", 0.5)
+
+
+def _emit_refusal(n, total, remote_folder):
+    # Machine line, not translated, as in proton_sync: the editor reads the
+    # refused folder in it to offer a run limited to that folder.
+    print(f"@@DELETE-GUARD\t{n}\t{total}\t{remote_folder.rstrip('/')}", flush=True)
+    _ps._RUN.add("deletions_refused")
+
+
+def _report_remote_refusal(n, total, remote_folder, ctx):
+    max_min, max_ratio = _guard_limits(ctx)
+    print("  ⚠  [delete-guard] " + _(
+        "refusing to trash {n} of {t} remote item(s) in {p} "
+        "(limit: at least {m} and more than {r:.0%}); nothing deleted there. "
+        "To empty it on purpose: “▶ Run sync” with “Propagate "
+        "deletions”, then “Allow this run”.").format(
+            n=n, t=total, p=remote_folder, m=max_min, r=max_ratio))
+    _emit_refusal(n, total, remote_folder)
+
+
+def _report_local_refusal(n, total, remote_folder, ctx):
+    max_min, max_ratio = _guard_limits(ctx)
+    print("  ⚠  [delete-guard] " + _(
+        "refusing to delete here {n} of {t} local file(s) deleted on Proton "
+        "in {p} (limit: at least {m} and more than {r:.0%}); nothing deleted "
+        "there. If this deletion is wanted: “▶ Run sync” with “Propagate "
+        "deletions”, then “Allow this run”.").format(
+            n=n, t=total, p=remote_folder, m=max_min, r=max_ratio))
+    _emit_refusal(n, total, remote_folder)
 
 
 def _save_synced(local_path, remote_path, remote_info, ctx):
@@ -1923,26 +2052,6 @@ def _set_state(row, state, ctx):
     stored = dict(row)
     stored["state"] = state
     ctx.db.upsert(stored)
-
-
-def _holding_user():
-    try:
-        import getpass
-        name = getpass.getuser()
-    except Exception:
-        name = ""
-    return re.sub(r"[^A-Za-z0-9._-]", "_", name) or "_"
-
-
-def _holding_destination(ctx, local_path):
-    try:
-        rel = os.path.relpath(local_path, ctx.source_root)
-    except ValueError:
-        rel = os.path.basename(local_path)
-    if rel.startswith(".."):
-        rel = os.path.basename(local_path)
-    return os.path.join(
-        ctx.source_root, ".proton-sync-holding-" + _holding_user(), rel)
 
 
 def _conflict_path(local_path):

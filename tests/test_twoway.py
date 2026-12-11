@@ -207,8 +207,10 @@ def test_confirmed_shared_folder_may_trash(
     assert fake_drive.trashed(remote)
 
 
-def test_missing_remote_moves_the_local_file_aside(
+def test_missing_remote_deletes_the_local_file(
         fake_drive, local_tree, write_mappings, engine):
+    """Deleted on Proton, unchanged here: deleted here too. Its content is the
+    version Proton put in its trash, so nothing is kept aside locally."""
     src = local_tree({"Docs/a.txt": (b"AAAA", 1_000_000_000)})
     remote = "/my-files/Backups/Docs/a.txt"
     cfg = write_mappings([
@@ -220,39 +222,31 @@ def test_missing_remote_moves_the_local_file_aside(
     fake_drive._update(mutate)
     result = engine(cfg, "--delete")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "[held] " in result.stdout
+    assert "[deleted] " in result.stdout
+    assert "Proton trash" in result.stdout
     assert not (src / "Docs" / "a.txt").exists()
-    dest = result.stdout.split("[held] ", 1)[1].split(" -> ", 1)[1].splitlines()[0].strip()
-    assert os.path.isfile(dest)
-    assert open(dest, "rb").read() == b"AAAA"
+    assert not [n for n in os.listdir(src / "Docs") if n.startswith(".proton-sync-")]
+    again = engine(cfg, "--delete")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "[deleted] " not in again.stdout
+    assert not (src / "Docs" / "a.txt").exists()
 
 
-def test_holding_the_same_name_again_keeps_every_copy(
+def test_missing_remote_dry_run_deletes_nothing(
         fake_drive, local_tree, write_mappings, engine):
-    src = local_tree({"Docs/a.txt": (b"v1", 1_000_000_000)})
+    src = local_tree({"Docs/a.txt": (b"AAAA", 1_000_000_000)})
     remote = "/my-files/Backups/Docs/a.txt"
-    cfg = write_mappings([
-        _mapping(src / "Docs", "/my-files/Backups"),
-    ])
-    held = []
-    for i, data in enumerate((b"v1", b"v2", b"v3")):
-        if i:
-            local_tree.write("Docs/a.txt", data, 1_000_000_000 + i * 100)
-        assert engine(cfg).returncode == 0
-        assert fake_drive.content(remote) == data
-        fake_drive._update(
-            lambda state: state["nodes"].pop(remote_state.normalize(remote), None))
-        result = engine(cfg, "--delete")
-        assert result.returncode == 0, result.stdout + result.stderr
-        held.append(result.stdout.split("[held] ", 1)[1].split(" -> ", 1)[1]
-                    .splitlines()[0].strip())
-    assert len(set(held)) == 3
-    for p in held:
-        assert re.search(r"a~\d{8}-\d{6}(-\d+)?\.txt$", p), p
-    assert [open(p, "rb").read() for p in held] == [b"v1", b"v2", b"v3"]
+    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
+    assert engine(cfg).returncode == 0
+    fake_drive._update(
+        lambda state: state["nodes"].pop(remote_state.normalize(remote), None))
+    result = engine(cfg, "--delete", "--dry-run")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "would delete here" in result.stdout
+    assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
 
 
-def test_emptied_remote_tree_of_small_folders_holds_nothing(
+def test_emptied_remote_tree_of_small_folders_deletes_nothing(
         fake_drive, local_tree, write_mappings, engine):
     files = {"Docs/d%02d/f%d.txt" % (d, i): (b"x%d%d" % (d, i), 1_000_000_000)
              for d in range(10) for i in range(5)}
@@ -267,7 +261,7 @@ def test_emptied_remote_tree_of_small_folders_holds_nothing(
                 state["nodes"].pop(key)
     fake_drive._update(wipe)
     result = engine(cfg, "--delete")
-    assert "[held] " not in result.stdout, result.stdout
+    assert "[deleted] " not in result.stdout, result.stdout
     assert '"deletions_refused": 0' not in result.stdout, result.stdout
     for d in range(10):
         assert len(os.listdir(src / "Docs" / ("d%02d" % d))) == 5
@@ -455,7 +449,7 @@ def test_remote_deletion_does_not_drop_a_newer_local_edit(
     local_tree.write("Docs/a.txt", b"EDITED", 1_000_000_500)
     result = engine(cfg, "--delete")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "[held] " not in result.stdout
+    assert "[deleted] " not in result.stdout
     assert (src / "Docs" / "a.txt").read_bytes() == b"EDITED"
     assert fake_drive.content(remote) == b"EDITED"
 
@@ -473,7 +467,7 @@ def test_remote_deletion_is_not_applied_without_the_delete_switch(
     fake_drive._update(mutate)
     result = engine(cfg)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "[held] " not in result.stdout
+    assert "[deleted] " not in result.stdout
     assert "[kept] " in result.stdout
     assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
 
@@ -639,22 +633,51 @@ def test_a_download_under_another_name_is_still_used(tmp_path, monkeypatch):
 
 
 
-def test_emptied_remote_folder_does_not_hold_every_local_file(
-        fake_drive, local_tree, write_mappings, engine):
-    files = {"Docs/f%02d.txt" % i: (b"x%d" % i, 1_000_000_000) for i in range(40)}
-    src = local_tree(files)
-    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
-    assert engine(cfg).returncode == 0
-    prefix = remote_state.normalize("/my-files/Backups/Docs")
+def _wipe_folder_content(fake_drive, folder):
+    prefix = remote_state.normalize(folder)
 
     def wipe(state):
         for key in list(state["nodes"]):
             if key.startswith(prefix + "/"):
                 state["nodes"].pop(key)
     fake_drive._update(wipe)
+
+
+def test_emptied_remote_folder_is_refused_when_the_guard_is_on(
+        fake_drive, local_tree, write_mappings, engine):
+    """The guard of the Configuration decides, as for upload mappings. The
+    refusal names the Proton folder for the editor, and a run allowed for that
+    folder deletes."""
+    files = {"Docs/f%02d.txt" % i: (b"x%d" % i, 1_000_000_000) for i in range(40)}
+    src = local_tree(files)
+    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
+    assert engine(cfg).returncode == 0
+    engine.update_settings(mass_delete_guard=True)
+    _wipe_folder_content(fake_drive, "/my-files/Backups/Docs")
     result = engine(cfg, "--delete")
+    assert result.returncode == 5, result.stdout + result.stderr
     assert "[delete-guard]" in result.stdout, result.stdout
+    assert "@@DELETE-GUARD\t40\t40\t/my-files/Backups/Docs" in result.stdout
     assert len(os.listdir(src / "Docs")) == 40
+    allowed = engine(cfg, "--delete",
+                     "--allow-mass-delete-in", "/my-files/Backups/Docs")
+    assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+    assert os.listdir(src / "Docs") == []
+
+
+def test_emptied_remote_folder_is_followed_when_the_guard_is_off(
+        fake_drive, local_tree, write_mappings, engine):
+    """Guard off (the default): no refusal in either direction. The files are
+    in the Proton trash."""
+    files = {"Docs/f%02d.txt" % i: (b"x%d" % i, 1_000_000_000) for i in range(40)}
+    src = local_tree(files)
+    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
+    assert engine(cfg).returncode == 0
+    _wipe_folder_content(fake_drive, "/my-files/Backups/Docs")
+    result = engine(cfg, "--delete")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[delete-guard]" not in result.stdout
+    assert os.listdir(src / "Docs") == []
 
 
 def _drop_remote(fake_drive, remote):
@@ -662,77 +685,26 @@ def _drop_remote(fake_drive, remote):
         lambda state: state["nodes"].pop(remote_state.normalize(remote), None))
 
 
-def test_held_file_goes_into_the_holding_folder_inside_the_source(
-        fake_drive, local_tree, write_mappings, engine, monkeypatch):
-    monkeypatch.delenv("USER", raising=False)
-    monkeypatch.setenv("LOGNAME", "ann smith@x")
-    src = local_tree({"Docs/sub/a.txt": (b"AAAA", 1_000_000_000)})
-    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
-    assert engine(cfg).returncode == 0
-    _drop_remote(fake_drive, "/my-files/Backups/Docs/sub/a.txt")
-    result = engine(cfg, "--delete")
-    assert result.returncode == 0, result.stdout + result.stderr
-    folder = src / "Docs" / ".proton-sync-holding-ann_smith_x" / "sub"
-    [held] = list(folder.glob("a~*.txt"))
-    assert held.read_bytes() == b"AAAA"
-    assert not (src / "Docs" / "sub" / "a.txt").exists()
-    # The holding folder is never uploaded or touched by later passes.
-    again = engine(cfg, "--delete")
-    assert again.returncode == 0, again.stdout + again.stderr
-    assert held.read_bytes() == b"AAAA"
-    assert not [p for p in fake_drive.uploads() if ".proton-sync-" in p]
-
-
-def test_hold_across_filesystems_leaves_the_file_and_copies_nothing(
-        fake_drive, local_tree, write_mappings, engine, monkeypatch,
-        isolated_home, tmp_path):
-    src = local_tree({"Docs/a.txt": (b"AAAA", 1_000_000_000)})
-    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
-    assert engine(cfg).returncode == 0
-    _drop_remote(fake_drive, "/my-files/Backups/Docs/a.txt")
-
-    marker = tmp_path / "copied"
-    monkeypatch.setenv("ENGINE_TEST_PATCH", """
-import shutil
-twoway._device_of_nearest_parent = lambda path: -1
-def _copied(*a, **k):
-    open(%r, "a").write("copy\\n")
-for _name in ("copy", "copy2", "copyfile", "move"):
-    setattr(shutil, _name, _copied)
-""" % str(marker))
-    for _ in range(3):
-        result = engine(cfg, "--delete")
-        assert "[held-failed]" in result.stdout, result.stdout
-        assert result.returncode == 5, result.stdout + result.stderr
-        assert '"files_failed": 1' in result.stdout
-        assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
-    assert not marker.exists()
-    # Nothing was moved aside, so no timestamped leftovers either.
-    assert os.listdir(src / "Docs") == ["a.txt"]
-    with syncdb.SyncDB(_db(isolated_home, cfg)) as database:
-        assert database.get(str(src / "Docs" / "a.txt"))["state"] == "synced"
-
-
-def test_failed_rename_leaves_the_file_and_counts_a_failure(
-        fake_drive, local_tree, write_mappings, engine, monkeypatch):
+def test_failed_delete_leaves_the_file_and_counts_a_failure(
+        fake_drive, local_tree, write_mappings, engine, monkeypatch, isolated_home):
     src = local_tree({"Docs/a.txt": (b"AAAA", 1_000_000_000)})
     cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
     assert engine(cfg).returncode == 0
     _drop_remote(fake_drive, "/my-files/Backups/Docs/a.txt")
 
     monkeypatch.setenv("ENGINE_TEST_PATCH", """
-def _refuse(a, b):
+def _refuse(path):
     raise PermissionError("no")
 twoway.os = type("_os", (), {"__getattr__": lambda self, n: getattr(__import__("os"), n)})()
-twoway.os.rename = _refuse
+twoway.os.remove = _refuse
 """)
     result = engine(cfg, "--delete")
     assert result.returncode == 5, result.stdout + result.stderr
-    assert "[held-failed]" in result.stdout
+    assert "[delete-failed]" in result.stdout
+    assert '"files_failed": 1' in result.stdout
     assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
-    assert os.listdir(src / "Docs") == ["a.txt"] or all(
-        n == "a.txt" or n.startswith(".proton-sync-holding-")
-        for n in os.listdir(src / "Docs"))
+    with syncdb.SyncDB(_db(isolated_home, cfg)) as database:
+        assert database.get(str(src / "Docs" / "a.txt"))["state"] == "synced"
 
 
 def test_builtin_exclusion_covers_proton_sync_names(

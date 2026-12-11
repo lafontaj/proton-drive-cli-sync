@@ -53,10 +53,10 @@ def test_folder_deleted_on_proton_stays_deleted(fake_drive, local_tree,
     fake_drive._update(delete_on_proton)
 
     assert engine(cfg, "--delete").returncode == 0
-    # The folder stays gone on Proton and is removed here once its files are held.
+    # The folder stays gone on Proton and is removed here once its files are
+    # deleted; their content is in the Proton trash.
     assert sub not in _remote_nodes(fake_drive)
     assert not (src / "Docs" / "sub").exists()
-    # The file itself is kept aside, never destroyed (holding).
     assert (src / "Docs" / "a.txt").exists()
 
 

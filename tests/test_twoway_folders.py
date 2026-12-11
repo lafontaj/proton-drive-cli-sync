@@ -173,7 +173,7 @@ def test_excluded_name_on_proton_does_not_keep_a_folder_deleted_here(
     assert "[restore]" not in result.stdout
 
 
-def test_folder_deleted_on_proton_is_held_and_removed_here(
+def test_folder_deleted_on_proton_is_deleted_here(
         fake_drive, local_tree, write_mappings, engine, isolated_home):
     src, cfg = _tree(local_tree, write_mappings, engine, {
         "Docs/a.txt": (b"A", 1_000_000_000),
@@ -184,16 +184,15 @@ def test_folder_deleted_on_proton_is_held_and_removed_here(
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (src / "Docs" / "sub").exists()
     assert (src / "Docs" / "a.txt").exists()
-    held = [os.path.join(p, f) for p, _d, fs in os.walk(src)
-            for f in fs if ".proton-sync-holding-" in p]
-    assert sorted(open(h, "rb").read() for h in held) == [b"B", b"C"]
+    assert result.stdout.count("[deleted] ") == 2, result.stdout
+    assert not [n for n in os.listdir(src / "Docs") if n.startswith(".proton-sync-")]
     assert _nodes(fake_drive).get(
         remote_state.normalize("/my-files/Backups/Docs/sub")) is None
     files, folders = _rows(isolated_home, cfg, src / "Docs" / "sub")
     assert files == [] and folders == []
     again = engine(cfg, "--delete")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert "[held]" not in again.stdout and "[folder-missing]" not in again.stdout
+    assert "[deleted]" not in again.stdout and "[folder-missing]" not in again.stdout
     assert _nodes(fake_drive).get(
         remote_state.normalize("/my-files/Backups/Docs/sub")) is None
 
@@ -213,7 +212,7 @@ def test_folder_deleted_on_proton_with_a_local_edit_comes_back(
     assert _live(fake_drive, "/my-files/Backups/Docs/sub")
     again = engine(cfg, "--delete")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert "[held]" not in again.stdout and "[download]" not in again.stdout
+    assert "[deleted]" not in again.stdout and "[download]" not in again.stdout
 
 
 def test_empty_folder_deleted_here_is_trashed(
@@ -304,9 +303,11 @@ def test_mass_guard_counts_the_files_of_a_folder_deleted_on_proton(
     files.update({"Docs/sub/d%d/f%d.txt" % (d, i): (b"x%d%d" % (d, i), 1_000_000_000)
                   for d in range(5) for i in range(5)})
     src, cfg = _tree(local_tree, write_mappings, engine, files)
+    engine.update_settings(mass_delete_guard=True)
     _drop_remote(fake_drive, "/my-files/Backups/Docs/sub")
     refused = engine(cfg, "--delete")
     assert "[delete-guard]" in refused.stdout, refused.stdout
+    assert "@@DELETE-GUARD\t25\t25\t/my-files/Backups/Docs/sub" in refused.stdout
     assert len([p for p, _d, fs in os.walk(src / "Docs" / "sub") for f in fs]) == 25
     allowed = engine(cfg, "--delete", "--allow-mass-delete")
     assert allowed.returncode == 0, allowed.stdout + allowed.stderr
@@ -326,10 +327,10 @@ def test_no_folder_row_keeps_todays_behaviour_both_ways(
     _drop_remote(fake_drive, "/my-files/Backups/Docs/gone-there")
     shutil.rmtree(src / "Docs" / "gone-here")
     result = engine(cfg, "--delete")
-    # Deleted on Proton, no baseline: refused as before, nothing held.
+    # Deleted on Proton, no baseline: refused as before, nothing deleted.
     assert "[folder-missing] " in result.stdout, result.stdout
     assert (src / "Docs" / "gone-there" / "a.txt").exists()
-    assert not [n for n in os.listdir(src) if n.startswith(".proton-sync-holding")]
+    assert "[deleted]" not in result.stdout
     # Deleted here, no baseline: the folder is not trashed as a whole.
     assert ["filesystem", "trash", "/my-files/Backups/Docs/gone-here"] \
         not in _trashes(fake_drive)

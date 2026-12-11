@@ -216,7 +216,7 @@ def test_a_new_mapping_whose_proton_folder_is_missing_creates_it_then_uses_the_p
     _quiet(engine, fake_drive, probe, cfg)
 
 
-def test_a_missing_proton_folder_with_history_pauses(
+def test_a_missing_proton_folder_with_history_is_refused_and_noted(
         fake_drive, local_tree, write_mappings, engine, probe):
     src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
     root = REMOTE + "/Docs"
@@ -226,11 +226,40 @@ def test_a_missing_proton_folder_with_history_pauses(
                      if p == root or p.startswith(root + "/")]:
             del state["nodes"][path]
     fake_drive._update(gone)
-    start = len(fake_drive.calls())
     result = _events(engine, cfg)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "⏸ Two-way sync paused for" in result.stdout
-    assert _listed(fake_drive, start) == []
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert "⏸ Two-way sync paused for" not in result.stdout
+    assert "[folder-missing]" in result.stdout
+    assert "♻ Reset mapping" in result.stdout
+    assert (src / "Docs" / "sub" / "b.txt").exists()
+    import syncdb
+    import twoway
+    path = syncdb.database_path(os.path.basename(str(cfg)), data_dir=str(
+        engine.isolated_home / ".proton-drive-sync"))
+    with syncdb.SyncDB(path) as db:
+        assert db.get_meta(twoway.needs_reset_key(str(src / "Docs"))) == "1"
+
+
+def test_a_reset_after_the_proton_folder_vanished_recreates_it(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    root = REMOTE + "/Docs"
+
+    def gone(state):
+        for path in [p for p in state["nodes"]
+                     if p == root or p.startswith(root + "/")]:
+            del state["nodes"][path]
+    fake_drive._update(gone)
+    assert _events(engine, cfg).returncode == 5
+    reset = engine(cfg, "--twoway-reset", "--only-source", str(src / "Docs"),
+                   full_check=False)
+    assert reset.returncode == 0, reset.stdout + reset.stderr
+    assert "its folder does not exist yet" in reset.stdout
+    assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"BBBB"
+    assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
+    again = _events(engine, cfg)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "[deleted]" not in again.stdout
 
 
 def test_a_change_on_proton_looks_only_at_its_folder(
@@ -381,7 +410,7 @@ def test_a_file_moved_from_another_folder_into_a_new_folder_is_not_downloaded(
     assert after[str(src / "Docs" / "n1" / "n2" / "c.txt")][
         "remote_node_id"] == row["remote_node_id"]
     assert "[moved]" in result.stdout
-    assert not [p for p in (src / "Docs").rglob("*") if "holding" in p.name]
+    assert "[deleted]" not in result.stdout
     _quiet(engine, fake_drive, probe, cfg)
 
 

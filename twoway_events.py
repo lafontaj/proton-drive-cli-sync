@@ -25,7 +25,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import hashlib
 import json
@@ -904,12 +904,17 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
     if first.pending and not full_check:
         _pause(first.reason + ".", mapping)
         return twoway.PAUSED
-    if (not first.ok and first.folder_missing
-            and not _has_history(config_path, mapping)):
-        # A new mapping whose Proton folder is not there yet: there is nothing
-        # to list on that side, and the uploads of this pass create it.
-        _say(_("Listing the Proton side: its folder does not exist yet, so "
-               "this pass creates it."))
+    if not first.ok and first.folder_missing:
+        if not _has_history(config_path, mapping):
+            # A new mapping whose Proton folder is not there yet: there is
+            # nothing to list on that side, and the uploads of this pass
+            # create it.
+            _say(_("Listing the Proton side: its folder does not exist yet, "
+                   "so this pass creates it."))
+        # Otherwise the mapping's own folder is gone from Proton. The listing
+        # below finds it missing: the pass is refused and the mapping noted
+        # for a reset, which is the way out the line gives. Pausing here
+        # instead, every pass, said neither what happened nor what to do.
         reason = ""
     elif not first.ok:
         if first_walk and first.elapsed > SLOW_FAILURE:
@@ -939,7 +944,9 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
         reason = _("nothing is recorded yet for this folder")
     if reason is not None:
         if reason:
-            _say(_("Listing the whole Proton side: {r}.").format(r=reason))
+            # The probe's notes end with a full stop of their own.
+            _say(_("Listing the whole Proton side: {r}.").format(
+                r=reason.rstrip(". ")))
         # Set before the listing, cleared only once it completed: a listing
         # that stops halfway must not be forgotten.
         _flag(config_path, mapping, True)
