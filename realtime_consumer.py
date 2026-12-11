@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.10.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.10.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -1112,7 +1112,7 @@ def process_ready(state, target_dir, mappings, config_path, log, runner=None,
         _restore_markers(markers, log=log)
         state.clear(target_dir)
         state.note_failure(target_dir, now)
-        log(_("    \u23f8 two-way sync paused — markers kept"))
+        log(_("    ⏸ two-way sync paused — markers kept"))
         for line in output.splitlines():
             if "\u23f8" in line:
                 log("      " + line.strip())
@@ -1208,14 +1208,14 @@ class TwowayTicker:
             return code
         if code == 0:
             if self.said is not None:
-                log(_("\u21c4 Two-way sync from Proton resumed."))
+                log(_("⇄ Two-way sync from Proton resumed."))
                 self.said = None
             self.failures = 0
             self._schedule(now)
             work = [l.strip() for l in output.splitlines()
                     if any(t in l for t in _TICK_WORK)]
             if work:
-                log(_("\u21c4 Changes on Proton for the two-way mappings:"))
+                log(_("⇄ Changes on Proton for the two-way mappings:"))
                 for line in work[:_TICK_WORK_LINES]:
                     log("    " + line)
                 if len(work) > _TICK_WORK_LINES:
@@ -1233,7 +1233,7 @@ class TwowayTicker:
             said = next((l.strip() for l in output.splitlines()
                          if l.strip().startswith(("\u274c", "\u26a0", "\u2717"))),
                         "")
-            reason = _("\u2717 two-way poll failed (code {c})").format(c=code)
+            reason = _("✗ two-way poll failed (code {c})").format(c=code)
             if said:
                 reason += ": " + said[:200]
         if reason != self.said:

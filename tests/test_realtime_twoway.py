@@ -241,3 +241,23 @@ def test_two_way_mappings_count_and_are_ready_once_the_probe_follows_them(
 def test_the_consumer_uses_the_same_count(tmp_path, monkeypatch):
     rm, path = _ready_case(tmp_path, monkeypatch, followed={"/data/a", "/data/b"})
     assert rc._count_ready_mappings(str(path)) == rm.mappings_ready_count(str(path)) == (3, 3)
+
+
+def test_no_translated_text_is_written_with_a_unicode_escape():
+    """xgettext keeps "\\u21c4" as written while Python reads it as one
+    character: the catalog entry would never match the text at run time."""
+    import ast
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    names = open(os.path.join(root, "build_locales.sh"), encoding="utf-8").read()
+    names = names.split('TRANSLATED_FILES="', 1)[1].split('"', 1)[0]
+    found = []
+    for name in names.replace("\\", " ").split():
+        source = open(os.path.join(root, name), encoding="utf-8").read()
+        for node in ast.walk(ast.parse(source)):
+            if (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_"
+                    and node.args and isinstance(node.args[0], ast.Constant)):
+                text = ast.get_source_segment(source, node.args[0]) or ""
+                if re.search(r"\\[uU][0-9a-fA-F]{4}", text):
+                    found.append("%s:%d" % (name, node.lineno))
+    assert found == []

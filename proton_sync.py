@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.28.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.28.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -2582,8 +2582,8 @@ def _delete_guard_ok(source_path, source_kind, verbose=False):
     """Vérifie via mount_check qu'une suppression est sûre pour cette source.
     Retourne (ok, raison). Si mount_check est absent, refuse par prudence."""
     if not _HAS_MOUNT_CHECK:
-        return False, ("module mount_check.py absent — suppression refusée par "
-                       "sécurité (place mount_check.py à côté de proton_sync.py)")
+        return False, _("module mount_check.py missing (place it next to "
+                        "proton_sync.py)")
     return mount_check.source_is_safe_for_delete(source_path, source_kind, verbose=verbose)
 
 

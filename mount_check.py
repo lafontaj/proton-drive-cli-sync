@@ -19,9 +19,20 @@ Si le NAS tombe, ces montages disparaissent et le chemin retombe sur du local
 (ext4) — ce qu'on détecte et qui doit bloquer les suppressions pour une source
 déclarée « nfs ».
 """
-__version__ = "1.0.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.1.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
+
+# Messages traduits. Import tolérant : le module sert aussi sur le NAS et dans
+# des outils isolés ; sans i18n, l'anglais d'origine.
+try:
+    from i18n import _
+except ImportError:
+    def _(s):
+        return s
+
+# Les raisons ne disent que l'ÉTAT constaté ; la conséquence (suppressions
+# désactivées…) est dite par l'appelant, dans sa propre phrase.
 
 
 # Types de systèmes de fichiers considérés comme « réseau ».
@@ -81,7 +92,7 @@ def detect_source_kind(path):
     }
 
     if not os.path.exists(path):
-        result["detail"] = f"Source introuvable : {path}"
+        result["detail"] = _("Source not found: {p}").format(p=path)
         return result
 
     mounts = _read_mounts()
@@ -96,24 +107,22 @@ def detect_source_kind(path):
     # Test d'accès en lecture (un montage effondré lève ici).
     try:
         with os.scandir(path) as it:
-            for _ in it:
+            for _entry in it:
                 break
         result["readable"] = True
     except OSError as e:
         result["readable"] = False
-        result["detail"] = f"Source illisible : {e}"
+        result["detail"] = _("Source unreadable: {e}").format(e=e)
         return result
 
     if result["kind"] == "nfs":
-        result["detail"] = (
-            f"Détecté comme NFS (réseau) — porté par {result['mount_src']} "
-            f"sur {result['mount_point']}."
-        )
+        result["detail"] = _("Detected as NFS (network) — carried by {s} "
+                             "on {m}.").format(s=result["mount_src"],
+                                               m=result["mount_point"])
     elif result["kind"] == "local":
-        result["detail"] = (
-            f"Détecté comme LOCAL — porté par {result['mount_point']} "
-            f"(type {result['fstype']})."
-        )
+        result["detail"] = _("Detected as LOCAL — carried by {m} "
+                             "(type {t}).").format(m=result["mount_point"],
+                                                   t=result["fstype"])
     return result
 
 
@@ -134,36 +143,34 @@ def source_is_safe_for_delete(source_path, expected_kind, verbose=False):
     mapping (les uploads, eux, continuent).
     """
     if not os.path.exists(source_path):
-        return False, f"source introuvable : {source_path}"
+        return False, _("source not found: {p}").format(p=source_path)
     if not os.path.isdir(source_path):
-        return False, f"source n'est pas un dossier : {source_path}"
+        return False, _("source is not a folder: {p}").format(p=source_path)
 
     info = detect_source_kind(source_path)
 
     if not info["readable"]:
-        return False, f"source illisible (montage effondré ?) : {source_path}"
+        return False, _("source unreadable (mount gone?): {p}").format(
+            p=source_path)
 
     if expected_kind == "nfs":
         if info["kind"] != "nfs":
             # Le cas dangereux : on attendait du réseau, mais la source est
             # actuellement portée par du local -> le NAS est probablement tombé
             # et le chemin est vide. On refuse catégoriquement de supprimer.
-            return False, (
-                f"source déclarée NFS mais actuellement portée par "
-                f"{info['fstype']} sur {info['mount_point']} — NAS déconnecté ? "
-                f"Suppressions bloquées par sécurité."
-            )
+            return False, _("source declared as NFS but now carried by {t} "
+                            "on {m} — NAS disconnected?").format(
+                                t=info["fstype"], m=info["mount_point"])
         if verbose:
-            print(f"    [delete-guard] OK NFS vivant : {info['mount_src']}")
-        return True, "ok (nfs vivant)"
+            print(_("    [delete-guard] OK, NFS alive: {s}").format(
+                s=info["mount_src"]))
+        return True, "ok (nfs alive)"
 
     if expected_kind == "local":
         if verbose:
-            print(f"    [delete-guard] OK local : {source_path}")
+            print(_("    [delete-guard] OK, local: {p}").format(p=source_path))
         return True, "ok (local)"
 
     # expected_kind inconnu / absent -> sécurité : refus.
-    return False, (
-        f"type de source non déclaré pour {source_path} — "
-        f"suppression refusée (déclare 'source_kind' dans le mapping)."
-    )
+    return False, _("source type not declared for {p} (set “source_kind” in "
+                    "the mapping)").format(p=source_path)
