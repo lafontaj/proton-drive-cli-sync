@@ -764,6 +764,7 @@ msgstr ""
 msgid "translation catalogues"
 msgstr ""
 
+#, python-brace-format
 msgid "settings.json (language {lang})"
 msgstr ""
 
@@ -1810,17 +1811,7 @@ msgid ""
 "a mappings file to configure one."
 msgstr ""
 
-#, python-brace-format
-msgid "🔑 Proton: connected — {u}"
-msgstr ""
-
-msgid "🔑 Proton: connected"
-msgstr ""
-
 msgid "Connected to Proton."
-msgstr ""
-
-msgid "🔑 Proton: session expired"
 msgstr ""
 
 msgid "The realtime_manager.py module was not found."
@@ -1838,16 +1829,6 @@ msgid "Proton account"
 msgstr ""
 
 msgid "Checking…"
-msgstr ""
-
-#, python-brace-format
-msgid "🔑 Connected — {u}"
-msgstr ""
-
-msgid "🔑 Connected"
-msgstr ""
-
-msgid "🔑 Session expired or locked"
 msgstr ""
 
 msgid "🔑 Sign in to Proton"
@@ -2526,12 +2507,6 @@ msgid "Sign-in progress"
 msgstr ""
 
 msgid "Starting sign-in…"
-msgstr ""
-
-msgid "[proton-drive binary not found]\n"
-msgstr ""
-
-msgid "❌ proton-drive not found — check its path."
 msgstr ""
 
 msgid "✓ Connected to Proton."
@@ -3257,9 +3232,6 @@ msgstr ""
 msgid "⛔ Proton CLI binary unusable — markers kept, no pass launched."
 msgstr ""
 
-msgid "🔑 Proton CLI unusable — fix the path below, then press OK"
-msgstr ""
-
 msgid "Choose the proton-drive binary"
 msgstr ""
 
@@ -3382,7 +3354,6 @@ msgstr ""
 msgid "    kept (excluded): {p}"
 msgstr ""
 
-#, python-brace-format
 msgid "  ⚠  Unknown excluded_remote value {v!r} — using \"prune\"."
 msgstr ""
 
@@ -3550,6 +3521,7 @@ msgid ""
 "new code:"
 msgstr ""
 
+#, python-brace-format
 msgid "{name}, at {time}"
 msgstr ""
 
@@ -3561,10 +3533,12 @@ msgstr ""
 msgid "  — SHA1 check of all content"
 msgstr ""
 
+#, python-brace-format
 msgid ""
 "   🔍 {n} mapping(s) already checked by SHA1, according to earlier logs."
 msgstr ""
 
+#, python-brace-format
 msgid "Content checked by SHA1 on {date}."
 msgstr ""
 
@@ -4133,11 +4107,13 @@ msgid ""
 "propagated. Change the destination of one of them first."
 msgstr ""
 
+#, python-brace-format
 msgid ""
 "  ℹ  {n} symbolic link(s) not sent: the Proton CLI does not upload links "
 "(details in verbose mode)."
 msgstr ""
 
+#, python-brace-format
 msgid "    ⏭  symbolic link not sent: {p} → {t}"
 msgstr ""
 
@@ -4181,4 +4157,739 @@ msgid ""
 msgstr ""
 
 msgid "Start reset?"
+msgstr ""
+
+#, python-brace-format
+msgid "would rename on Proton: {p} -> {n}"
+msgstr ""
+
+#, python-brace-format
+msgid "    ❌ rename of {p} to {n} failed: {e}"
+msgstr ""
+
+#, python-brace-format
+msgid "would move on Proton: {p} -> {t}"
+msgstr ""
+
+#, python-brace-format
+msgid "    ❌ move into {t} failed: {e}"
+msgstr ""
+
+msgid "module mount_check.py missing (place it next to proton_sync.py)"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"deletions held for {s}: it overlaps the two-way mapping {o}, in the mappings "
+"file {f}; files are still sent."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"deletions held for {s}: it overlaps the two-way mapping {o}; files are still "
+"sent."
+msgstr ""
+
+#, python-brace-format
+msgid "Two-way sync paused: {n} mapping(s) (the reason is above)."
+msgstr ""
+
+#, python-brace-format
+msgid "Two-way sync paused: {r}"
+msgstr ""
+
+#, python-brace-format
+msgid "  ⏭ Two-way mapping skipped (not handled by a single-subtree pass): {s}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"  ⛔ Remote wipe REFUSED: this mapping overlaps the two-way mapping {o}."
+msgstr ""
+
+msgid "    ⏸ two-way sync paused — markers kept"
+msgstr ""
+
+msgid "⇄ Two-way sync from Proton resumed."
+msgstr ""
+
+msgid "⇄ Changes on Proton for the two-way mappings:"
+msgstr ""
+
+#, python-brace-format
+msgid "… and {n} more"
+msgstr ""
+
+msgid "two-way sync paused"
+msgstr ""
+
+#, python-brace-format
+msgid "✗ two-way poll failed (code {c})"
+msgstr ""
+
+msgid ""
+"Signing in to Proton is done twice, with the same account. The first "
+"connects the Proton Drive CLI, which sends and receives your files. The "
+"second connects the events probe, which tells the program what changed on "
+"Proton: this way, two-way folders are not read in full on every pass. They "
+"are two separate programs, and each keeps its own session. That is why "
+"Proton asks for your credentials twice."
+msgstr ""
+
+#, python-brace-format
+msgid "{a} and {b} use the same local folder"
+msgstr ""
+
+#, python-brace-format
+msgid "{a} contains the local folder of {b}"
+msgstr ""
+
+#, python-brace-format
+msgid "{a} is inside the local folder of {b}"
+msgstr ""
+
+#, python-brace-format
+msgid "{a} and {b} both arrive in {t} on Proton"
+msgstr ""
+
+#, python-brace-format
+msgid "{a} arrives inside {t} on Proton, where {b} arrives"
+msgstr ""
+
+#, python-brace-format
+msgid "{b} arrives in {t} on Proton, inside the folder of {a}"
+msgstr ""
+
+#, python-brace-format
+msgid "{a} will not sync until this is fixed."
+msgstr ""
+
+#, python-brace-format
+msgid "Deletions of {b} are held."
+msgstr ""
+
+msgid "Two-way mappings in conflict"
+msgstr ""
+
+msgid "Two-way mappings in conflict with the other file"
+msgstr ""
+
+msgid "Sync mode"
+msgstr ""
+
+msgid "Upload"
+msgstr ""
+
+msgid "Two-way"
+msgstr ""
+
+msgid "Both ways. Folders only; no overlap with another mapping."
+msgstr ""
+
+msgid "⚠ Two-way needs a folder: a single file can only be uploaded."
+msgstr ""
+
+msgid ""
+"A two-way mapping downloads into its source, so its mount is checked before "
+"every pass: confirm the source type (NFS or local) before saving."
+msgstr ""
+
+msgid "Nothing was moved. Change the folder of one of them first."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Move this two-way mapping to “{f}”?\n"
+"\n"
+"  • {s}\n"
+"\n"
+"It stays two-way there. Its sync state is kept per mappings file, so its "
+"first pass in the new file starts from a full check of Proton.\n"
+"\n"
+"Afterwards, reinstall/restart the background services of BOTH files (⚡ Real-"
+"time…, ⏰ Schedule…) so they follow the change."
+msgstr ""
+
+msgid "“sync_mappings” in the destination file is not a list."
+msgstr ""
+
+msgid "🔑 Proton Drive CLI: unusable"
+msgstr ""
+
+#, python-brace-format
+msgid "🔑 Proton Drive CLI: connected to {u}"
+msgstr ""
+
+msgid "🔑 Proton Drive CLI: connected"
+msgstr ""
+
+msgid "🔑 Proton Drive CLI: session expired or locked"
+msgstr ""
+
+msgid "🔑 Events probe: checking…"
+msgstr ""
+
+#, python-brace-format
+msgid "🔑 Events probe: connected to {u}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"🔑 Events probe: connected to another account ({u}) — two-way sync paused"
+msgstr ""
+
+msgid "🔑 Events probe: session refused by Proton — two-way sync paused"
+msgstr ""
+
+msgid "🔑 Events probe: not signed in — two-way sync paused"
+msgstr ""
+
+msgid ""
+"🔑 Events probe: not answering (network or Proton) — two-way sync paused"
+msgstr ""
+
+msgid "🔑 Events probe: not installed — two-way sync paused"
+msgstr ""
+
+msgid "🔑 Events probe: too old, install the current one — two-way sync paused"
+msgstr ""
+
+msgid "🔑 Events probe: not working — two-way sync paused"
+msgstr ""
+
+msgid "Events probe — sign out of the other account"
+msgstr ""
+
+msgid "Events probe"
+msgstr ""
+
+msgid "🔑 Proton Drive CLI: unusable — fix the path below, then press OK"
+msgstr ""
+
+msgid ""
+"Two-way mappings are not primed: they get a full check instead, which lists "
+"Proton again and reconciles both sides without deleting anything."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Full check of {scope}:\n"
+"  • {names}"
+msgstr ""
+
+msgid ""
+"Two-way mappings are not purged: they get a full check instead, which lists "
+"Proton again and reconciles both sides without deleting anything."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Full check of {n} selected mapping(s):\n"
+"  • {names}"
+msgstr ""
+
+msgid ""
+"⚠ A two-way mapping cannot be wiped: its Proton side can hold files that "
+"exist nowhere else. Untick “Also empty the remote folder”, or unselect it."
+msgstr ""
+
+msgid "Reset"
+msgstr ""
+
+#, python-brace-format
+msgid "Step {i} of {n}: {s}…"
+msgstr ""
+
+#, python-brace-format
+msgid "[{s}: program not found]\n"
+msgstr ""
+
+#, python-brace-format
+msgid "❌ {s} not found — check its path."
+msgstr ""
+
+#, python-brace-format
+msgid "❌ {s}: sign-in failed (code {c})."
+msgstr ""
+
+#, python-brace-format
+msgid "Source not found: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "Source unreadable: {e}"
+msgstr ""
+
+#, python-brace-format
+msgid "Detected as NFS (network) — carried by {s} on {m}."
+msgstr ""
+
+#, python-brace-format
+msgid "Detected as LOCAL — carried by {m} (type {t})."
+msgstr ""
+
+#, python-brace-format
+msgid "source not found: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "source is not a folder: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "source unreadable (mount gone?): {p}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"source declared as NFS but now carried by {t} on {m} — NAS disconnected?"
+msgstr ""
+
+#, python-brace-format
+msgid "    [delete-guard] OK, NFS alive: {s}"
+msgstr ""
+
+#, python-brace-format
+msgid "    [delete-guard] OK, local: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "source type not declared for {p} (set “source_kind” in the mapping)"
+msgstr ""
+
+msgid ""
+"The events probe is signed in to another Proton account than the CLI: open "
+"the editor and sign in again."
+msgstr ""
+
+msgid ""
+"The events probe is not signed in: open the editor and sign in to Proton."
+msgstr ""
+
+msgid "The events probe did not answer at the last check (network or Proton)."
+msgstr ""
+
+msgid "The events probe is not installed."
+msgstr ""
+
+msgid "The events probe is too old: install the current one."
+msgstr ""
+
+msgid "The events probe could not run: open the editor for the reason."
+msgstr ""
+
+msgid "Proton Drive sync — two-way sync paused"
+msgstr ""
+
+msgid "Two-way entry skipped: not a mapping object"
+msgstr ""
+
+msgid "Sync mapping skipped: unknown direction {d!r}: {s}"
+msgstr ""
+
+msgid "Sync mapping skipped: unknown type {t!r}: {s}"
+msgstr ""
+
+#, python-brace-format
+msgid "Sync mapping skipped: source or destination missing: {s}"
+msgstr ""
+
+#, python-brace-format
+msgid "Two-way mapping not run: {s} ({w})"
+msgstr ""
+
+#, python-brace-format
+msgid "Two-way mapping not run: {s} ({w}, in the mappings file {f})"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"\n"
+"▶ Two-way mapping {i}/{n}: {s}  =>  {d}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The source type (NFS or local) of {s} is not declared, so its mount cannot "
+"be checked and nothing was synced. Open the mapping in the editor, confirm "
+"the source type and save it."
+msgstr ""
+
+#, python-brace-format
+msgid "The mount check failed for {s}, so nothing was read or changed: {r}"
+msgstr ""
+
+msgid "The events will be read again on the next pass."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{e} event(s) read, {c} change(s) in the folder, {n} folder(s) looked at."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{old}: renamed to {a} here and to {b} on Proton. Both names are kept and "
+"nothing is moved or deleted; the old entry is dropped from the sync list."
+msgstr ""
+
+#, python-brace-format
+msgid "{old} -> {new}: renamed here, renamed on Proton too, nothing uploaded."
+msgstr ""
+
+#, python-brace-format
+msgid "[DRY-RUN] {old} -> {new}: would rename here, it was renamed on Proton."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{old} was renamed on Proton but could not be renamed here to {new} ({e}); "
+"nothing was changed here."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{old} -> {new}: renamed on Proton, renamed here too, nothing downloaded."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Could not list {p} — file skipped this pass (nothing sent, nothing deleted)."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Could not list {p} — folder skipped this pass (nothing sent, nothing "
+"deleted)."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{p}: this folder no longer exists on Proton. To be safe, nothing was changed "
+"in it here."
+msgstr ""
+
+#, python-brace-format
+msgid "refusing to hold {n} of {t} local file(s) in {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "empty folder removed, it was deleted on Proton: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "deleted here but changed on Proton since, downloading it again: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but deletions are off for this pass; it is downloaded "
+"again from Proton."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{p}: removed here while it waited on a conflict, so the Proton version is "
+"kept; it is downloaded again under this name."
+msgstr ""
+
+#, python-brace-format
+msgid "refusing to trash {n} of {t} remote item(s) in {p}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but deletions are off; it is kept on Proton and "
+"downloaded again on the next pass."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but changed on Proton since; new or changed files are "
+"kept and the folder comes back."
+msgstr ""
+
+#, python-brace-format
+msgid "[DRY-RUN] would download: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "downloaded {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "the Proton CLI finished but wrote {n} files instead of one"
+msgstr ""
+
+#, python-brace-format
+msgid "download failed, local file kept: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "could not download {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "Proton CLI said: {r}"
+msgstr ""
+
+#, python-brace-format
+msgid "[DRY-RUN] both sides changed, would keep both: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"both sides changed. Your file is kept; the Proton version is saved as {c}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"To finish: keep the version you want under the name {n} and delete the "
+"\"(proton conflict)\" copy. The next pass sends your choice to Proton."
+msgstr ""
+
+#, python-brace-format
+msgid "no Proton copy any more, sending yours: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "both versions are the same now: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "waiting for you to choose a version: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "conflict copy removed, sending your version: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "removed on Proton but changed here since, sending it again: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"removed on Proton; local file kept because deletions are off for this pass: "
+"{p}"
+msgstr ""
+
+#, python-brace-format
+msgid "[DRY-RUN] would move aside: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "kept in place, not moved aside: {p} ({e})"
+msgstr ""
+
+#, python-brace-format
+msgid "mount check failed, remote file kept: {r}"
+msgstr ""
+
+#, python-brace-format
+msgid "Proton document or spreadsheet left unchanged: {p}"
+msgstr ""
+
+msgid "the output is not valid JSON"
+msgstr ""
+
+msgid "the output is not a JSON object"
+msgstr ""
+
+msgid "the output has no valid \"initialized\" field"
+msgstr ""
+
+msgid "the output has no valid \"eventsRead\" field"
+msgstr ""
+
+msgid "the output has no valid \"changes\" list"
+msgstr ""
+
+msgid "the output holds a change that is not valid"
+msgstr ""
+
+msgid "the output names a path outside the watched folder"
+msgstr ""
+
+msgid "the output names a move without a valid old path"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"the events probe {n} was not found (put it next to the scripts or on the "
+"PATH)"
+msgstr ""
+
+#, python-brace-format
+msgid "the events probe {p} was not found or cannot be run"
+msgstr ""
+
+#, python-brace-format
+msgid "its data folder cannot be created: {e}"
+msgstr ""
+
+#, python-brace-format
+msgid "it did not answer within {s} seconds"
+msgstr ""
+
+#, python-brace-format
+msgid "it could not be started: {e}"
+msgstr ""
+
+#, python-brace-format
+msgid "there is no signed-in session; run: {n} auth login"
+msgstr ""
+
+#, python-brace-format
+msgid "it failed (exit {c}): {s}"
+msgstr ""
+
+msgid "no message"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"there are too many two-way mappings for one run of the probe ({n}); 500 "
+"always fit"
+msgstr ""
+
+msgid ""
+"the events probe is too old to read several folders in one run; build it "
+"again (see experimental/events-probe/README.md)"
+msgstr ""
+
+msgid "the output has no valid \"folders\" list"
+msgstr ""
+
+msgid "the probe said nothing about this folder"
+msgstr ""
+
+#, python-brace-format
+msgid "it could not read this folder: {e}"
+msgstr ""
+
+msgid ""
+"its first walk by the events probe comes on a later pass (one new folder is "
+"listed in full per pass)"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"this version of {n} cannot say whether it is signed in; install the current "
+"one"
+msgstr ""
+
+msgid "its answer is not valid JSON"
+msgstr ""
+
+msgid "its answer names no account"
+msgstr ""
+
+msgid "Proton refused its session (expired or revoked)"
+msgstr ""
+
+msgid "it is not signed in"
+msgstr ""
+
+#, python-brace-format
+msgid "it could not reach Proton: {e}"
+msgstr ""
+
+msgid "its answer is not the expected one"
+msgstr ""
+
+msgid "its state is not known"
+msgstr ""
+
+#, python-brace-format
+msgid "{r}; sign it in from ⚙ Configuration (or run: {n} auth login)"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"it is signed in to another Proton account ({p}) than the CLI ({c}); sign it "
+"in again from ⚙ Configuration"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The CLI's account is not known (nothing it created was found), so the events "
+"probe's account ({p}) could not be compared with it."
+msgstr ""
+
+msgid "Listing the Proton side: a single-file mapping has no folder to watch."
+msgstr ""
+
+msgid "Listing the whole Proton side: a dry run does not use the events probe."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"the events probe could not be used: {r}. It is tried again on the next pass."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"the events probe's first walk failed ({r}). It is tried again after {t}."
+msgstr ""
+
+msgid ""
+"Listing the Proton side: its folder does not exist yet, so this pass creates "
+"it."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The events probe could not be used: {r}. Listing the whole Proton side, as a "
+"full check was asked for."
+msgstr ""
+
+msgid "the probe has no starting point yet for this folder"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"the probe reports that the watched folder was lost or must be read again: {n}"
+msgstr ""
+
+msgid "a full check was asked for"
+msgstr ""
+
+msgid "the previous pass did not finish applying the events"
+msgstr ""
+
+msgid "nothing is recorded yet for this folder"
+msgstr ""
+
+#, python-brace-format
+msgid "Listing the whole Proton side: {r}."
+msgstr ""
+
+#, python-brace-format
+msgid "Two-way sync paused for {s}: {w}"
+msgstr ""
+
+msgid ""
+"A deletion is waiting for a pass that may apply it; its folder is looked at "
+"again on the next pass."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The events could not be marked as read: {r}. The next pass will list the "
+"whole Proton side."
+msgstr ""
+
+msgid ""
+"The probe started over instead of marking the events as read. The next pass "
+"will list the whole Proton side."
+msgstr ""
+
+#, python-brace-format
+msgid "{s}: {n} change(s) arrived while the pass ran; applying them."
+msgstr ""
+
+msgid ""
+"The late changes were not all applied. The next pass will list the whole "
+"Proton side."
 msgstr ""

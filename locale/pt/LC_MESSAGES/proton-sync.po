@@ -849,6 +849,7 @@ msgstr "scripts não enviados (NAS inacessível)"
 msgid "translation catalogues"
 msgstr "catálogos de tradução"
 
+#, python-brace-format
 msgid "settings.json (language {lang})"
 msgstr "settings.json (idioma {lang})"
 
@@ -2252,18 +2253,8 @@ msgstr ""
 "Nenhum arquivo de mapeamentos aberto e nenhum serviço em tempo real "
 "instalado. Abra ou salve um arquivo de mapeamentos para configurar um."
 
-#, python-brace-format
-msgid "🔑 Proton: connected — {u}"
-msgstr "🔑 Proton: ligado — {u}"
-
-msgid "🔑 Proton: connected"
-msgstr "🔑 Proton: ligado"
-
 msgid "Connected to Proton."
 msgstr "Ligado ao Proton."
-
-msgid "🔑 Proton: session expired"
-msgstr "🔑 Proton: sessão expirada"
 
 msgid "The realtime_manager.py module was not found."
 msgstr "O módulo realtime_manager.py não foi encontrado."
@@ -2283,16 +2274,6 @@ msgstr "Conta Proton"
 
 msgid "Checking…"
 msgstr "A verificar…"
-
-#, python-brace-format
-msgid "🔑 Connected — {u}"
-msgstr "🔑 Ligado — {u}"
-
-msgid "🔑 Connected"
-msgstr "🔑 Ligado"
-
-msgid "🔑 Session expired or locked"
-msgstr "🔑 Sessão expirada ou bloqueada"
 
 msgid "🔑 Sign in to Proton"
 msgstr "🔑 Iniciar sessão no Proton"
@@ -3039,12 +3020,6 @@ msgstr "Progresso do início de sessão"
 
 msgid "Starting sign-in…"
 msgstr "A iniciar o início de sessão…"
-
-msgid "[proton-drive binary not found]\n"
-msgstr "[binário proton-drive não encontrado]\n"
-
-msgid "❌ proton-drive not found — check its path."
-msgstr "❌ proton-drive não encontrado — verifique o seu caminho."
 
 msgid "✓ Connected to Proton."
 msgstr "✓ Ligado ao Proton."
@@ -4002,9 +3977,6 @@ msgstr ""
 "⛔ Binário da CLI do Proton inutilizável — marcadores conservados, nenhuma "
 "passagem iniciada."
 
-msgid "🔑 Proton CLI unusable — fix the path below, then press OK"
-msgstr "🔑 CLI do Proton inutilizável — corrija o caminho abaixo e prima OK"
-
 msgid "Choose the proton-drive binary"
 msgstr "Escolher o binário proton-drive"
 
@@ -4166,7 +4138,6 @@ msgstr ""
 msgid "    kept (excluded): {p}"
 msgstr "    mantido (excluído): {p}"
 
-#, python-brace-format
 msgid "  ⚠  Unknown excluded_remote value {v!r} — using \"prune\"."
 msgstr "  ⚠  Valor excluded_remote desconhecido {v!r} — a usar \"prune\"."
 
@@ -4398,6 +4369,7 @@ msgstr ""
 "A aplicação foi atualizada. Estes elementos reiniciaram-se sozinhos com o "
 "novo código:"
 
+#, python-brace-format
 msgid "{name}, at {time}"
 msgstr "{name}, às {time}"
 
@@ -4411,12 +4383,14 @@ msgstr ""
 msgid "  — SHA1 check of all content"
 msgstr "  — verificação SHA1 de todo o conteúdo"
 
+#, python-brace-format
 msgid ""
 "   🔍 {n} mapping(s) already checked by SHA1, according to earlier logs."
 msgstr ""
 "   🔍 {n} mapeamento(s) já verificado(s) por SHA1, segundo registos "
 "anteriores."
 
+#, python-brace-format
 msgid "Content checked by SHA1 on {date}."
 msgstr "Conteúdo verificado por SHA1 em {date}."
 
@@ -5170,6 +5144,7 @@ msgstr ""
 "As duas passagens enviariam para a reciclagem os ficheiros uma da outra "
 "quando as eliminações são propagadas. Altere primeiro o destino de um deles."
 
+#, python-brace-format
 msgid ""
 "  ℹ  {n} symbolic link(s) not sent: the Proton CLI does not upload links "
 "(details in verbose mode)."
@@ -5177,6 +5152,7 @@ msgstr ""
 "  ℹ  {n} ligação(ões) simbólica(s) não enviada(s): a CLI do Proton não envia "
 "ligações (detalhes no modo «Detalhado»)."
 
+#, python-brace-format
 msgid "    ⏭  symbolic link not sent: {p} → {t}"
 msgstr "    ⏭  ligação simbólica não enviada: {p} → {t}"
 
@@ -5251,3 +5227,882 @@ msgstr ""
 
 msgid "Start reset?"
 msgstr "Iniciar a reposição?"
+
+#, python-brace-format
+msgid "would rename on Proton: {p} -> {n}"
+msgstr "mudaria o nome no Proton: {p} -> {n}"
+
+#, python-brace-format
+msgid "    ❌ rename of {p} to {n} failed: {e}"
+msgstr "    ❌ falha ao mudar o nome de {p} para {n}: {e}"
+
+#, python-brace-format
+msgid "would move on Proton: {p} -> {t}"
+msgstr "moveria no Proton: {p} -> {t}"
+
+#, python-brace-format
+msgid "    ❌ move into {t} failed: {e}"
+msgstr "    ❌ falha ao mover para {t}: {e}"
+
+msgid "module mount_check.py missing (place it next to proton_sync.py)"
+msgstr "módulo mount_check.py em falta (coloque-o junto a proton_sync.py)"
+
+#, python-brace-format
+msgid ""
+"deletions held for {s}: it overlaps the two-way mapping {o}, in the mappings "
+"file {f}; files are still sent."
+msgstr ""
+"eliminações retidas para {s}: sobrepõe-se ao mapeamento bidirecional {o}, no "
+"ficheiro de mapeamentos {f}; os ficheiros continuam a ser enviados."
+
+#, python-brace-format
+msgid ""
+"deletions held for {s}: it overlaps the two-way mapping {o}; files are still "
+"sent."
+msgstr ""
+"eliminações retidas para {s}: sobrepõe-se ao mapeamento bidirecional {o}; os "
+"ficheiros continuam a ser enviados."
+
+#, python-brace-format
+msgid "Two-way sync paused: {n} mapping(s) (the reason is above)."
+msgstr ""
+"Sincronização bidirecional em pausa: {n} mapeamento(s) (o motivo está "
+"indicado acima)."
+
+#, python-brace-format
+msgid "Two-way sync paused: {r}"
+msgstr "Sincronização bidirecional em pausa: {r}"
+
+#, python-brace-format
+msgid "  ⏭ Two-way mapping skipped (not handled by a single-subtree pass): {s}"
+msgstr ""
+"  ⏭ Mapeamento bidirecional ignorado (não tratado por uma passagem sobre uma "
+"subárvore): {s}"
+
+#, python-brace-format
+msgid ""
+"  ⛔ Remote wipe REFUSED: this mapping overlaps the two-way mapping {o}."
+msgstr ""
+"  ⛔ Esvaziamento remoto RECUSADO: este mapeamento sobrepõe-se ao mapeamento "
+"bidirecional {o}."
+
+msgid "    ⏸ two-way sync paused — markers kept"
+msgstr "    ⏸ sincronização bidirecional em pausa — marcadores mantidos"
+
+msgid "⇄ Two-way sync from Proton resumed."
+msgstr "⇄ Sincronização bidirecional a partir do Proton retomada."
+
+msgid "⇄ Changes on Proton for the two-way mappings:"
+msgstr "⇄ Alterações no Proton para os mapeamentos bidirecionais:"
+
+#, python-brace-format
+msgid "… and {n} more"
+msgstr "… e mais {n}"
+
+msgid "two-way sync paused"
+msgstr "sincronização bidirecional em pausa"
+
+#, python-brace-format
+msgid "✗ two-way poll failed (code {c})"
+msgstr "✗ falha na consulta bidirecional (código {c})"
+
+msgid ""
+"Signing in to Proton is done twice, with the same account. The first "
+"connects the Proton Drive CLI, which sends and receives your files. The "
+"second connects the events probe, which tells the program what changed on "
+"Proton: this way, two-way folders are not read in full on every pass. They "
+"are two separate programs, and each keeps its own session. That is why "
+"Proton asks for your credentials twice."
+msgstr ""
+"O início de sessão no Proton faz-se duas vezes, com a mesma conta. O "
+"primeiro liga a CLI do Proton Drive, que envia e recebe os seus ficheiros. O "
+"segundo liga a sonda de eventos, que indica ao programa o que mudou no "
+"Proton: assim, as pastas bidirecionais não são lidas por inteiro em cada "
+"passagem. São dois programas distintos e cada um mantém a sua própria "
+"sessão. É por isso que o Proton pede as suas credenciais duas vezes."
+
+#, python-brace-format
+msgid "{a} and {b} use the same local folder"
+msgstr "{a} e {b} usam a mesma pasta local"
+
+#, python-brace-format
+msgid "{a} contains the local folder of {b}"
+msgstr "{a} contém a pasta local de {b}"
+
+#, python-brace-format
+msgid "{a} is inside the local folder of {b}"
+msgstr "{a} está dentro da pasta local de {b}"
+
+#, python-brace-format
+msgid "{a} and {b} both arrive in {t} on Proton"
+msgstr "{a} e {b} chegam ambos a {t} no Proton"
+
+#, python-brace-format
+msgid "{a} arrives inside {t} on Proton, where {b} arrives"
+msgstr "{a} chega dentro de {t} no Proton, onde chega {b}"
+
+#, python-brace-format
+msgid "{b} arrives in {t} on Proton, inside the folder of {a}"
+msgstr "{b} chega a {t} no Proton, dentro da pasta de {a}"
+
+#, python-brace-format
+msgid "{a} will not sync until this is fixed."
+msgstr "{a} não será sincronizado até que isto seja corrigido."
+
+#, python-brace-format
+msgid "Deletions of {b} are held."
+msgstr "As eliminações de {b} ficam retidas."
+
+msgid "Two-way mappings in conflict"
+msgstr "Mapeamentos bidirecionais em conflito"
+
+msgid "Two-way mappings in conflict with the other file"
+msgstr "Mapeamentos bidirecionais em conflito com o outro ficheiro"
+
+msgid "Sync mode"
+msgstr "Modo de sincronização"
+
+msgid "Upload"
+msgstr "Envio"
+
+msgid "Two-way"
+msgstr "Bidirecional"
+
+msgid "Both ways. Folders only; no overlap with another mapping."
+msgstr ""
+"Nos dois sentidos. Apenas pastas; sem sobreposição com outro mapeamento."
+
+msgid "⚠ Two-way needs a folder: a single file can only be uploaded."
+msgstr ""
+"⚠ O modo bidirecional exige uma pasta: um ficheiro isolado só pode ser "
+"enviado."
+
+msgid ""
+"A two-way mapping downloads into its source, so its mount is checked before "
+"every pass: confirm the source type (NFS or local) before saving."
+msgstr ""
+"Um mapeamento bidirecional transfere para a sua origem, por isso a sua "
+"montagem é verificada antes de cada passagem: confirme o tipo de origem (NFS "
+"ou local) antes de guardar."
+
+msgid "Nothing was moved. Change the folder of one of them first."
+msgstr "Nada foi movido. Altere primeiro a pasta de um dos dois."
+
+#, python-brace-format
+msgid ""
+"Move this two-way mapping to “{f}”?\n"
+"\n"
+"  • {s}\n"
+"\n"
+"It stays two-way there. Its sync state is kept per mappings file, so its "
+"first pass in the new file starts from a full check of Proton.\n"
+"\n"
+"Afterwards, reinstall/restart the background services of BOTH files (⚡ Real-"
+"time…, ⏰ Schedule…) so they follow the change."
+msgstr ""
+"Mover este mapeamento bidirecional para «{f}»?\n"
+"\n"
+"  • {s}\n"
+"\n"
+"Lá continua bidirecional. O seu estado de sincronização é guardado por "
+"ficheiro de mapeamentos, por isso a sua primeira passagem no novo ficheiro "
+"começa com uma verificação completa do Proton.\n"
+"\n"
+"Depois, reinstale/reinicie os serviços em segundo plano de AMBOS os "
+"ficheiros (⚡ Tempo real…, ⏰ Agendamento…) para que acompanhem a alteração."
+
+msgid "“sync_mappings” in the destination file is not a list."
+msgstr "«sync_mappings» no ficheiro de destino não é uma lista."
+
+msgid "🔑 Proton Drive CLI: unusable"
+msgstr "🔑 CLI do Proton Drive: inutilizável"
+
+#, python-brace-format
+msgid "🔑 Proton Drive CLI: connected to {u}"
+msgstr "🔑 CLI do Proton Drive: ligada a {u}"
+
+msgid "🔑 Proton Drive CLI: connected"
+msgstr "🔑 CLI do Proton Drive: ligada"
+
+msgid "🔑 Proton Drive CLI: session expired or locked"
+msgstr "🔑 CLI do Proton Drive: sessão expirada ou bloqueada"
+
+msgid "🔑 Events probe: checking…"
+msgstr "🔑 Sonda de eventos: a verificar…"
+
+#, python-brace-format
+msgid "🔑 Events probe: connected to {u}"
+msgstr "🔑 Sonda de eventos: ligada a {u}"
+
+#, python-brace-format
+msgid ""
+"🔑 Events probe: connected to another account ({u}) — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: ligada a outra conta ({u}) — sincronização bidirecional "
+"em pausa"
+
+msgid "🔑 Events probe: session refused by Proton — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: sessão recusada pelo Proton — sincronização "
+"bidirecional em pausa"
+
+msgid "🔑 Events probe: not signed in — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: sem sessão iniciada — sincronização bidirecional em "
+"pausa"
+
+msgid ""
+"🔑 Events probe: not answering (network or Proton) — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: não responde (rede ou Proton) — sincronização "
+"bidirecional em pausa"
+
+msgid "🔑 Events probe: not installed — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: não instalada — sincronização bidirecional em pausa"
+
+msgid "🔑 Events probe: too old, install the current one — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: demasiado antiga, instale a atual — sincronização "
+"bidirecional em pausa"
+
+msgid "🔑 Events probe: not working — two-way sync paused"
+msgstr ""
+"🔑 Sonda de eventos: não funciona — sincronização bidirecional em pausa"
+
+msgid "Events probe — sign out of the other account"
+msgstr "Sonda de eventos — terminar a sessão da outra conta"
+
+msgid "Events probe"
+msgstr "Sonda de eventos"
+
+msgid "🔑 Proton Drive CLI: unusable — fix the path below, then press OK"
+msgstr ""
+"🔑 CLI do Proton Drive: inutilizável — corrija o caminho abaixo e prima OK"
+
+msgid ""
+"Two-way mappings are not primed: they get a full check instead, which lists "
+"Proton again and reconciles both sides without deleting anything."
+msgstr ""
+"Os mapeamentos bidirecionais não são inicializados: recebem em vez disso uma "
+"verificação completa, que volta a ler o Proton e concilia os dois lados sem "
+"eliminar nada."
+
+#, python-brace-format
+msgid ""
+"Full check of {scope}:\n"
+"  • {names}"
+msgstr ""
+"Verificação completa de {scope}:\n"
+"  • {names}"
+
+msgid ""
+"Two-way mappings are not purged: they get a full check instead, which lists "
+"Proton again and reconciles both sides without deleting anything."
+msgstr ""
+"Os mapeamentos bidirecionais não são purgados: recebem em vez disso uma "
+"verificação completa, que volta a ler o Proton e concilia os dois lados sem "
+"eliminar nada."
+
+#, python-brace-format
+msgid ""
+"Full check of {n} selected mapping(s):\n"
+"  • {names}"
+msgstr ""
+"Verificação completa de {n} mapeamento(s) selecionado(s):\n"
+"  • {names}"
+
+msgid ""
+"⚠ A two-way mapping cannot be wiped: its Proton side can hold files that "
+"exist nowhere else. Untick “Also empty the remote folder”, or unselect it."
+msgstr ""
+"⚠ Um mapeamento bidirecional não pode ser esvaziado: o seu lado do Proton "
+"pode conter ficheiros que não existem em mais lado nenhum. Desmarque "
+"«Esvaziar também a pasta remota» ou anule a sua seleção."
+
+msgid "Reset"
+msgstr "Repor"
+
+#, python-brace-format
+msgid "Step {i} of {n}: {s}…"
+msgstr "Passo {i} de {n}: {s}…"
+
+#, python-brace-format
+msgid "[{s}: program not found]\n"
+msgstr "[{s}: programa não encontrado]\n"
+
+#, python-brace-format
+msgid "❌ {s} not found — check its path."
+msgstr "❌ {s} não encontrado — verifique o caminho."
+
+#, python-brace-format
+msgid "❌ {s}: sign-in failed (code {c})."
+msgstr "❌ {s}: falha no início de sessão (código {c})."
+
+#, python-brace-format
+msgid "Source not found: {p}"
+msgstr "Origem não encontrada: {p}"
+
+#, python-brace-format
+msgid "Source unreadable: {e}"
+msgstr "Origem ilegível: {e}"
+
+#, python-brace-format
+msgid "Detected as NFS (network) — carried by {s} on {m}."
+msgstr "Detetado como NFS (rede) — fornecido por {s} em {m}."
+
+#, python-brace-format
+msgid "Detected as LOCAL — carried by {m} (type {t})."
+msgstr "Detetado como LOCAL — fornecido por {m} (tipo {t})."
+
+#, python-brace-format
+msgid "source not found: {p}"
+msgstr "origem não encontrada: {p}"
+
+#, python-brace-format
+msgid "source is not a folder: {p}"
+msgstr "a origem não é uma pasta: {p}"
+
+#, python-brace-format
+msgid "source unreadable (mount gone?): {p}"
+msgstr "origem ilegível (montagem desaparecida?): {p}"
+
+#, python-brace-format
+msgid ""
+"source declared as NFS but now carried by {t} on {m} — NAS disconnected?"
+msgstr ""
+"origem declarada como NFS mas agora fornecida por {t} em {m} — NAS desligado?"
+
+#, python-brace-format
+msgid "    [delete-guard] OK, NFS alive: {s}"
+msgstr "    [delete-guard] OK, NFS ativo: {s}"
+
+#, python-brace-format
+msgid "    [delete-guard] OK, local: {p}"
+msgstr "    [delete-guard] OK, local: {p}"
+
+#, python-brace-format
+msgid "source type not declared for {p} (set “source_kind” in the mapping)"
+msgstr ""
+"tipo de origem não declarado para {p} (defina «source_kind» no mapeamento)"
+
+msgid ""
+"The events probe is signed in to another Proton account than the CLI: open "
+"the editor and sign in again."
+msgstr ""
+"A sonda de eventos tem sessão iniciada noutra conta Proton que não a da CLI: "
+"abra o editor e inicie sessão de novo."
+
+msgid ""
+"The events probe is not signed in: open the editor and sign in to Proton."
+msgstr ""
+"A sonda de eventos não tem sessão iniciada: abra o editor e inicie sessão no "
+"Proton."
+
+msgid "The events probe did not answer at the last check (network or Proton)."
+msgstr ""
+"A sonda de eventos não respondeu na última verificação (rede ou Proton)."
+
+msgid "The events probe is not installed."
+msgstr "A sonda de eventos não está instalada."
+
+msgid "The events probe is too old: install the current one."
+msgstr "A sonda de eventos é demasiado antiga: instale a atual."
+
+msgid "The events probe could not run: open the editor for the reason."
+msgstr ""
+"A sonda de eventos não conseguiu executar-se: abra o editor para ver o "
+"motivo."
+
+msgid "Proton Drive sync — two-way sync paused"
+msgstr "Sincronização do Proton Drive — sincronização bidirecional em pausa"
+
+msgid "Two-way entry skipped: not a mapping object"
+msgstr "Entrada bidirecional ignorada: não é um objeto de mapeamento"
+
+msgid "Sync mapping skipped: unknown direction {d!r}: {s}"
+msgstr "Mapeamento de sincronização ignorado: direção desconhecida {d!r}: {s}"
+
+msgid "Sync mapping skipped: unknown type {t!r}: {s}"
+msgstr "Mapeamento de sincronização ignorado: tipo desconhecido {t!r}: {s}"
+
+#, python-brace-format
+msgid "Sync mapping skipped: source or destination missing: {s}"
+msgstr "Mapeamento de sincronização ignorado: origem ou destino em falta: {s}"
+
+#, python-brace-format
+msgid "Two-way mapping not run: {s} ({w})"
+msgstr "Mapeamento bidirecional não executado: {s} ({w})"
+
+#, python-brace-format
+msgid "Two-way mapping not run: {s} ({w}, in the mappings file {f})"
+msgstr ""
+"Mapeamento bidirecional não executado: {s} ({w}, no ficheiro de mapeamentos "
+"{f})"
+
+#, python-brace-format
+msgid ""
+"\n"
+"▶ Two-way mapping {i}/{n}: {s}  =>  {d}"
+msgstr ""
+"\n"
+"▶ Mapeamento bidirecional {i}/{n}: {s}  =>  {d}"
+
+#, python-brace-format
+msgid ""
+"The source type (NFS or local) of {s} is not declared, so its mount cannot "
+"be checked and nothing was synced. Open the mapping in the editor, confirm "
+"the source type and save it."
+msgstr ""
+"O tipo de origem (NFS ou local) de {s} não está declarado, por isso a sua "
+"montagem não pode ser verificada e nada foi sincronizado. Abra o mapeamento "
+"no editor, confirme o tipo de origem e guarde-o."
+
+#, python-brace-format
+msgid "The mount check failed for {s}, so nothing was read or changed: {r}"
+msgstr ""
+"A verificação da montagem falhou para {s}, por isso nada foi lido nem "
+"alterado: {r}"
+
+msgid "The events will be read again on the next pass."
+msgstr "Os eventos serão lidos de novo na próxima passagem."
+
+#, python-brace-format
+msgid ""
+"{e} event(s) read, {c} change(s) in the folder, {n} folder(s) looked at."
+msgstr ""
+"{e} evento(s) lido(s), {c} alteração(ões) na pasta, {n} pasta(s) "
+"examinada(s)."
+
+#, python-brace-format
+msgid ""
+"{old}: renamed to {a} here and to {b} on Proton. Both names are kept and "
+"nothing is moved or deleted; the old entry is dropped from the sync list."
+msgstr ""
+"{old}: o nome mudou para {a} aqui e para {b} no Proton. Ambos os nomes são "
+"mantidos e nada é movido nem eliminado; a entrada antiga é retirada da lista "
+"de sincronização."
+
+#, python-brace-format
+msgid "{old} -> {new}: renamed here, renamed on Proton too, nothing uploaded."
+msgstr "{old} -> {new}: nome mudado aqui e também no Proton, nada enviado."
+
+#, python-brace-format
+msgid "[DRY-RUN] {old} -> {new}: would rename here, it was renamed on Proton."
+msgstr ""
+"[DRY-RUN] {old} -> {new}: mudaria o nome aqui, o nome foi mudado no Proton."
+
+#, python-brace-format
+msgid ""
+"{old} was renamed on Proton but could not be renamed here to {new} ({e}); "
+"nothing was changed here."
+msgstr ""
+"O nome de {old} foi mudado no Proton mas não pôde ser mudado aqui para {new} "
+"({e}); nada foi alterado aqui."
+
+#, python-brace-format
+msgid ""
+"{old} -> {new}: renamed on Proton, renamed here too, nothing downloaded."
+msgstr "{old} -> {new}: nome mudado no Proton e também aqui, nada transferido."
+
+#, python-brace-format
+msgid ""
+"Could not list {p} — file skipped this pass (nothing sent, nothing deleted)."
+msgstr ""
+"Não foi possível listar {p} — ficheiro ignorado nesta passagem (nada "
+"enviado, nada eliminado)."
+
+#, python-brace-format
+msgid ""
+"Could not list {p} — folder skipped this pass (nothing sent, nothing "
+"deleted)."
+msgstr ""
+"Não foi possível listar {p} — pasta ignorada nesta passagem (nada enviado, "
+"nada eliminado)."
+
+#, python-brace-format
+msgid ""
+"{p}: this folder no longer exists on Proton. To be safe, nothing was changed "
+"in it here."
+msgstr ""
+"{p}: esta pasta já não existe no Proton. Por segurança, nada foi alterado "
+"nela aqui."
+
+#, python-brace-format
+msgid "refusing to hold {n} of {t} local file(s) in {p}"
+msgstr "recusa reter {n} de {t} ficheiro(s) local(is) em {p}"
+
+#, python-brace-format
+msgid "empty folder removed, it was deleted on Proton: {p}"
+msgstr "pasta vazia removida, foi eliminada no Proton: {p}"
+
+#, python-brace-format
+msgid "deleted here but changed on Proton since, downloading it again: {p}"
+msgstr ""
+"eliminado aqui mas alterado no Proton desde então, nova transferência: {p}"
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but deletions are off for this pass; it is downloaded "
+"again from Proton."
+msgstr ""
+"{p}: eliminado aqui, mas as eliminações estão desativadas nesta passagem; é "
+"transferido de novo a partir do Proton."
+
+#, python-brace-format
+msgid ""
+"{p}: removed here while it waited on a conflict, so the Proton version is "
+"kept; it is downloaded again under this name."
+msgstr ""
+"{p}: removido aqui enquanto aguardava um conflito, por isso a versão do "
+"Proton é mantida; é transferida de novo com este nome."
+
+#, python-brace-format
+msgid "refusing to trash {n} of {t} remote item(s) in {p}"
+msgstr ""
+"recusa enviar para a reciclagem {n} de {t} elemento(s) remoto(s) em {p}"
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but deletions are off; it is kept on Proton and "
+"downloaded again on the next pass."
+msgstr ""
+"{p}: eliminado aqui, mas as eliminações estão desativadas; é mantido no "
+"Proton e transferido de novo na próxima passagem."
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but changed on Proton since; new or changed files are "
+"kept and the folder comes back."
+msgstr ""
+"{p}: eliminado aqui, mas alterado no Proton desde então; os ficheiros novos "
+"ou alterados são mantidos e a pasta regressa."
+
+#, python-brace-format
+msgid "[DRY-RUN] would download: {p}"
+msgstr "[DRY-RUN] transferiria: {p}"
+
+#, python-brace-format
+msgid "downloaded {p}"
+msgstr "transferido {p}"
+
+#, python-brace-format
+msgid "the Proton CLI finished but wrote {n} files instead of one"
+msgstr "a CLI do Proton terminou mas escreveu {n} ficheiros em vez de um"
+
+#, python-brace-format
+msgid "download failed, local file kept: {p}"
+msgstr "falha na transferência, ficheiro local mantido: {p}"
+
+#, python-brace-format
+msgid "could not download {p}"
+msgstr "não foi possível transferir {p}"
+
+#, python-brace-format
+msgid "Proton CLI said: {r}"
+msgstr "A CLI do Proton respondeu: {r}"
+
+#, python-brace-format
+msgid "[DRY-RUN] both sides changed, would keep both: {p}"
+msgstr "[DRY-RUN] ambos os lados mudaram, manteria ambos: {p}"
+
+#, python-brace-format
+msgid ""
+"both sides changed. Your file is kept; the Proton version is saved as {c}"
+msgstr ""
+"ambos os lados mudaram. O seu ficheiro é mantido; a versão do Proton é "
+"guardada como {c}"
+
+#, python-brace-format
+msgid ""
+"To finish: keep the version you want under the name {n} and delete the "
+"\"(proton conflict)\" copy. The next pass sends your choice to Proton."
+msgstr ""
+"Para terminar: mantenha a versão que pretende com o nome {n} e elimine a "
+"cópia «(proton conflict)». A passagem seguinte envia a sua escolha para o "
+"Proton."
+
+#, python-brace-format
+msgid "no Proton copy any more, sending yours: {p}"
+msgstr "já não há cópia no Proton, a enviar a sua: {p}"
+
+#, python-brace-format
+msgid "both versions are the same now: {p}"
+msgstr "as duas versões são agora iguais: {p}"
+
+#, python-brace-format
+msgid "waiting for you to choose a version: {p}"
+msgstr "a aguardar que escolha uma versão: {p}"
+
+#, python-brace-format
+msgid "conflict copy removed, sending your version: {p}"
+msgstr "cópia de conflito removida, a enviar a sua versão: {p}"
+
+#, python-brace-format
+msgid "removed on Proton but changed here since, sending it again: {p}"
+msgstr ""
+"removido no Proton mas alterado aqui desde então, a enviar de novo: {p}"
+
+#, python-brace-format
+msgid ""
+"removed on Proton; local file kept because deletions are off for this pass: "
+"{p}"
+msgstr ""
+"removido no Proton; ficheiro local mantido porque as eliminações estão "
+"desativadas nesta passagem: {p}"
+
+#, python-brace-format
+msgid "[DRY-RUN] would move aside: {p}"
+msgstr "[DRY-RUN] poria de lado: {p}"
+
+#, python-brace-format
+msgid "kept in place, not moved aside: {p} ({e})"
+msgstr "mantido no lugar, não posto de lado: {p} ({e})"
+
+#, python-brace-format
+msgid "mount check failed, remote file kept: {r}"
+msgstr "falha na verificação da montagem, ficheiro remoto mantido: {r}"
+
+#, python-brace-format
+msgid "Proton document or spreadsheet left unchanged: {p}"
+msgstr "documento ou folha de cálculo do Proton deixado inalterado: {p}"
+
+msgid "the output is not valid JSON"
+msgstr "a saída não é JSON válido"
+
+msgid "the output is not a JSON object"
+msgstr "a saída não é um objeto JSON"
+
+msgid "the output has no valid \"initialized\" field"
+msgstr "a saída não tem um campo «initialized» válido"
+
+msgid "the output has no valid \"eventsRead\" field"
+msgstr "a saída não tem um campo «eventsRead» válido"
+
+msgid "the output has no valid \"changes\" list"
+msgstr "a saída não tem uma lista «changes» válida"
+
+msgid "the output holds a change that is not valid"
+msgstr "a saída contém uma alteração inválida"
+
+msgid "the output names a path outside the watched folder"
+msgstr "a saída indica um caminho fora da pasta vigiada"
+
+msgid "the output names a move without a valid old path"
+msgstr "a saída indica uma movimentação sem um caminho antigo válido"
+
+#, python-brace-format
+msgid ""
+"the events probe {n} was not found (put it next to the scripts or on the "
+"PATH)"
+msgstr ""
+"a sonda de eventos {n} não foi encontrada (coloque-a junto aos scripts ou no "
+"PATH)"
+
+#, python-brace-format
+msgid "the events probe {p} was not found or cannot be run"
+msgstr "a sonda de eventos {p} não foi encontrada ou não pode ser executada"
+
+#, python-brace-format
+msgid "its data folder cannot be created: {e}"
+msgstr "a sua pasta de dados não pode ser criada: {e}"
+
+#, python-brace-format
+msgid "it did not answer within {s} seconds"
+msgstr "não respondeu em {s} segundos"
+
+#, python-brace-format
+msgid "it could not be started: {e}"
+msgstr "não foi possível executá-la: {e}"
+
+#, python-brace-format
+msgid "there is no signed-in session; run: {n} auth login"
+msgstr "não há nenhuma sessão iniciada; execute: {n} auth login"
+
+#, python-brace-format
+msgid "it failed (exit {c}): {s}"
+msgstr "falhou (código {c}): {s}"
+
+msgid "no message"
+msgstr "sem mensagem"
+
+#, python-brace-format
+msgid ""
+"there are too many two-way mappings for one run of the probe ({n}); 500 "
+"always fit"
+msgstr ""
+"há demasiados mapeamentos bidirecionais para uma só execução da sonda ({n}); "
+"500 cabem sempre"
+
+msgid ""
+"the events probe is too old to read several folders in one run; build it "
+"again (see experimental/events-probe/README.md)"
+msgstr ""
+"a sonda de eventos é demasiado antiga para ler várias pastas numa só "
+"execução; compile-a de novo (ver experimental/events-probe/README.md)"
+
+msgid "the output has no valid \"folders\" list"
+msgstr "a saída não tem uma lista «folders» válida"
+
+msgid "the probe said nothing about this folder"
+msgstr "a sonda não disse nada sobre esta pasta"
+
+#, python-brace-format
+msgid "it could not read this folder: {e}"
+msgstr "não conseguiu ler esta pasta: {e}"
+
+msgid ""
+"its first walk by the events probe comes on a later pass (one new folder is "
+"listed in full per pass)"
+msgstr ""
+"a sua primeira leitura completa pela sonda de eventos virá numa passagem "
+"posterior (por passagem é lida por inteiro uma única pasta nova)"
+
+#, python-brace-format
+msgid ""
+"this version of {n} cannot say whether it is signed in; install the current "
+"one"
+msgstr ""
+"esta versão de {n} não sabe dizer se tem sessão iniciada; instale a atual"
+
+msgid "its answer is not valid JSON"
+msgstr "a sua resposta não é JSON válido"
+
+msgid "its answer names no account"
+msgstr "a sua resposta não indica nenhuma conta"
+
+msgid "Proton refused its session (expired or revoked)"
+msgstr "O Proton recusou a sua sessão (expirada ou revogada)"
+
+msgid "it is not signed in"
+msgstr "não tem sessão iniciada"
+
+#, python-brace-format
+msgid "it could not reach Proton: {e}"
+msgstr "não conseguiu contactar o Proton: {e}"
+
+msgid "its answer is not the expected one"
+msgstr "a sua resposta não é a esperada"
+
+msgid "its state is not known"
+msgstr "o seu estado não é conhecido"
+
+#, python-brace-format
+msgid "{r}; sign it in from ⚙ Configuration (or run: {n} auth login)"
+msgstr ""
+"{r}; inicie a sua sessão a partir de ⚙ Configuração (ou execute: {n} auth "
+"login)"
+
+#, python-brace-format
+msgid ""
+"it is signed in to another Proton account ({p}) than the CLI ({c}); sign it "
+"in again from ⚙ Configuration"
+msgstr ""
+"tem sessão iniciada noutra conta Proton ({p}) que não a da CLI ({c}); inicie-"
+"a de novo a partir de ⚙ Configuração"
+
+#, python-brace-format
+msgid ""
+"The CLI's account is not known (nothing it created was found), so the events "
+"probe's account ({p}) could not be compared with it."
+msgstr ""
+"A conta da CLI não é conhecida (não foi encontrado nada criado por ela), por "
+"isso a conta da sonda de eventos ({p}) não pôde ser comparada com ela."
+
+msgid "Listing the Proton side: a single-file mapping has no folder to watch."
+msgstr ""
+"A listar o lado do Proton: um mapeamento de um único ficheiro não tem pasta "
+"para vigiar."
+
+msgid "Listing the whole Proton side: a dry run does not use the events probe."
+msgstr ""
+"A listar todo o lado do Proton: uma execução de teste não usa a sonda de "
+"eventos."
+
+#, python-brace-format
+msgid ""
+"the events probe could not be used: {r}. It is tried again on the next pass."
+msgstr ""
+"não foi possível usar a sonda de eventos: {r}. Nova tentativa na próxima "
+"passagem."
+
+#, python-brace-format
+msgid ""
+"the events probe's first walk failed ({r}). It is tried again after {t}."
+msgstr ""
+"a primeira leitura completa da sonda de eventos falhou ({r}). Nova tentativa "
+"depois de {t}."
+
+msgid ""
+"Listing the Proton side: its folder does not exist yet, so this pass creates "
+"it."
+msgstr ""
+"A listar o lado do Proton: a sua pasta ainda não existe, por isso esta "
+"passagem cria-a."
+
+#, python-brace-format
+msgid ""
+"The events probe could not be used: {r}. Listing the whole Proton side, as a "
+"full check was asked for."
+msgstr ""
+"Não foi possível usar a sonda de eventos: {r}. A listar todo o lado do "
+"Proton, já que foi pedida uma verificação completa."
+
+msgid "the probe has no starting point yet for this folder"
+msgstr "a sonda ainda não tem ponto de partida para esta pasta"
+
+#, python-brace-format
+msgid ""
+"the probe reports that the watched folder was lost or must be read again: {n}"
+msgstr ""
+"a sonda indica que a pasta vigiada se perdeu ou tem de ser lida de novo: {n}"
+
+msgid "a full check was asked for"
+msgstr "foi pedida uma verificação completa"
+
+msgid "the previous pass did not finish applying the events"
+msgstr "a passagem anterior não terminou de aplicar os eventos"
+
+msgid "nothing is recorded yet for this folder"
+msgstr "ainda não há nada registado para esta pasta"
+
+#, python-brace-format
+msgid "Listing the whole Proton side: {r}."
+msgstr "A listar todo o lado do Proton: {r}."
+
+#, python-brace-format
+msgid "Two-way sync paused for {s}: {w}"
+msgstr "Sincronização bidirecional em pausa para {s}: {w}"
+
+msgid ""
+"A deletion is waiting for a pass that may apply it; its folder is looked at "
+"again on the next pass."
+msgstr ""
+"Uma eliminação aguarda uma passagem que a possa aplicar; a sua pasta será "
+"examinada de novo na próxima passagem."
+
+#, python-brace-format
+msgid ""
+"The events could not be marked as read: {r}. The next pass will list the "
+"whole Proton side."
+msgstr ""
+"Não foi possível marcar os eventos como lidos: {r}. A próxima passagem "
+"listará todo o lado do Proton."
+
+msgid ""
+"The probe started over instead of marking the events as read. The next pass "
+"will list the whole Proton side."
+msgstr ""
+"A sonda recomeçou do zero em vez de marcar os eventos como lidos. A próxima "
+"passagem listará todo o lado do Proton."
+
+#, python-brace-format
+msgid "{s}: {n} change(s) arrived while the pass ran; applying them."
+msgstr "{s}: {n} alteração(ões) chegada(s) durante a passagem; a aplicar."
+
+msgid ""
+"The late changes were not all applied. The next pass will list the whole "
+"Proton side."
+msgstr ""
+"Nem todas as alterações tardias foram aplicadas. A próxima passagem listará "
+"todo o lado do Proton."
