@@ -35,6 +35,7 @@ proton-sync-events auth logout
 proton-sync-events auth status [-j]
 proton-sync-events events changes [-k] [-e] [-j] <folder>
 proton-sync-events events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
+proton-sync-events events changes -s [-k] [-j] [--check-only <folder> ...] [<folder> ...]
 ```
 
 - `-j`, `--json`: one JSON object per run (below).
@@ -44,6 +45,8 @@ proton-sync-events events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
   concern the folder.
 - `-s`, `--shared`: several folders in one run (implied by two folders or
   more); see below.
+- `--check-only <folder>`: a folder whose **place only** is checked, never its
+  content (repeat the option for each folder; implies `--shared`); see below.
 
 The first run on a folder, or a run on another folder than the previous one,
 only sets the starting point and reports nothing.
@@ -66,11 +69,40 @@ command: 500 always fit, even with paths of 4,096 characters.
 - A folder that the single-folder layout already follows (a `changes-state.json`
   placed in `shared/legacy/`, under any name) is taken over from it, without
   listing it again.
-- A folder that is not there, not a folder or in the trash answers `"error"`
-  and loses its record; the other folders are read.
+- Each folder is found again by the id it had, and its **place** is checked on
+  every run, whatever the events say: the folder itself or one of its parents in
+  the trash, or the folder no longer at the path it is watched under (itself or
+  a parent renamed or moved), answers `"error"` with `"missing"` set, and is not
+  read. The path is compared for "My files" only (the one section whose paths
+  can be rebuilt from a folder's parents); the trash is checked everywhere.
+  - `"missing": "gone"`: nothing (or no folder) at the path, and the id it had
+    is gone too. Its record is dropped.
+  - `"missing": "trashed"`: the folder or a parent is in the trash. Its record
+    is kept: restored, the folder catches up from it without being listed again.
+  - `"missing": "moved"`, with `"nowAt"` (its path now) when it is still in "My
+    files". The record is kept, so the next run says the same.
+  - In the last two cases, a folder found **at the path** is taken instead (one
+    created there since): its id differs, so it is listed anew.
 - A folder no run has named for **30 days** is forgotten, and so is the bookmark
   of a volume no folder uses any more.
 
+### Folders only checked (`--check-only`)
+
+The SDK keeps a cache of the nodes it has seen, and only what it reads in the
+event stream makes an entry stale. So each run reads the stream of a volume
+**before** it checks any place on it: a folder trashed since the last run is
+seen on this run, not served "in place" from the cache. The watched folders'
+volumes are read from their bookmark (the read the change detection uses, not
+a second one); the volumes of folders only checked from a bookmark of their own
+(`shared/fresh/`), which serves nothing else.
+
+A folder named with `--check-only` gets the place check above and nothing else:
+it is never listed, never read in the event stream, and has no record. Only the
+id it was found with is kept (`shared/checked.json`, by path hash), to tell
+where it went when it moves. The run costs a few lookups per folder, whatever
+its size. An entry carries `"checkOnly": true`, and `"replaced": true` when
+another folder than last time is now at the path. A folder given both ways is
+watched.
 Output (`--json`), one entry per folder, in the order given:
 
 ```json
@@ -79,7 +111,10 @@ Output (`--json`), one entry per folder, in the order given:
    {"folder": "/my-files/A", "initialized": false, "pending": false,
     "eventsRead": 3, "changes": [...], "notes": [], "bookmarkAdvanced": true},
    {"folder": "/my-files/B", "initialized": false, "pending": true, ...},
-   {"folder": "/my-files/C", "error": "Node not found: C", ...}
+   {"folder": "/my-files/C", "error": "Node not found: C", "missing": "gone", ...},
+   {"folder": "/my-files/E", "error": "/my-files/E was moved to /my-files/F/E",
+    "missing": "moved", "nowAt": "/my-files/F/E", ...},
+   {"folder": "/my-files/G", "checkOnly": true, "replaced": false, ...}
  ],
  "forgotten": []}
 ```
@@ -135,7 +170,9 @@ Proton. Those cases come out as "could not check".
 The probe keeps its state in its data folder (`changes-state.json`): the event
 bookmark, and what it knows of the watched folder's contents. With `--shared`,
 the state is under `shared/`: one bookmark per volume (`scopes/`) and one record
-per folder (`folders/`), named by hashes, so no file name shows a folder name.
+per folder (`folders/`), named by hashes, so no file name shows a folder name;
+the folders only checked are in `checked.json`, also by hash, and the
+bookmarks of their volumes in `fresh/`.
 A lock
 (`changes.lock`) prevents two runs at once on the same data folder. A network or
 server error fails the run without advancing the bookmark.
@@ -200,8 +237,9 @@ version installs the dependencies without error but leaves the patched
    (cd client/js && bun install)
    ```
 
-5. Run the tests (55: 28 for the change detection and 17 for several folders,
-   on a fake Drive; 5 for the records on disk; 5 for `auth status`):
+5. Run the tests (76: 28 for the change detection and 37 for several folders
+   and their place, on a fake Drive; 6 for the records on disk; 5 for
+   `auth status`):
 
    ```
    cd cli
@@ -212,7 +250,7 @@ version installs the dependencies without error but leaves the patched
 
    ```
    bun build --compile --bytecode --target=bun-linux-x64-baseline --format=esm --minify --sourcemap=none \
-     --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.4.0-alpha"' \
+     --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.5.0-alpha"' \
      --define 'SDK_VERSION="js@cli-v0.9.0"' --define 'SENTRY_DSN=undefined' \
      src/proton-sync-events.ts --outfile=release-probe/proton-sync-events
    ```

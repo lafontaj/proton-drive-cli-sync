@@ -26,6 +26,22 @@
  *
  * The change detection itself is `detectChanges`, unchanged: it is given the
  * events already read instead of reading them.
+ *
+ * A watched folder is found again by the id it had, and its place is checked on
+ * every run: the folder itself or one of its parents in the trash, or the folder
+ * no longer at the path it is watched under (renamed or moved, itself or a
+ * parent), answers an error with `missing` set, instead of being followed
+ * wherever it went. A folder only to be checked (`checkOnly`) gets the same
+ * check and nothing else: it is never listed nor read in the event stream; only
+ * its id is kept, to tell where it went.
+ *
+ * The event stream of a volume is read BEFORE any place is checked. The SDK
+ * keeps a cache of the nodes it has seen, and only what it reads in the stream
+ * makes an entry stale: a folder trashed since the last read is still "in
+ * place" in that cache. So the volume of each watched folder is read first,
+ * from its bookmark (the read the change detection then uses, not a second
+ * one), and the volume of each folder only checked from a bookmark of its own,
+ * kept for that alone.
  */
 
 import {
@@ -36,6 +52,7 @@ import {
     type KnownEntry,
     listSubtree,
     type ProbeEvent,
+    type ProbeNode,
     type ProbeSdk,
     type ProbeState,
     STATE_VERSION,
@@ -72,27 +89,145 @@ export interface SharedStore {
     scope(scopeId: string): ScopeRecord | null;
     saveScope(record: ScopeRecord): void;
     dropScope(scopeId: string): void;
+    /** The id (and volume) last found for a folder only checked, or null. */
+    checked(path: string): { uid: string; scopeId?: string } | null;
+    /** Records them and that a run named the folder now. */
+    saveChecked(path: string, uid: string, scopeId: string): void;
+    dropChecked(path: string): void;
+    /** Where the stream of a volume of checked folders was last read to, or null. */
+    freshness(scopeId: string): string | null;
+    saveFreshness(scopeId: string, lastEventId: string): void;
     /** A single-folder state waiting to be taken over, or null. */
     legacy(path: string): ProbeState | null;
     dropLegacy(path: string): void;
     /**
      * Removes the folders not named in `named` and not touched for
-     * `olderThanMs`, then the bookmarks no folder uses any more. Returns the
-     * paths of the folders removed.
+     * `olderThanMs`, then the bookmarks no folder uses any more, then the
+     * checked folders not named for as long. Returns the paths of the watched
+     * folders removed.
      */
     forget(named: Set<string>, olderThanMs: number): string[];
 }
 
-/** A watched folder, found by path (or by the id it had). */
-export type Resolved = { uid: string; scopeId: string } | { error: string };
+/**
+ * Why a watched folder is not where it is watched:
+ * - gone: nothing (or no folder) at its path, and the id it had is gone too;
+ * - trashed: the folder itself or one of its parents is in the trash;
+ * - moved: the folder is elsewhere (itself or a parent renamed or moved);
+ *   `nowAt` is where, when it is still in "My files".
+ */
+export type Missing = 'gone' | 'trashed' | 'moved';
+
+/**
+ * A watched folder, found by the id it had (or by path). Not in place, it still
+ * gives its id and volume when it was found (in the trash, or elsewhere): the
+ * volume's stream must keep being read, or the SDK's cache would go on saying
+ * "in the trash" once it is back.
+ */
+export type Resolved =
+    | { uid: string; scopeId: string }
+    | { error: string; missing: Missing; nowAt?: string; uid?: string; scopeId?: string };
+
+export type SharedNode = ProbeNode & { scopeId: string };
 
 export interface SharedSdk extends ProbeSdk {
-    /**
-     * The folder at `path`, read by `knownUid` when given and still a folder
-     * in place. `error` for a folder that is not there, not a folder or
-     * trashed; network and server errors are thrown.
-     */
-    resolveFolder(path: string, knownUid?: string): Promise<Resolved>;
+    /** The node with this id, or null when it no longer exists. */
+    nodeById(uid: string): Promise<SharedNode | null>;
+    /** The node at this path, or why there is none; network errors are thrown. */
+    nodeByPath(path: string): Promise<{ node: SharedNode } | { error: string }>;
+    /** The id of the "My files" root folder. */
+    myFilesRootUid(): Promise<string>;
+}
+
+const MY_FILES = 'my-files';
+
+/** A remote path in segments: unescaped `/` separates them, `\/` is a `/` in a name. */
+export function splitPathSegments(path: string): string[] {
+    const segments: string[] = [];
+    let current = '';
+    for (let i = 0; i < path.length; i++) {
+        const char = path[i]!;
+        if (char === '\\' && path[i + 1] === '/') {
+            current += '/';
+            i++;
+            continue;
+        }
+        if (char === '/') {
+            segments.push(current);
+            current = '';
+            continue;
+        }
+        current += char;
+    }
+    segments.push(current);
+    return segments;
+}
+
+/**
+ * What is wrong with the place of `node` for a folder watched under `path`, or
+ * null when it is where it should be. A parent in the trash is checked for every
+ * path; the path itself is compared for "My files" only, the one section whose
+ * paths can be rebuilt from the folder's parents.
+ */
+type Problem = { error: string; missing: Missing; nowAt?: string; uid?: string; scopeId?: string };
+
+async function placeProblem(sdk: SharedSdk, node: SharedNode, path: string): Promise<Problem | null> {
+    const chain = await sdk.getHierarchy(node.uid);
+    if (!chain || chain.length === 0) {
+        return { error: `${path} was not found`, missing: 'gone' };
+    }
+    const found = { uid: node.uid, scopeId: node.scopeId };
+    if (node.trashed || chain.some((n) => n.trashed)) {
+        return { error: `${path} is in the trash (itself or a parent folder)`, missing: 'trashed', ...found };
+    }
+    const expected = splitPathSegments(path).filter((s) => s !== '');
+    if (expected[0] !== MY_FILES) {
+        return null;
+    }
+    const rootUid = await sdk.myFilesRootUid();
+    const below = chain.slice(1);
+    if (chain[0]!.uid !== rootUid) {
+        return { error: `${path} was moved out of My files`, missing: 'moved', ...found };
+    }
+    const wanted = expected.slice(1);
+    const same = wanted.length === below.length && wanted.every((seg, i) => seg === below[i]!.name || seg === below[i]!.uid);
+    if (same) {
+        return null;
+    }
+    const nowAt = `/${MY_FILES}/${below.map((n) => n.name.replaceAll('/', '\\/')).join('/')}`;
+    return { error: `${path} was moved to ${nowAt}`, missing: 'moved', nowAt, ...found };
+}
+
+/**
+ * The folder watched under `path`: read by `knownUid` when given, and kept when
+ * it is still in place. When it is not, a folder now at `path` is taken instead
+ * (another one created there: the caller sees its id changed); with none, the
+ * answer says what happened to the one it had.
+ */
+export async function resolveWatched(sdk: SharedSdk, path: string, knownUid?: string): Promise<Resolved> {
+    let problem: Problem | null = null;
+    if (knownUid) {
+        const node = await sdk.nodeById(knownUid);
+        if (node && node.type === 'folder') {
+            problem = await placeProblem(sdk, node, path);
+            if (!problem) {
+                return { uid: node.uid, scopeId: node.scopeId };
+            }
+        }
+    }
+    const found = await sdk.nodeByPath(path);
+    if ('error' in found) {
+        return problem ?? { error: found.error, missing: 'gone' };
+    }
+    const node = found.node;
+    if (node.type !== 'folder') {
+        return problem ?? { error: `${path} is not a folder`, missing: 'gone' };
+    }
+    const here = await placeProblem(sdk, node, path);
+    if (here) {
+        return problem ?? here;
+    }
+    return { uid: node.uid, scopeId: node.scopeId };
 }
 
 export type FolderOutcome = {
@@ -101,6 +236,14 @@ export type FolderOutcome = {
     /** Not read this time: it waits for its turn to be listed in full. */
     pending: boolean;
     error?: string;
+    /** Set with `error` when the folder is not where it is watched. */
+    missing?: Missing;
+    /** Where the folder is now, for `missing: 'moved'`, when known. */
+    nowAt?: string;
+    /** Only checked: its place, never its content. */
+    checkOnly: boolean;
+    /** Checked folder: another folder than last time is now at its path. */
+    replaced: boolean;
     eventsRead: number;
     changes: Change[];
     notes: string[];
@@ -151,6 +294,8 @@ function outcome(path: string, fields: Partial<FolderOutcome> = {}): FolderOutco
         events: [],
         bookmarkAdvanced: false,
         caughtUp: false,
+        checkOnly: false,
+        replaced: false,
         ...fields,
     };
 }
@@ -172,20 +317,73 @@ export async function runShared(
     store: SharedStore,
     paths: string[],
     keep: boolean,
+    checkOnly: string[] = [],
 ): Promise<SharedResult> {
     const named = [...new Set(paths)];
+    const checks = [...new Set(checkOnly)].filter((p) => !named.includes(p));
     const results = new Map<string, FolderOutcome>();
     const groups = new Map<string, Item[]>();
+
+    // 0. The streams first, so that the SDK's cache is current when the places
+    // are checked (see the top of this file).
+    const preread = new Map<string, ProbeEvent[]>();
+    for (const path of named) {
+        const scopeId = (store.folder(path) ?? store.legacy(path))?.scopeId;
+        const scope = scopeId ? store.scope(scopeId) : null;
+        if (!scopeId || !scope || preread.has(scopeId)) {
+            continue;
+        }
+        const read: ProbeEvent[] = [];
+        for await (const event of sdk.iterateEvents(scopeId, scope.lastEventId)) {
+            read.push(event);
+        }
+        preread.set(scopeId, read);
+    }
+    const checkScopes = new Set<string>();
+    for (const path of checks) {
+        const scopeId = store.checked(path)?.scopeId;
+        if (scopeId) {
+            checkScopes.add(scopeId);
+        }
+    }
+    for (const scopeId of checkScopes) {
+        const before = preread.get(scopeId);
+        if (before) {
+            // Read just above for the watched folders: the checked folders'
+            // own bookmark follows, so that a later run on them alone (a full
+            // pass checks before its two-way part) starts from here.
+            const last = before.length > 0 ? before[before.length - 1]!.eventId : store.scope(scopeId)!.lastEventId;
+            store.saveFreshness(scopeId, last);
+            continue;
+        }
+        // Their own bookmark, else the watched folders' one on that volume.
+        // Only with neither is the stream taken from now on, without a read:
+        // the one case where the cache is trusted as it is.
+        const from = store.freshness(scopeId) ?? store.scope(scopeId)?.lastEventId ?? null;
+        if (!from) {
+            store.saveFreshness(scopeId, await currentEventId(sdk, scopeId));
+            continue;
+        }
+        let last = from;
+        for await (const event of sdk.iterateEvents(scopeId, from)) {
+            last = event.eventId;
+        }
+        store.saveFreshness(scopeId, last);
+    }
 
     // 1. Find every folder, and what is recorded for it.
     for (const path of named) {
         let record = store.folder(path);
         let legacy = record ? null : store.legacy(path);
-        const found = await sdk.resolveFolder(path, record?.folderUid ?? legacy?.folderUid);
+        const found = await resolveWatched(sdk, path, record?.folderUid ?? legacy?.folderUid);
         if ('error' in found) {
-            results.set(path, outcome(path, { error: found.error }));
-            // What is recorded no longer describes a folder there.
-            store.dropFolder(path);
+            results.set(path, outcome(path, { error: found.error, missing: found.missing, nowAt: found.nowAt }));
+            // Gone: what is recorded no longer describes a folder there. In the
+            // trash or moved, the record is kept: back in place, the folder
+            // catches up from it; and the next run still says where it went.
+            if (found.missing === 'gone') {
+                store.dropFolder(path);
+            }
             continue;
         }
         const notes: string[] = [];
@@ -212,8 +410,13 @@ export async function runShared(
         let startId: string;
         let endId: string;
         if (scope) {
-            for await (const event of sdk.iterateEvents(scopeId, scope.lastEventId)) {
-                read.push(event);
+            const before = preread.get(scopeId);
+            if (before) {
+                read.push(...before);
+            } else {
+                for await (const event of sdk.iterateEvents(scopeId, scope.lastEventId)) {
+                    read.push(event);
+                }
             }
             startId = scope.lastEventId;
             endId = read.length > 0 ? read[read.length - 1]!.eventId : startId;
@@ -299,9 +502,39 @@ export async function runShared(
         }
     }
 
+    // 4. The folders only checked: their place, nothing else.
+    for (const path of checks) {
+        const knownUid = store.checked(path)?.uid ?? null;
+        const found = await resolveWatched(sdk, path, knownUid ?? undefined);
+        if ('error' in found) {
+            results.set(
+                path,
+                outcome(path, { checkOnly: true, error: found.error, missing: found.missing, nowAt: found.nowAt }),
+            );
+            if (found.missing === 'gone') {
+                store.dropChecked(path);
+            } else if (found.uid && found.scopeId) {
+                // Kept with its volume, so the next run reads that stream first
+                // and sees it come back.
+                store.saveChecked(path, found.uid, found.scopeId);
+            }
+            continue;
+        }
+        const replaced = knownUid !== null && knownUid !== found.uid;
+        store.saveChecked(path, found.uid, found.scopeId);
+        results.set(
+            path,
+            outcome(path, {
+                checkOnly: true,
+                replaced,
+                notes: replaced ? [`Another folder is now at ${path}.`] : [],
+            }),
+        );
+    }
+
     for (const path of named) {
         store.touchFolder(path);
     }
-    const forgotten = keep ? [] : store.forget(new Set(named), FORGET_AFTER_MS);
-    return { folders: named.map((p) => results.get(p)!), forgotten };
+    const forgotten = keep ? [] : store.forget(new Set([...named, ...checks]), FORGET_AFTER_MS);
+    return { folders: [...named, ...checks].map((p) => results.get(p)!), forgotten };
 }

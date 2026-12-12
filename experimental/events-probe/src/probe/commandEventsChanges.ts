@@ -15,7 +15,7 @@ import {
     type RunResult,
     STATE_VERSION,
 } from './changesLogic';
-import { type FolderOutcome, type Resolved, runShared, type SharedResult, type SharedSdk } from './sharedLogic';
+import { type FolderOutcome, runShared, type SharedNode, type SharedResult, type SharedSdk } from './sharedLogic';
 import { FileSharedStore } from './sharedStore';
 
 const STATE_FILE = 'changes-state.json';
@@ -27,8 +27,10 @@ export class CommandEventsChanges implements Command {
     help =
         'Reports what changed inside one Drive folder since the previous run, using the Drive event stream. ' +
         'The first run (or a run on another folder) only sets the starting point. Read-only: nothing is written to Drive. ' +
-        'With several folders (or --shared), the event stream of each volume is read once for all its folders.';
-    args = ['path...'];
+        'With several folders (or --shared), the event stream of each volume is read once for all its folders. ' +
+        'Usage: events changes [-s] [-k] [-e] [-j] [--check-only <folder> ...] <folder> ...';
+    // No `args`: the folders are positional, but a run may name folders to
+    // check only (--check-only) and none to watch. Checked in `action`.
     options: Options = {
         shared: {
             type: 'boolean',
@@ -48,17 +50,33 @@ export class CommandEventsChanges implements Command {
             default: false,
             help: 'Also list every event read, including those that do not concern the folder.',
         },
+        'check-only': {
+            type: 'string',
+            multiple: true,
+            default: [],
+            help: 'A folder whose place only is checked (there, not in the trash, not moved), never its content. Repeatable.',
+        },
     };
 
-    async action({ sdk, paths, config, args, options: { json, keep, events, shared } }: ActionArgs) {
+    async action({ sdk, paths, config, args, options }: ActionArgs) {
+        const { json, keep, events, shared } = options as {
+            json: boolean;
+            keep: boolean;
+            events: boolean;
+            shared: boolean;
+        };
+        const checkOnly = (options['check-only'] as string[] | undefined) ?? [];
+        if (args.length === 0 && checkOnly.length === 0) {
+            throw new ValidationError('At least one folder is required');
+        }
         const lockPath = path.join(config.appDir, LOCK_FILE);
         if (!acquireLock(lockPath)) {
             throw new ValidationError(`Another run is in progress (lock: ${lockPath})`);
         }
         try {
-            if (shared || args.length > 1) {
+            if (shared || args.length > 1 || checkOnly.length > 0) {
                 const store = new FileSharedStore(config.appDir);
-                const result = await runShared(adaptSharedSdk(sdk, paths), store, args, keep);
+                const result = await runShared(adaptSharedSdk(sdk, paths), store, args, keep, checkOnly);
                 printShared(result, json, events);
                 return;
             }
@@ -169,27 +187,33 @@ function adaptSdk(sdk: ProtonDriveClient): ProbeSdk {
 }
 
 function adaptSharedSdk(sdk: ProtonDriveClient, paths: ActionArgs['paths']): SharedSdk {
+    let rootUid: string | undefined;
+    const shared = (node: NodeEntity): SharedNode => ({ ...toProbeNode(node), scopeId: node.treeEventScopeId });
     return {
         ...adaptSdk(sdk),
-        async resolveFolder(pathString: string, knownUid?: string): Promise<Resolved> {
-            let folder = knownUid ? await getKnownFolder(sdk, knownUid) : undefined;
-            if (!folder) {
-                try {
-                    folder = await paths.getNode(pathString);
-                } catch (error: unknown) {
-                    if (error instanceof ValidationError) {
-                        return { error: error.message };
-                    }
-                    throw error;
+        async nodeById(uid: string): Promise<SharedNode | null> {
+            try {
+                return shared(await sdk.getNode(uid));
+            } catch (error: unknown) {
+                if (error instanceof ValidationError) {
+                    return null;
                 }
+                throw error;
             }
-            if (folder.type !== NodeType.Folder) {
-                return { error: `${pathString} is not a folder` };
+        },
+        async nodeByPath(pathString: string): Promise<{ node: SharedNode } | { error: string }> {
+            try {
+                return { node: shared(await paths.getNode(pathString)) };
+            } catch (error: unknown) {
+                if (error instanceof ValidationError) {
+                    return { error: error.message };
+                }
+                throw error;
             }
-            if (folder.trashTime) {
-                return { error: `${pathString} is in the trash` };
-            }
-            return { uid: folder.uid, scopeId: folder.treeEventScopeId };
+        },
+        async myFilesRootUid(): Promise<string> {
+            rootUid ??= (await paths.getNode('/my-files')).uid;
+            return rootUid;
         },
     };
 }
@@ -333,9 +357,17 @@ function printShared(result: SharedResult, json: boolean, showEvents: boolean): 
                 notes: f.notes,
                 bookmarkAdvanced: f.bookmarkAdvanced,
                 caughtUp: f.caughtUp,
+                checkOnly: f.checkOnly,
+                replaced: f.replaced,
             };
             if (f.error !== undefined) {
                 out.error = f.error;
+            }
+            if (f.missing !== undefined) {
+                out.missing = f.missing;
+            }
+            if (f.nowAt !== undefined) {
+                out.nowAt = f.nowAt;
             }
             if (showEvents) {
                 out.events = f.events;
@@ -347,8 +379,13 @@ function printShared(result: SharedResult, json: boolean, showEvents: boolean): 
     }
     for (const f of result.folders) {
         if (f.error !== undefined) {
-            console.log(sanitizeTerminalText(`Watched folder: ${f.folder}`));
+            console.log(sanitizeTerminalText(`${f.checkOnly ? 'Checked' : 'Watched'} folder: ${f.folder}`));
             console.log(sanitizeTerminalText(`  Not read: ${f.error}`));
+            continue;
+        }
+        if (f.checkOnly) {
+            console.log(sanitizeTerminalText(`Checked folder: ${f.folder}`));
+            console.log(f.replaced ? sanitizeTerminalText(`  In place (another folder than last time).`) : '  In place.');
             continue;
         }
         if (f.pending) {

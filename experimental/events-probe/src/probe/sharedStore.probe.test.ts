@@ -90,4 +90,27 @@ describe('records on disk', () => {
         expect(s.legacy('/my-files/A')).toBeNull();
         expect(fs.existsSync(path.join(legacy, 'broken.json'))).toBe(true);
     });
+
+    test('a checked folder keeps its id, without its name in clear, and is forgotten after a while', () => {
+        const dir = tempDir();
+        const s = new FileSharedStore(dir);
+        expect(s.checked('/my-files/Secret name')).toBeNull();
+        s.saveChecked('/my-files/Secret name', 'U1', 'vol');
+        s.saveChecked('/my-files/Other', 'U2', 'vol');
+        expect(s.checked('/my-files/Secret name')).toEqual({ uid: 'U1', scopeId: 'vol' });
+        s.saveFreshness('vol', 'e7');
+        expect(s.freshness('vol')).toBe('e7');
+        expect(s.freshness('other')).toBeNull();
+        const raw = fs.readFileSync(path.join(dir, 'shared', 'checked.json'), 'utf8');
+        expect(raw).not.toContain('Secret');
+        s.dropChecked('/my-files/Other');
+        expect(s.checked('/my-files/Other')).toBeNull();
+        // Named now: kept, however old; not named and old: forgotten.
+        expect(s.forget(new Set(['/my-files/Secret name']), -1)).toEqual([]);
+        expect(s.checked('/my-files/Secret name')?.uid).toBe('U1');
+        expect(s.freshness('vol')).toBe('e7');
+        s.forget(new Set(), -1);
+        expect(s.checked('/my-files/Secret name')).toBeNull();
+        expect(s.freshness('vol')).toBeNull(); // no checked folder left on that volume
+    });
 });

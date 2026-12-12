@@ -4,6 +4,9 @@
  *   shared/scopes/<volume>.json            one bookmark per volume
  *   shared/folders/<volume>-<path>.json    one record per watched folder
  *   shared/legacy/*.json                   single-folder states to take over
+ *   shared/checked.json                    folders only checked: their id
+ *   shared/fresh/<volume>.json             how far the stream of their volume
+ *                                          was read (to keep the cache current)
  *
  * <volume> and <path> are hashes, so a file name never shows a folder name.
  * The volume is in a folder's file name so that the bookmarks still in use are
@@ -59,12 +62,56 @@ export class FileSharedStore implements SharedStore {
     private readonly folders: string;
     private readonly scopes: string;
     private readonly legacyDir: string;
+    private readonly checkedFile: string;
+    private readonly freshDir: string;
 
     constructor(dataDir: string) {
         const root = path.join(dataDir, 'shared');
         this.folders = path.join(root, 'folders');
         this.scopes = path.join(root, 'scopes');
         this.legacyDir = path.join(root, 'legacy');
+        this.checkedFile = path.join(root, 'checked.json');
+        this.freshDir = path.join(root, 'fresh');
+    }
+
+    /** Folders only checked, by path hash: the id and volume found, and when it was named. */
+    private readChecked(): Record<string, { uid: string; scopeId?: string; seen: number }> {
+        const data = readJson<Record<string, { uid: string; scopeId?: string; seen: number }>>(this.checkedFile);
+        return data && typeof data === 'object' ? data : {};
+    }
+
+    checked(folderPath: string): { uid: string; scopeId?: string } | null {
+        const entry = this.readChecked()[hash(folderPath)];
+        if (!entry || typeof entry.uid !== 'string') {
+            return null;
+        }
+        return typeof entry.scopeId === 'string' ? { uid: entry.uid, scopeId: entry.scopeId } : { uid: entry.uid };
+    }
+
+    saveChecked(folderPath: string, uid: string, scopeId: string): void {
+        const data = this.readChecked();
+        data[hash(folderPath)] = { uid, scopeId, seen: Date.now() };
+        writeJson(this.checkedFile, data);
+    }
+
+    freshness(scopeId: string): string | null {
+        const record = readJson<{ scopeId: string; lastEventId: string }>(
+            path.join(this.freshDir, `${volumeKey(scopeId)}.json`),
+        );
+        return record && record.scopeId === scopeId && record.lastEventId ? record.lastEventId : null;
+    }
+
+    saveFreshness(scopeId: string, lastEventId: string): void {
+        writeJson(path.join(this.freshDir, `${volumeKey(scopeId)}.json`), { scopeId, lastEventId });
+    }
+
+    dropChecked(folderPath: string): void {
+        const data = this.readChecked();
+        const key = hash(folderPath);
+        if (key in data) {
+            delete data[key];
+            writeJson(this.checkedFile, data);
+        }
     }
 
     /** The file of a folder's record, whatever its volume; null when there is none. */
@@ -183,6 +230,29 @@ export class FileSharedStore implements SharedStore {
         for (const name of list(this.scopes)) {
             if (!volumesInUse.has(name.slice(0, -'.json'.length))) {
                 remove(path.join(this.scopes, name));
+            }
+        }
+        const checked = this.readChecked();
+        const namedHashes = new Set([...named].map((p) => hash(p)));
+        let pruned = false;
+        for (const [key, entry] of Object.entries(checked)) {
+            if (!namedHashes.has(key) && !(entry?.seen >= limit)) {
+                delete checked[key];
+                pruned = true;
+            }
+        }
+        if (pruned) {
+            writeJson(this.checkedFile, checked);
+        }
+        const checkedVolumes = new Set(
+            Object.values(checked)
+                .map((e) => e?.scopeId)
+                .filter((v): v is string => typeof v === 'string')
+                .map(volumeKey),
+        );
+        for (const name of list(this.freshDir)) {
+            if (!checkedVolumes.has(name.slice(0, -'.json'.length))) {
+                remove(path.join(this.freshDir, name));
             }
         }
         return forgotten;
