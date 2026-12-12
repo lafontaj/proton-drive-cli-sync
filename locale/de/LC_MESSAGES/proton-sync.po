@@ -6225,3 +6225,203 @@ msgstr ""
 msgid "Allow this mapping to propagate deletions both ways"
 msgstr ""
 "Dieser Zuordnung erlauben, Löschungen in beide Richtungen zu übertragen"
+
+msgid "Destination check inactive: the events probe is not installed."
+msgstr "Prüfung der Ziele inaktiv: Die Ereignissonde ist nicht installiert."
+
+#, python-brace-format
+msgid ""
+"Destination check inactive for this pass: {r}. The one-way mappings run "
+"unchecked."
+msgstr ""
+"Prüfung der Ziele für diesen Durchlauf inaktiv: {r}. Die Einweg-Zuordnungen "
+"laufen ungeprüft."
+
+#, python-brace-format
+msgid "{s}: its Proton folder {r} is in place again."
+msgstr "{s}: Sein Proton-Ordner {r} ist wieder an seinem Platz."
+
+msgid "Nothing was sent and nothing was recreated."
+msgstr "Es wurde nichts gesendet und nichts neu erstellt."
+
+#, python-brace-format
+msgid "Proton folder missing: {n} mapping(s) refused (the reason is above)."
+msgstr "Proton-Ordner fehlt: {n} Zuordnung(en) abgelehnt (Grund siehe oben)."
+
+msgid ""
+"The Proton folder of this mapping is in the Proton trash: restore it from "
+"there, or “♻ Reset mapping” recreates it from the files here."
+msgstr ""
+"Der Proton-Ordner dieser Zuordnung liegt im Proton-Papierkorb: Stellen Sie "
+"ihn von dort wieder her, oder „♻ Zuordnung zurücksetzen“ erstellt ihn aus "
+"den Dateien hier neu."
+
+#, python-brace-format
+msgid ""
+"The Proton folder of this mapping was moved: it is now {n}. Set the "
+"destination to {d} to go on backing up into it, or “♻ Reset mapping” "
+"recreates it where it was."
+msgstr ""
+"Der Proton-Ordner dieser Zuordnung wurde verschoben: Er liegt jetzt unter "
+"{n}. Stellen Sie das Ziel auf {d}, um weiter dorthin zu sichern, oder „♻ "
+"Zuordnung zurücksetzen“ erstellt ihn dort neu, wo er war."
+
+#, python-brace-format
+msgid ""
+"The Proton folder of this mapping was moved and renamed: it is now {n}. "
+"Rename it back to {f} on Proton, or “♻ Reset mapping” recreates it where it "
+"was."
+msgstr ""
+"Der Proton-Ordner dieser Zuordnung wurde verschoben und umbenannt: Er liegt "
+"jetzt unter {n}. Benennen Sie ihn in Proton wieder in {f} um, oder „♻ "
+"Zuordnung zurücksetzen“ erstellt ihn dort neu, wo er war."
+
+msgid ""
+"The Proton folder of this mapping was moved out of “My files”: move it back, "
+"or “♻ Reset mapping” recreates it where it was."
+msgstr ""
+"Der Proton-Ordner dieser Zuordnung wurde aus „Meine Dateien“ verschoben: "
+"Verschieben Sie ihn zurück, oder „♻ Zuordnung zurücksetzen“ erstellt ihn "
+"dort neu, wo er war."
+
+msgid ""
+"🔑 Events probe: not installed — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+"🔑 Ereignissonde: nicht installiert — die Proton-Ordner der Zuordnungen "
+"werden nicht geprüft"
+
+#, python-brace-format
+msgid ""
+"🔑 Events probe: connected to another account ({u}) — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+"🔑 Ereignissonde: mit einem anderen Konto verbunden ({u}) — die Proton-"
+"Ordner der Zuordnungen werden nicht geprüft"
+
+msgid ""
+"🔑 Events probe: not signed in — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+"🔑 Ereignissonde: nicht angemeldet — die Proton-Ordner der Zuordnungen "
+"werden nicht geprüft"
+
+msgid ""
+"🔑 Events probe: not answering (network or Proton) — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+"🔑 Ereignissonde: antwortet nicht (Netzwerk oder Proton) — die Proton-Ordner "
+"der Zuordnungen werden nicht geprüft"
+
+msgid ""
+"🔑 Events probe: too old, install the current one — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+"🔑 Ereignissonde: zu alt, installieren Sie die aktuelle — die Proton-Ordner "
+"der Zuordnungen werden nicht geprüft"
+
+msgid ""
+"🔑 Events probe: not working — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+"🔑 Ereignissonde: funktioniert nicht — die Proton-Ordner der Zuordnungen "
+"werden nicht geprüft"
+
+msgid ""
+"the events probe is too old to check the Proton folders of the one-way "
+"mappings; build it again (see experimental/events-probe/README.md)"
+msgstr ""
+"die Ereignissonde ist zu alt, um die Proton-Ordner der Einweg-Zuordnungen zu "
+"prüfen; erstellen Sie sie neu (siehe experimental/events-probe/README.md)"
+
+msgid ""
+"To recreate it where it was, from the files here: select the mapping in the "
+"editor and press “♻ Reset mapping”."
+msgstr ""
+"Um ihn dort, wo er war, aus den Dateien hier neu zu erstellen: Wählen Sie "
+"die Zuordnung im Editor und drücken Sie „♻ Zuordnung zurücksetzen“."
+
+#, python-brace-format
+msgid ""
+"the Proton folder of this mapping, {r}, is in the Proton trash (itself or a "
+"folder above it)."
+msgstr ""
+"der Proton-Ordner dieser Zuordnung, {r}, liegt im Proton-Papierkorb (er "
+"selbst oder ein Ordner darüber)."
+
+msgid ""
+"If it went there by mistake: restore it from the Proton trash, and the next "
+"pass carries on."
+msgstr ""
+"Wenn er versehentlich dort gelandet ist: Stellen Sie ihn aus dem Proton-"
+"Papierkorb wieder her, dann macht der nächste Durchlauf weiter."
+
+#, python-brace-format
+msgid ""
+"the Proton folder of this mapping was moved or renamed: it is now {n}, "
+"instead of {r}."
+msgstr ""
+"der Proton-Ordner dieser Zuordnung wurde verschoben oder umbenannt: Er liegt "
+"jetzt unter {n} statt unter {r}."
+
+#, python-brace-format
+msgid ""
+"To go on backing up into it: in the editor, set the destination of this "
+"mapping to {d}; what is already there is not sent again."
+msgstr ""
+"Um weiter dorthin zu sichern: Stellen Sie im Editor das Ziel dieser "
+"Zuordnung auf {d}; was dort schon liegt, wird nicht erneut gesendet."
+
+#, python-brace-format
+msgid ""
+"Its name on Proton is no longer the name of the folder here: to go on "
+"backing up into it, rename it back to {f} on Proton."
+msgstr ""
+"Sein Name in Proton ist nicht mehr der des Ordners hier: Um weiter dorthin "
+"zu sichern, benennen Sie ihn in Proton wieder in {f} um."
+
+#, python-brace-format
+msgid "the Proton folder of this mapping, {r}, was moved out of “My files”."
+msgstr ""
+"der Proton-Ordner dieser Zuordnung, {r}, wurde aus „Meine Dateien“ "
+"verschoben."
+
+#, python-brace-format
+msgid "To go on backing up into it: move it back to {r} on Proton."
+msgstr ""
+"Um weiter dorthin zu sichern: Verschieben Sie ihn in Proton zurück nach {r}."
+
+#, python-brace-format
+msgid "the Proton folder of this mapping, {r}, no longer exists."
+msgstr "der Proton-Ordner dieser Zuordnung, {r}, existiert nicht mehr."
+
+msgid "If the mapping is no longer wanted: remove it."
+msgstr "Wenn die Zuordnung nicht mehr gewünscht ist: Entfernen Sie sie."
+
+msgid "Nothing was changed, here or on Proton."
+msgstr "Es wurde nichts geändert, weder hier noch in Proton."
+
+#, python-brace-format
+msgid "{p}: {w}"
+msgstr "{p}: {w}"
+
+#, python-brace-format
+msgid ""
+"{s}: the original Proton folder {r} is gone and was replaced by a new folder "
+"with the same name; everything is compared again on this pass, and what is "
+"missing there is sent."
+msgstr ""
+"{s}: Der ursprüngliche Proton-Ordner {r} ist nicht mehr da und wurde durch "
+"einen neuen Ordner mit demselben Namen ersetzt; in diesem Durchlauf wird "
+"alles erneut verglichen, und was dort fehlt, wird gesendet."
+
+#, python-brace-format
+msgid ""
+"{s}: the original Proton folder {r} is gone and was replaced by a new folder "
+"with the same name; this mapping is compared again in full on the next "
+"scheduled or manual pass, or with “Prime the cache”."
+msgstr ""
+"{s}: Der ursprüngliche Proton-Ordner {r} ist nicht mehr da und wurde durch "
+"einen neuen Ordner mit demselben Namen ersetzt; diese Zuordnung wird beim "
+"nächsten geplanten oder manuellen Durchlauf oder mit „Cache initialisieren“ "
+"wieder vollständig verglichen."

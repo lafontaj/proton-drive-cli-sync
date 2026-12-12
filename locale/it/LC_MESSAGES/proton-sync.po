@@ -6190,3 +6190,206 @@ msgid "Allow this mapping to propagate deletions both ways"
 msgstr ""
 "Consenti a questa mappatura di propagare le eliminazioni in entrambe le "
 "direzioni"
+
+msgid "Destination check inactive: the events probe is not installed."
+msgstr ""
+"Verifica delle destinazioni inattiva: la sonda degli eventi non è installata."
+
+#, python-brace-format
+msgid ""
+"Destination check inactive for this pass: {r}. The one-way mappings run "
+"unchecked."
+msgstr ""
+"Verifica delle destinazioni inattiva per questo passaggio: {r}. Le mappature "
+"a senso unico vengono eseguite senza verifica."
+
+#, python-brace-format
+msgid "{s}: its Proton folder {r} is in place again."
+msgstr "{s}: la sua cartella Proton {r} è di nuovo al suo posto."
+
+msgid "Nothing was sent and nothing was recreated."
+msgstr "Non è stato inviato né ricreato nulla."
+
+#, python-brace-format
+msgid "Proton folder missing: {n} mapping(s) refused (the reason is above)."
+msgstr ""
+"Cartella Proton mancante: {n} mappatura/e rifiutata/e (il motivo è indicato "
+"sopra)."
+
+msgid ""
+"The Proton folder of this mapping is in the Proton trash: restore it from "
+"there, or “♻ Reset mapping” recreates it from the files here."
+msgstr ""
+"La cartella Proton di questa mappatura è nel cestino di Proton: "
+"ripristinatela da lì, oppure «♻ Reimposta mappatura» la ricrea a partire dai "
+"file qui."
+
+#, python-brace-format
+msgid ""
+"The Proton folder of this mapping was moved: it is now {n}. Set the "
+"destination to {d} to go on backing up into it, or “♻ Reset mapping” "
+"recreates it where it was."
+msgstr ""
+"La cartella Proton di questa mappatura è stata spostata: ora si trova in "
+"{n}. Impostate la destinazione su {d} per continuare a salvarvi, oppure «♻ "
+"Reimposta mappatura» la ricrea dov'era."
+
+#, python-brace-format
+msgid ""
+"The Proton folder of this mapping was moved and renamed: it is now {n}. "
+"Rename it back to {f} on Proton, or “♻ Reset mapping” recreates it where it "
+"was."
+msgstr ""
+"La cartella Proton di questa mappatura è stata spostata e rinominata: ora si "
+"trova in {n}. Rinominatela di nuovo {f} su Proton, oppure «♻ Reimposta "
+"mappatura» la ricrea dov'era."
+
+msgid ""
+"The Proton folder of this mapping was moved out of “My files”: move it back, "
+"or “♻ Reset mapping” recreates it where it was."
+msgstr ""
+"La cartella Proton di questa mappatura è stata spostata fuori da «I miei "
+"file»: rimettetela al suo posto, oppure «♻ Reimposta mappatura» la ricrea "
+"dov'era."
+
+msgid ""
+"🔑 Events probe: not installed — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+"🔑 Sonda degli eventi: non installata — le cartelle Proton delle mappature "
+"non vengono verificate"
+
+#, python-brace-format
+msgid ""
+"🔑 Events probe: connected to another account ({u}) — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+"🔑 Sonda degli eventi: connessa a un altro account ({u}) — le cartelle "
+"Proton delle mappature non vengono verificate"
+
+msgid ""
+"🔑 Events probe: not signed in — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+"🔑 Sonda degli eventi: non connessa — le cartelle Proton delle mappature non "
+"vengono verificate"
+
+msgid ""
+"🔑 Events probe: not answering (network or Proton) — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+"🔑 Sonda degli eventi: non risponde (rete o Proton) — le cartelle Proton "
+"delle mappature non vengono verificate"
+
+msgid ""
+"🔑 Events probe: too old, install the current one — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+"🔑 Sonda degli eventi: troppo vecchia, installa quella attuale — le cartelle "
+"Proton delle mappature non vengono verificate"
+
+msgid ""
+"🔑 Events probe: not working — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+"🔑 Sonda degli eventi: non funziona — le cartelle Proton delle mappature non "
+"vengono verificate"
+
+msgid ""
+"the events probe is too old to check the Proton folders of the one-way "
+"mappings; build it again (see experimental/events-probe/README.md)"
+msgstr ""
+"la sonda degli eventi è troppo vecchia per verificare le cartelle Proton "
+"delle mappature a senso unico; ricompilala (vedi experimental/events-probe/"
+"README.md)"
+
+msgid ""
+"To recreate it where it was, from the files here: select the mapping in the "
+"editor and press “♻ Reset mapping”."
+msgstr ""
+"Per ricrearla dov'era, a partire dai file qui: selezionate la mappatura "
+"nell'editor e premete «♻ Reimposta mappatura»."
+
+#, python-brace-format
+msgid ""
+"the Proton folder of this mapping, {r}, is in the Proton trash (itself or a "
+"folder above it)."
+msgstr ""
+"la cartella Proton di questa mappatura, {r}, è nel cestino di Proton (essa "
+"stessa o una cartella superiore)."
+
+msgid ""
+"If it went there by mistake: restore it from the Proton trash, and the next "
+"pass carries on."
+msgstr ""
+"Se ci è finita per errore: ripristinatela dal cestino di Proton e il "
+"passaggio successivo riprende."
+
+#, python-brace-format
+msgid ""
+"the Proton folder of this mapping was moved or renamed: it is now {n}, "
+"instead of {r}."
+msgstr ""
+"la cartella Proton di questa mappatura è stata spostata o rinominata: ora si "
+"trova in {n}, invece che in {r}."
+
+#, python-brace-format
+msgid ""
+"To go on backing up into it: in the editor, set the destination of this "
+"mapping to {d}; what is already there is not sent again."
+msgstr ""
+"Per continuare a salvarvi: nell'editor, impostate la destinazione di questa "
+"mappatura su {d}; ciò che vi si trova già non viene inviato di nuovo."
+
+#, python-brace-format
+msgid ""
+"Its name on Proton is no longer the name of the folder here: to go on "
+"backing up into it, rename it back to {f} on Proton."
+msgstr ""
+"Il suo nome su Proton non è più quello della cartella qui: per continuare a "
+"salvarvi, rinominatela di nuovo {f} su Proton."
+
+#, python-brace-format
+msgid "the Proton folder of this mapping, {r}, was moved out of “My files”."
+msgstr ""
+"la cartella Proton di questa mappatura, {r}, è stata spostata fuori da «I "
+"miei file»."
+
+#, python-brace-format
+msgid "To go on backing up into it: move it back to {r} on Proton."
+msgstr "Per continuare a salvarvi: rimettetela in {r} su Proton."
+
+#, python-brace-format
+msgid "the Proton folder of this mapping, {r}, no longer exists."
+msgstr "la cartella Proton di questa mappatura, {r}, non esiste più."
+
+msgid "If the mapping is no longer wanted: remove it."
+msgstr "Se la mappatura non è più voluta: rimuovetela."
+
+msgid "Nothing was changed, here or on Proton."
+msgstr "Non è stato modificato nulla, né qui né su Proton."
+
+#, python-brace-format
+msgid "{p}: {w}"
+msgstr "{p}: {w}"
+
+#, python-brace-format
+msgid ""
+"{s}: the original Proton folder {r} is gone and was replaced by a new folder "
+"with the same name; everything is compared again on this pass, and what is "
+"missing there is sent."
+msgstr ""
+"{s}: la cartella Proton originale {r} non c'è più ed è stata sostituita da "
+"una nuova cartella con lo stesso nome; in questo passaggio tutto viene "
+"confrontato di nuovo e ciò che vi manca viene inviato."
+
+#, python-brace-format
+msgid ""
+"{s}: the original Proton folder {r} is gone and was replaced by a new folder "
+"with the same name; this mapping is compared again in full on the next "
+"scheduled or manual pass, or with “Prime the cache”."
+msgstr ""
+"{s}: la cartella Proton originale {r} non c'è più ed è stata sostituita da "
+"una nuova cartella con lo stesso nome; questa mappatura verrà confrontata di "
+"nuovo per intero al prossimo passaggio pianificato o manuale, oppure con "
+"«Inizializza cache»."

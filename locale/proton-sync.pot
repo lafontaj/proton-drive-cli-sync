@@ -4910,3 +4910,153 @@ msgstr ""
 
 msgid "Allow this mapping to propagate deletions both ways"
 msgstr ""
+
+msgid "Destination check inactive: the events probe is not installed."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Destination check inactive for this pass: {r}. The one-way mappings run "
+"unchecked."
+msgstr ""
+
+#, python-brace-format
+msgid "{s}: its Proton folder {r} is in place again."
+msgstr ""
+
+msgid "Nothing was sent and nothing was recreated."
+msgstr ""
+
+#, python-brace-format
+msgid "Proton folder missing: {n} mapping(s) refused (the reason is above)."
+msgstr ""
+
+msgid ""
+"The Proton folder of this mapping is in the Proton trash: restore it from "
+"there, or “♻ Reset mapping” recreates it from the files here."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The Proton folder of this mapping was moved: it is now {n}. Set the "
+"destination to {d} to go on backing up into it, or “♻ Reset mapping” "
+"recreates it where it was."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The Proton folder of this mapping was moved and renamed: it is now {n}. "
+"Rename it back to {f} on Proton, or “♻ Reset mapping” recreates it where it "
+"was."
+msgstr ""
+
+msgid ""
+"The Proton folder of this mapping was moved out of “My files”: move it back, "
+"or “♻ Reset mapping” recreates it where it was."
+msgstr ""
+
+msgid ""
+"🔑 Events probe: not installed — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"🔑 Events probe: connected to another account ({u}) — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+
+msgid ""
+"🔑 Events probe: not signed in — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+
+msgid ""
+"🔑 Events probe: not answering (network or Proton) — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+
+msgid ""
+"🔑 Events probe: too old, install the current one — the Proton folders of "
+"the mappings are not checked"
+msgstr ""
+
+msgid ""
+"🔑 Events probe: not working — the Proton folders of the mappings are not "
+"checked"
+msgstr ""
+
+msgid ""
+"the events probe is too old to check the Proton folders of the one-way "
+"mappings; build it again (see experimental/events-probe/README.md)"
+msgstr ""
+
+msgid ""
+"To recreate it where it was, from the files here: select the mapping in the "
+"editor and press “♻ Reset mapping”."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"the Proton folder of this mapping, {r}, is in the Proton trash (itself or a "
+"folder above it)."
+msgstr ""
+
+msgid ""
+"If it went there by mistake: restore it from the Proton trash, and the next "
+"pass carries on."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"the Proton folder of this mapping was moved or renamed: it is now {n}, "
+"instead of {r}."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"To go on backing up into it: in the editor, set the destination of this "
+"mapping to {d}; what is already there is not sent again."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Its name on Proton is no longer the name of the folder here: to go on "
+"backing up into it, rename it back to {f} on Proton."
+msgstr ""
+
+#, python-brace-format
+msgid "the Proton folder of this mapping, {r}, was moved out of “My files”."
+msgstr ""
+
+#, python-brace-format
+msgid "To go on backing up into it: move it back to {r} on Proton."
+msgstr ""
+
+#, python-brace-format
+msgid "the Proton folder of this mapping, {r}, no longer exists."
+msgstr ""
+
+msgid "If the mapping is no longer wanted: remove it."
+msgstr ""
+
+msgid "Nothing was changed, here or on Proton."
+msgstr ""
+
+#, python-brace-format
+msgid "{p}: {w}"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{s}: the original Proton folder {r} is gone and was replaced by a new folder "
+"with the same name; everything is compared again on this pass, and what is "
+"missing there is sent."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{s}: the original Proton folder {r} is gone and was replaced by a new folder "
+"with the same name; this mapping is compared again in full on the next "
+"scheduled or manual pass, or with “Prime the cache”."
+msgstr ""
