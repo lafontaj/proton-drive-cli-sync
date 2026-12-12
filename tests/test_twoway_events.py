@@ -231,6 +231,8 @@ def test_a_missing_proton_folder_with_history_is_refused_and_noted(
     assert "⏸ Two-way sync paused for" not in result.stdout
     assert "[folder-missing]" in result.stdout
     assert "♻ Reset mapping" in result.stdout
+    assert '"destinations_missing": 1' in result.stdout
+    assert '"deletions_refused": 0' in result.stdout
     assert (src / "Docs" / "sub" / "b.txt").exists()
     import syncdb
     import twoway
@@ -527,26 +529,82 @@ def test_a_full_check_with_a_failing_probe_still_lists_everything(
     assert REMOTE + "/Docs/other" in _listed(fake_drive, start)
 
 
-def test_the_watched_folder_trashed_gives_a_full_listing_and_loses_nothing(
+def test_the_watched_folder_trashed_is_refused_and_loses_nothing(
         fake_drive, local_tree, write_mappings, engine, probe):
+    """The probe finds the mapping's own folder in the trash: the mapping is
+    refused and noted for a reset (♻), with the ways out on the line, on this
+    pass and the next; it is never reconciled against an empty Proton side."""
     src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
     fake_drive._update(lambda s: remote_state.trash_tree(s, REMOTE + "/Docs"))
+    for _run in range(2):
+        start = len(fake_drive.calls())
+        result = _events(engine, cfg)
+        assert "[folder-missing]" in result.stdout, result.stdout
+        assert "is in the Proton trash" in result.stdout
+        assert "Nothing was changed, here or on Proton." in result.stdout
+        assert "\u23f8 Two-way sync paused" not in result.stdout
+        # Counted as for a one-way mapping: one finding, one name.
+        assert '"destinations_missing": 1' in result.stdout
+        assert '"deletions_refused": 0' in result.stdout
+        assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
+        assert (src / "Docs" / "sub" / "b.txt").exists()
+        assert _verbs(fake_drive, start, "trash") == []
+        assert _verbs(fake_drive, start, "upload") == []
+    import syncdb
+    import twoway
+    path = syncdb.database_path(os.path.basename(str(cfg)), data_dir=str(
+        engine.isolated_home / ".proton-drive-sync"))
+    with syncdb.SyncDB(path) as db:
+        assert db.get_meta(twoway.needs_reset_key(str(src / "Docs"))) == "1"
+
+
+def test_a_parent_of_the_watched_folder_trashed_is_refused(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    """No event touches the watched folder when a parent goes to the trash:
+    the probe checks its place on every run all the same."""
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    fake_drive._update(lambda s: remote_state.trash_tree(s, REMOTE))
     start = len(fake_drive.calls())
     result = _events(engine, cfg)
-    # The probe reports it lost, or cannot read it at all: either way the
-    # mapping is not reconciled against an empty Proton side.
-    assert ("State reset" in result.stdout or "was lost" in result.stdout
-            or "\u23f8 Two-way sync paused" in result.stdout), result.stdout
-    assert (src / "Docs" / "a.txt").read_bytes() == b"AAAA"
-    assert (src / "Docs" / "sub" / "b.txt").exists()
-    assert _verbs(fake_drive, start, "trash") == []
-    # The next run: the probe cannot use a trashed folder, so the mapping is
-    # paused and nothing is listed or lost.
-    start = len(fake_drive.calls())
-    again = _events(engine, cfg)
+    assert "[folder-missing]" in result.stdout, result.stdout
+    assert "(itself or a folder above it)" in result.stdout
+    assert _transfers(fake_drive, start) == []
     assert (src / "Docs" / "a.txt").exists()
-    assert _verbs(fake_drive, start, "trash") == []
-    assert "⏸ Two-way sync paused" in again.stdout
+
+
+def test_restored_from_the_trash_the_reset_note_goes(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    fake_drive._update(lambda s: remote_state.trash_tree(s, REMOTE))
+    assert "[folder-missing]" in _events(engine, cfg).stdout
+
+    def untrash(state):
+        for path, node in state["nodes"].items():
+            if path == REMOTE or path.startswith(REMOTE + "/"):
+                node["trashed"] = False
+    fake_drive._update(untrash)
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout
+    import syncdb
+    import twoway
+    path = syncdb.database_path(os.path.basename(str(cfg)), data_dir=str(
+        engine.isolated_home / ".proton-drive-sync"))
+    with syncdb.SyncDB(path) as db:
+        assert db.get_meta(twoway.needs_reset_key(str(src / "Docs"))) is None
+
+
+def test_a_renamed_parent_names_the_new_place(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    fake_drive._update(lambda s: remote_state.relocate(
+        s, REMOTE, "/my-files/Renamed"))
+    start = len(fake_drive.calls())
+    result = _events(engine, cfg)
+    assert "it is now /my-files/Renamed/Docs" in result.stdout, result.stdout
+    assert "set the destination of this mapping to /my-files/Renamed" \
+        in result.stdout
+    assert _transfers(fake_drive, start) == []
+    assert (src / "Docs" / "a.txt").exists()
 
 
 def test_a_failed_acknowledge_leaves_the_rescan_flag_and_the_next_pass_lists_all(

@@ -140,10 +140,12 @@ def test_one_folder_gone_on_proton_does_not_stop_the_others(
     fake_drive._update(lambda s: remote_state.trash_tree(s, REMOTE + "/Two"))
     fake_drive.seed_file(REMOTE + "/One/new.txt", b"NEW")
     result = _events(engine, cfg)
-    assert result.returncode == 0, result.stdout + result.stderr
+    # Two is refused (its folder is in the trash), One is synced.
+    assert result.returncode == 5, result.stdout + result.stderr
     assert (src / "One" / "new.txt").read_bytes() == b"NEW"
     assert (src / "Two" / "two.txt").exists()
-    assert "⏸ Two-way sync paused for " + str(src / "Two") in result.stdout
+    assert "[folder-missing] " + str(src / "Two") in result.stdout
+    assert "⏸ Two-way sync paused" not in result.stdout
 
 
 def test_too_many_folders_for_one_run_pause_them_and_say_why(

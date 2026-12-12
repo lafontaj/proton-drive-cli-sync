@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
 import os
 import posixpath
@@ -1097,11 +1097,14 @@ def _report_folder_gone(local_dir, remote_folder, ctx):
             "If the mapping is no longer wanted: remove it.").format(p=local_dir))
         if not ctx.dry_run:
             ctx.db.set_meta(needs_reset_key(local_dir), "1")
+        # The same count as a one-way mapping whose Proton folder is gone:
+        # one finding, one name in the summary, whatever the mode.
+        _ps._RUN.add("destinations_missing")
     else:
         print("  ⚠  [folder-missing] " + _(
             "{p}: this folder no longer exists on Proton. "
             "To be safe, nothing was changed in it here.").format(p=local_dir))
-    _ps._RUN.add("deletions_refused")
+        _ps._RUN.add("deletions_refused")
     _mark_remote_missing(local_dir, remote_folder, ctx)
 
 

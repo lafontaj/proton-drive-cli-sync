@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.29.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.30.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -135,6 +135,7 @@ class RunStats:
         "move_failed",
         "deletions_refused",
         "sources_missing",
+        "destinations_missing",
         "mappings_total",
         "mappings_complete",
         "twoway_paused",
@@ -151,6 +152,7 @@ class RunStats:
         "move_failed",
         "deletions_refused",
         "sources_missing",
+        "destinations_missing",
     )
 
     def __init__(self):
@@ -573,6 +575,8 @@ class Cache:
                 removed += 1
         if self.clear_sha1_verified(base):
             self.dirty = True
+        if self.clear_dest_missing(base):
+            self.dirty = True
         if removed or self.dirty:
             self.dirty = True
             self.save()
@@ -629,6 +633,53 @@ class Cache:
         if isinstance(v, dict) and key in v:
             del v[key]
             return True
+        return False
+
+    # ── Destination disparue (♻) d'un mapping à sens unique ──────────────
+    # Rangée dans __meta__ comme la vérification SHA1. La marque retient le
+    # dossier Proton concerné et ne vaut que pour lui : changer la destination
+    # du mapping la rend caduque d'elle-même, et purge_subtree() (♻
+    # Réinitialiser) l'efface. Le moteur seul l'écrit ; l'éditeur la lit.
+
+    def dest_missing(self, source, remote_folder):
+        """La marque du mapping (dict : remote, missing, now_at) si elle vise
+        `remote_folder`, sinon None."""
+        v = self._meta().get("dest_missing")
+        entry = v.get(os.path.normpath(source)) if isinstance(v, dict) else None
+        if isinstance(entry, dict) and entry.get("remote") == remote_folder:
+            return dict(entry)
+        return None
+
+    def set_dest_missing(self, source, remote_folder, missing, now_at=None):
+        m = self._meta(create=True)
+        v = m.get("dest_missing")
+        if not isinstance(v, dict):
+            v = {}
+            m["dest_missing"] = v
+        entry = {"remote": remote_folder, "missing": missing}
+        if now_at:
+            entry["now_at"] = now_at
+        key = os.path.normpath(source)
+        if v.get(key) != entry:
+            v[key] = entry
+            self.dirty = True
+
+    def clear_dest_missing(self, source):
+        """Retire la marque d'un mapping. True si quelque chose a changé."""
+        v = self._meta().get("dest_missing")
+        key = os.path.normpath(source)
+        if isinstance(v, dict) and key in v:
+            del v[key]
+            return True
+        return False
+
+    def knew_destination(self, source, remote_folder):
+        """True si la racine du mapping est au cache pour CE dossier Proton :
+        un passage l'y a déjà synchronisée, il existait donc."""
+        for key in (source, os.path.normpath(source)):
+            sig, _dsync = self._entry(self.data.get(key))
+            if isinstance(sig, dict) and sig.get("remote_folder") == remote_folder:
+                return True
         return False
 
     def has_entries_under(self, local_dir):
@@ -2790,6 +2841,116 @@ def _hold_cross_file_conflicts(config_path, mappings, held, sync_mappings=(),
     return True
 
 
+def _check_destinations(mappings, cache, config_path, dry_run=False,
+                        verbose=False, use_probe=True):
+    """Vérifie, avant d'envoyer quoi que ce soit, que le dossier Proton de
+    chaque mapping DOSSIER à sens unique est toujours en place : présent, hors
+    de la corbeille, à son chemin. Le cache saute les dossiers inchangés sans
+    appeler le CLI : sans cette vérification, une destination supprimée ou
+    déplacée sur Proton passait inaperçue, et le premier dossier hors cache
+    l'aurait recréée en silence à l'ancien endroit.
+
+    C'est la sonde d'événements qui vérifie (``--check-only`` : un appel pour
+    tous, sans rien lire du contenu). Sans sonde utilisable, les mappings
+    passent comme avant, non vérifiés — sauf ceux déjà marqués ♻, qui restent
+    refusés tant que la marque tient. ``use_probe`` False : la marque seule
+    (passage du temps réel sur un sous-dossier : c'est la relève de 30 s,
+    --twoway-poll, qui interroge la sonde et tient la marque à jour).
+
+    Renvoie {source normalisée: ligne à afficher} pour les mappings refusés ;
+    la ligne s'affiche sous l'en-tête du mapping."""
+    folders = [m for m in mappings
+               if isinstance(m, dict) and m.get("type") == "folder"
+               and m.get("source") and m.get("dest_parent")]
+    if not folders:
+        return {}
+    try:
+        import twoway_events
+    except Exception:       # module absent : comme avant, sans vérification
+        return {}
+    results, reason = {}, None
+    if use_probe:
+        results, reason = twoway_events.check_destinations(folders, config_path)
+        if reason == twoway_events.NOT_INSTALLED:
+            if verbose:
+                print("   ℹ " + _("Destination check inactive: the events probe "
+                                  "is not installed."))
+        elif reason:
+            print("   ⚠  " + _("Destination check inactive for this pass: {r}. "
+                               "The one-way mappings run unchecked.").format(
+                                   r=reason))
+    return _apply_destination_checks(folders, results, cache, dry_run=dry_run)
+
+
+def _apply_destination_checks(folders, results, cache, dry_run=False,
+                              quiet=False):
+    """Tire les conséquences de la vérification de la sonde pour les mappings
+    dossier ``folders`` : marque ♻ posée, levée, destination remplacée.
+    Renvoie {source normalisée: ligne} des mappings refusés.
+
+    ``quiet`` (relève du temps réel, toutes les 30 s) : une ligne n'est
+    affichée que lorsque quelque chose change — marque nouvelle ou différente,
+    dossier revenu, dossier remplacé — pour qu'une relève calme ne laisse
+    aucune trace et qu'un même constat ne se répète pas."""
+    import twoway_events
+    refused = {}
+    for m in folders:
+        src = m["source"]
+        key = os.path.normpath(src)
+        remote = (m["dest_parent"].rstrip("/") + "/"
+                  + os.path.basename(src.rstrip("/")))
+        marked = cache.dest_missing(src, remote)
+        res = results.get(key)
+        if res is not None and res.ok:
+            # Toute marque de ce mapping tombe, même celle d'une ancienne
+            # destination (caduque depuis que la destination a changé).
+            if not dry_run and cache.clear_dest_missing(src):
+                cache.dirty = True
+            if marked and not dry_run:
+                print("  ℹ  [destination-back] " + _(
+                    "{s}: its Proton folder {r} is in place again.").format(
+                        s=src, r=remote))
+            if res.replaced and not dry_run and cache.has_entries_under(src):
+                cache.purge_subtree(src)
+                if quiet:
+                    # La relève ne fait pas de passage : le mapping repasse
+                    # en ⏳ et attend une comparaison complète.
+                    print("  ℹ  [destination-replaced] " + _(
+                        "{s}: the original Proton folder {r} is gone and was "
+                        "replaced by a new folder with the same name; this "
+                        "mapping is compared again in full on the next "
+                        "scheduled or manual pass, or with “Prime the "
+                        "cache”.").format(s=src, r=remote))
+                else:
+                    print("  ℹ  [destination-replaced] " + _(
+                        "{s}: the original Proton folder {r} is gone and was "
+                        "replaced by a new folder with the same name; "
+                        "everything is compared again on this pass, and what "
+                        "is missing there is sent.").format(s=src, r=remote))
+            continue
+        if res is not None and res.missing:
+            if (res.missing == "gone" and not marked
+                    and not cache.knew_destination(src, remote)):
+                continue    # mapping neuf : ce passage crée son dossier
+            missing, now_at = res.missing, res.now_at
+        elif marked:
+            missing, now_at = marked.get("missing"), marked.get("now_at")
+        else:
+            continue
+        refused[key] = "  ⚠  [destination-missing] " + twoway_events.describe_missing(
+            src, remote, missing, now_at,
+            _("Nothing was sent and nothing was recreated."))
+        if quiet:
+            if not marked or (marked.get("missing"), marked.get("now_at")) != (
+                    missing, now_at):
+                print(refused[key])
+        if not dry_run:
+            cache.set_dest_missing(src, remote, missing, now_at)
+    if not dry_run:
+        cache.save()
+    return refused
+
+
 def _print_arrival_holds(scope, held, delete):
     """Une ligne par mapping de la portée du passage dont les suppressions
     auraient été propagées et sont retenues."""
@@ -3737,6 +3898,10 @@ def _summary_line():
              "trash failed {trash_failed}, deletions refused {deletions_refused}, "
              "sources missing {sources_missing}, "
              "mappings {mappings_complete}/{mappings_total}.").format(**_RUN.to_dict())
+    gone = _RUN.to_dict().get("destinations_missing", 0)
+    if gone:
+        line += " " + _("Proton folder missing: {n} mapping(s) refused (the "
+                        "reason is above).").format(n=gone)
     paused = _RUN.to_dict().get("twoway_paused", 0)
     if paused:
         # The reason is on the pause line of each mapping: the probe may have
@@ -4165,9 +4330,21 @@ def main():
     # faite et sans parcours du côté local (les veilleurs s'en chargent).
     if args.twoway_poll:
         import twoway_events
-        _poll_sources, _poll_pause = twoway_events.poll(
-            args.config, load_sync_mappings(args.config),
-            load_config(args.config)[0])
+        _poll_uploads = load_config(args.config)[0]
+        _poll_sources, _poll_pause, _poll_checks = twoway_events.poll(
+            args.config, load_sync_mappings(args.config), _poll_uploads)
+        if _poll_checks:
+            # Les dossiers Proton des mappings à sens unique, vérifiés dans la
+            # même lecture : la marque ♻ suit, et les passages du temps réel
+            # (--subpath) la respectent. Sous le verrou du moteur, comme tout
+            # passage : le cache n'a qu'un écrivain à la fois.
+            _pc = Cache(os.path.join(CACHE_DIR, os.path.basename(
+                args.config).replace(".json", "") + ".cache"))
+            _apply_destination_checks(
+                [m for m in _poll_uploads if isinstance(m, dict)
+                 and m.get("type") == "folder" and m.get("source")
+                 and m.get("dest_parent")],
+                _poll_checks, _pc, dry_run=args.dry_run, quiet=True)
         if _poll_pause:
             print("  \u23f8 " + _("Two-way sync paused: {r}").format(r=_poll_pause))
             sys.exit(6)
@@ -4489,6 +4666,18 @@ def main():
 
         print(_("== REAL-TIME sync — subpath of a mapping — {m} ==").format(m=mode))
         print(_("   Mapping: {s}  =>  {d}").format(s=target["source"], d=target["dest_parent"]))
+        # Destination marquée ♻ : rien n'est envoyé (sinon l'envoi recréerait
+        # le dossier à l'ancien endroit). La marque seule : la sonde n'est pas
+        # lancée pour chaque dossier mûr ; les passages complets la consultent.
+        _gone = _check_destinations([target], cache, args.config,
+                                    dry_run=args.dry_run, verbose=args.verbose,
+                                    use_probe=False)
+        if _gone:
+            for _line in _gone.values():
+                print(_line)
+            _RUN.add("destinations_missing", len(_gone))
+            _RUN.mappings_total = 1
+            _finish_pass(5, "subpath", args.dry_run, completed=True)
         if args.delete:
             print(_("   ⚠  Deletion propagation requested (--delete)"))
         _print_arrival_holds([target], arrival_held, args.delete)
@@ -4584,6 +4773,14 @@ def main():
     _take_unreadable()   # repart d'une ardoise propre pour le 1er mapping
     _RUN.mappings_total = len(mappings)
 
+    # Destinations des mappings à sens unique : en place ? Une seule question à
+    # la sonde pour tous, avant le premier envoi. Pas pour une réinitialisation,
+    # qui recrée justement la destination des mappings visés.
+    _gone = {}
+    if not args.reset_source:
+        _gone = _check_destinations(mappings, cache, args.config,
+                                    dry_run=args.dry_run, verbose=args.verbose)
+
     # Reprise, une seule fois par cache, des vérifications SHA1 attestées par
     # les journaux de l'interface (voir import_sha1_from_logs). Seulement dans
     # un vrai passage complet : jamais en essai à blanc, ni en temps réel
@@ -4618,6 +4815,11 @@ def main():
         if not os.path.exists(m["source"]):
             print(_("  ❌ Source not found, skipped: {s}").format(s=m["source"]))
             _RUN.add("sources_missing")
+            continue
+        if os.path.normpath(m["source"]) in _gone:
+            print(_gone[os.path.normpath(m["source"])])
+            _RUN.add("destinations_missing")
+            health.append((m["source"], False, []))
             continue
         # Exclusions effectives pour ce mapping = globales + propres au mapping.
         eff_ex = mapping_exclusions(m, global_ex)
@@ -4688,6 +4890,17 @@ def main():
             for _s, _c, unreadable in health:
                 for chemin in unreadable:
                     print("   • " + chemin)
+
+    if args.reset_source and not args.dry_run and mappings:
+        # Le dossier Proton d'un mapping réinitialisé vient d'être recréé :
+        # la sonde retient son nouvel identifiant tout de suite. Sinon, au
+        # passage suivant, elle le prendrait pour « un autre dossier qu'avant »
+        # et ferait tout comparer de nouveau pour rien. Rien n'est affiché.
+        try:
+            import twoway_events
+            twoway_events.check_destinations(mappings, args.config)
+        except Exception:
+            pass
 
     exit_code = 5 if _RUN.has_failures() else 0
     if (exit_code == 0 and (args.twoway_poll or args.twoway_local)

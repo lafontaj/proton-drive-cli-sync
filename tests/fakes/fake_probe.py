@@ -4,6 +4,7 @@ experimental/events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
 
     fake_probe.py events changes [-k] [-e] [-j] <folder>
     fake_probe.py events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
+    fake_probe.py events changes -s [-k] [-j] [--check-only <folder> ...] [<folder> ...]
     fake_probe.py auth status -j
 
 It accepts exactly the options the real probe accepts (-s/--shared, -k/--keep,
@@ -19,8 +20,14 @@ $PROTON_SYNC_EVENTS_DIR/shared/folders/, one JSON object
 {"shared": true, "folders": [...], "forgotten": []} with one entry per folder
 in the order given. A folder without a record is taken over from a state left
 in shared/legacy/ (any file whose folderPath matches), else listed: one per
-run, the others answer "pending". A folder not found or in the trash answers
-"error" and loses its record; the others are read.
+run, the others answer "pending". Like the real probe, a folder is found again
+by the uid it had and its place checked: not found answers "error" with
+"missing": "gone" and loses its record; in the trash, "trashed"; elsewhere,
+"moved" with "nowAt" (its path now, under /my-files) — those two keep their
+record. A folder now at the path (another one) is taken instead. The others
+are read. --check-only folders get the same check and nothing else: no record,
+no listing, only their uid kept (shared/checked.json); "checkOnly": true, and
+"replaced": true when another folder than last time is at the path.
 
 `auth status -j` answers like the real probe: exit 0 and
 {"signedIn": true, "primaryEmail": ..., "emails": [...]} for the account of the
@@ -38,6 +45,7 @@ Test controls, all in the environment:
                       runs without --keep only, without a suffix to every run
   FAKE_PROBE_NOTE     text added to the notes of every run (to model a probe note)
   FAKE_PROBE_NO_SHARED  set: behave like a probe older than -s (rejects it)
+  FAKE_PROBE_NO_CHECK   set: behave like a probe older than --check-only
   FAKE_PROBE_SCRIPT   JSON file {"<run number>" or "ack": [{"op": "write", "path": "/my-files/x",
                       "text": "..."}, {"op": "trash", "path": ...},
                       {"op": "move", "from": ..., "to": ...}]} applied to the
@@ -45,7 +53,7 @@ Test controls, all in the environment:
                       arrives between two runs
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 import base64
 import hashlib
@@ -260,10 +268,17 @@ def main(argv):
     rest = argv[2:]
     flags = {}
     paths = []
+    checks = []
     after_dashes = False
-    for token in rest:
+    tokens = iter(rest)
+    for token in tokens:
         if after_dashes or not token.startswith("-") or token == "-":
             paths.append(token)
+        elif token == "--check-only" and not os.environ.get("FAKE_PROBE_NO_CHECK"):
+            value = next(tokens, None)
+            if value is None:
+                _fail("Option '--check-only <value>' argument missing")
+            checks.append(value)
         elif token == "--":
             after_dashes = True
         elif token in ("-h", "--help"):
@@ -273,12 +288,17 @@ def main(argv):
                 KNOWN_OPTIONS[token] == "shared"
                 and os.environ.get("FAKE_PROBE_NO_SHARED")):
             flags[KNOWN_OPTIONS[token]] = True
+        elif token.startswith("--"):
+            _fail("Unknown option '%s'. To specify a positional argument "
+                  "starting with a '-', place it at the end of the command "
+                  "after '--'" % token)
         else:
             _fail(_unknown_option_text(token))
-    if not paths or (len(paths) > 1 and os.environ.get("FAKE_PROBE_NO_SHARED")):
+    if (not paths and not checks) or (
+            len(paths) > 1 and os.environ.get("FAKE_PROBE_NO_SHARED")):
         _fail("Expected 1 arguments, got %d" % len(paths))
-    shared = flags.get("shared") or len(paths) > 1
-    folder = remote_state.normalize(paths[0])
+    shared = flags.get("shared") or len(paths) > 1 or bool(checks)
+    folder = remote_state.normalize((paths or checks)[0])
     data_dir = os.environ.get("PROTON_SYNC_EVENTS_DIR")
     if not data_dir:
         _fail("fake: PROTON_SYNC_EVENTS_DIR is unset")
@@ -308,7 +328,8 @@ def main(argv):
     remote_state.assign_uids(state)
     if shared:
         return _shared(flags, [remote_state.normalize(p) for p in paths],
-                       state, data_dir, fault)
+                       state, data_dir, fault,
+                       [remote_state.normalize(p) for p in checks])
     node = state["nodes"].get(folder)
     state_path = os.path.join(data_dir, "changes-state.json")
     if not isinstance(node, dict) or node.get("type") != "folder":
@@ -372,33 +393,72 @@ def _legacy(data_dir, folder):
     return None, None
 
 
-def _shared(flags, folders, state, data_dir, fault):
+def _place(state, folder, known_uid):
+    """(uid, None) for the folder watched under ``folder``, or (None, error
+    entry fields) when it is not in place; same rules as the real probe."""
+    problem = None
+    if known_uid:
+        for path, node in state["nodes"].items():
+            if node.get("uid") == known_uid and node.get("type") == "folder":
+                if node.get("trashed"):
+                    problem = {"error": "%s is in the trash (itself or a parent "
+                               "folder)" % folder, "missing": "trashed"}
+                elif path != folder:
+                    problem = {"error": "%s was moved to %s" % (folder, path),
+                               "missing": "moved"}
+                    if path.startswith("/my-files/"):
+                        problem["nowAt"] = path
+                    else:
+                        problem["error"] = "%s was moved out of My files" % folder
+                else:
+                    return known_uid, None
+                break
+    node = state["nodes"].get(folder)
+    if isinstance(node, dict) and node.get("type") == "folder" \
+            and not node.get("trashed"):
+        return node.get("uid"), None
+    if problem:
+        return None, problem
+    if isinstance(node, dict) and node.get("type") == "folder":
+        return None, {"error": "%s is in the trash (itself or a parent folder)"
+                      % folder, "missing": "trashed"}
+    return None, {"error": "Node not found: %s" % folder.rsplit("/", 1)[-1],
+                  "missing": "gone"}
+
+
+def _shared(flags, folders, state, data_dir, fault, checks=()):
     keep = flags.get("keep")
     turns = 1
     out = []
     for folder in dict.fromkeys(folders):
         record_path = _shared_file(data_dir, "folders", folder)
         os.makedirs(os.path.dirname(record_path), exist_ok=True)
-        node = state["nodes"].get(folder)
         entry = {"folder": folder, "initialized": False, "pending": False,
                  "eventsRead": 0, "changes": [], "notes": [],
-                 "bookmarkAdvanced": False, "caughtUp": False}
-        if not isinstance(node, dict) or node.get("type") != "folder":
-            entry["error"] = "%s was not found" % folder
-        elif node.get("trashed"):
-            entry["error"] = "%s is in the trash" % folder
-        if "error" in entry:
-            if os.path.exists(record_path):
-                os.remove(record_path)
-            out.append(entry)
-            continue
-        cur = _snapshot(state, folder)
+                 "bookmarkAdvanced": False, "caughtUp": False,
+                 "checkOnly": False, "replaced": False}
         saved = None
         try:
             with open(record_path, "r", encoding="utf-8") as handle:
                 saved = json.load(handle)
         except (OSError, ValueError):
             saved = None
+        known = (saved or {}).get("folderUid")
+        known = known if isinstance(known, str) and known.startswith("uid-") else None
+        uid, problem = _place(state, folder, known)
+        if problem:
+            entry.update(problem)
+            if problem["missing"] == "gone" and os.path.exists(record_path):
+                os.remove(record_path)
+            out.append(entry)
+            continue
+        if known and uid != known:
+            entry["notes"].append(
+                "The watched folder changed (another folder is now at %s)."
+                % folder)
+            os.remove(record_path)
+            saved = None
+        cur = _snapshot(state, folder)
         legacy_path = None
         if saved is None:
             legacy_path, saved = _legacy(data_dir, folder)
@@ -416,18 +476,46 @@ def _shared(flags, folders, state, data_dir, fault):
             entry["initialized"] = True
             entry["notes"].append("Starting point set: %d item(s) known in %s."
                                   % (len(cur), folder))
-            _save(record_path, folder, cur)
+            _save(record_path, folder, cur, uid)
             entry["bookmarkAdvanced"] = True
             out.append(entry)
             continue
         entry["changes"] = _diff(saved["entries"], cur, state, folder)
         entry["eventsRead"] = len(entry["changes"])
         if not keep:
-            _save(record_path, folder, cur)
+            _save(record_path, folder, cur, uid)
             entry["bookmarkAdvanced"] = True
             if legacy_path:
                 os.remove(legacy_path)
         out.append(entry)
+    checked_path = os.path.join(data_dir, "shared", "checked.json")
+    try:
+        with open(checked_path, "r", encoding="utf-8") as handle:
+            checked = json.load(handle)
+    except (OSError, ValueError):
+        checked = {}
+    for folder in dict.fromkeys(checks):
+        if folder in folders:
+            continue
+        key = hashlib.sha1(folder.encode("utf-8")).hexdigest()
+        known = (checked.get(key) or {}).get("uid")
+        entry = {"folder": folder, "initialized": False, "pending": False,
+                 "eventsRead": 0, "changes": [], "notes": [],
+                 "bookmarkAdvanced": False, "caughtUp": False,
+                 "checkOnly": True, "replaced": False}
+        uid, problem = _place(state, folder, known)
+        if problem:
+            entry.update(problem)
+            if problem["missing"] == "gone":
+                checked.pop(key, None)
+        else:
+            entry["replaced"] = bool(known) and uid != known
+            checked[key] = {"uid": uid, "seen": time.time()}
+        out.append(entry)
+    if checks:
+        os.makedirs(os.path.dirname(checked_path), exist_ok=True)
+        with open(checked_path, "w", encoding="utf-8") as handle:
+            json.dump(checked, handle)
     if fault == "badjson":
         print("this is not json {")
         return 0
@@ -443,10 +531,10 @@ def _shared(flags, folders, state, data_dir, fault):
     return 0
 
 
-def _save(path, folder, entries):
+def _save(path, folder, entries, uid=None):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"folderPath": folder, "folderUid": "fake-uid:" + folder,
+        json.dump({"folderPath": folder, "folderUid": uid or ("fake-uid:" + folder),
                    "entries": entries}, handle)
     os.replace(tmp, path)
 

@@ -137,9 +137,11 @@ def test_the_full_check_does_not_need_the_probe(
     assert fake_drive.content(REMOTE + "/Two/t.txt") == b"T"
 
 
-def test_without_a_two_way_mapping_the_probe_is_not_asked(
+def test_without_a_two_way_mapping_a_signed_out_probe_only_skips_the_check(
         probe, fake_drive, local_tree, write_mappings, engine, monkeypatch,
         isolated_home):
+    """The probe also checks the Proton folders of the upload mappings: asked
+    when it is installed, and signed out it only leaves them unchecked."""
     src = local_tree({"Up/u.txt": (b"U", 1_000_000_000)})
     cfg = write_mappings([{"type": "folder", "source": str(src / "Up"),
                            "dest_parent": "/my-files/Up"}])
@@ -147,4 +149,6 @@ def test_without_a_two_way_mapping_the_probe_is_not_asked(
     result = engine(cfg, full_check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Two-way sync paused for" not in result.stdout
-    assert not (isolated_home / ".proton-drive-sync" / "probe-status.json").exists()
+    assert "Destination check inactive for this pass" in result.stdout
+    assert fake_drive.content("/my-files/Up/Up/u.txt") == b"U"
+    assert _status(isolated_home)["state"] == "signed-out"

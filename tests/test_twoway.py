@@ -262,7 +262,9 @@ def test_emptied_remote_tree_of_small_folders_deletes_nothing(
     fake_drive._update(wipe)
     result = engine(cfg, "--delete")
     assert "[deleted] " not in result.stdout, result.stdout
-    assert '"deletions_refused": 0' not in result.stdout, result.stdout
+    # The mapping's own folder is gone: counted as a missing Proton folder,
+    # as for a one-way mapping.
+    assert '"destinations_missing": 1' in result.stdout, result.stdout
     for d in range(10):
         assert len(os.listdir(src / "Docs" / ("d%02d" % d))) == 5
     assert "Docs" not in fake_drive.listing("/my-files/Backups")

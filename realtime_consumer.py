@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.10.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.11.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -758,6 +758,7 @@ def _partial_failure_detail(output):
         "trash_failed",
         "deletions_refused",
         "sources_missing",
+        "destinations_missing",
     ):
         value = payload.get(key)
         if isinstance(value, int) and value > 0:
@@ -1172,6 +1173,28 @@ def _scheduled_delete():
         return False
 
 
+def probe_installed():
+    """La sonde d'événements est-elle là (à côté des scripts, ou dans le
+    PATH) ? Sans elle, la relève n'a rien à faire pour les mappings à sens
+    unique : on ne lance pas le moteur toutes les 30 s pour rien."""
+    import shutil
+    here = os.path.join(os.path.dirname(ENGINE), "proton-sync-events")
+    return ((os.path.isfile(here) and os.access(here, os.X_OK))
+            or shutil.which("proton-sync-events") is not None)
+
+
+def wants_tick(mappings, probe=None):
+    """La relève tourne pour un mapping deux sens (elle le synchronise depuis
+    Proton) ou, sonde installée, pour un mapping dossier à sens unique (elle
+    vérifie que son dossier Proton est toujours en place)."""
+    if any(is_twoway(m) for m in mappings):
+        return True
+    if not any(isinstance(m, dict) and m.get("type") == "folder"
+               for m in mappings):
+        return False
+    return probe_installed() if probe is None else probe
+
+
 # Lignes de la sortie d'une relève qui disent ce qui a changé sur le poste.
 _TICK_WORK = ("[download]", "\u2705", "\U0001f5d1", "[restore]", "[trash]")
 _TICK_WORK_LINES = 20
@@ -1201,6 +1224,12 @@ class TwowayTicker:
             return None
         code, output = run_engine_poll(config_path, self._delete_check(),
                                        runner=self._runner)
+        # Dossier Proton d'un mapping à sens unique disparu, revenu ou
+        # remplacé : le moteur ne l'écrit que lorsque cela change, on le
+        # reprend tel quel.
+        for line in output.splitlines():
+            if "[destination-" in line:
+                log(line.strip())
         if code == 1:
             # Verrou tenu (un passage tourne) : on repasse au tick suivant,
             # sans rien dire et sans recul.
@@ -1712,8 +1741,9 @@ def main():
                 log(_("✓ Pass finished."))
             waiting_reason = None
 
-        # Relève des mappings deux sens côté Proton, à sa propre cadence.
-        if any(is_twoway(m) for m in mappings):
+        # Relève côté Proton, à sa propre cadence : les mappings deux sens, et
+        # la vérification des dossiers Proton des mappings à sens unique.
+        if wants_tick(mappings):
             ticker.maybe_run(args.config, time.monotonic(), log)
 
         # Battement de cœur : publier l'état courant au thread dédié (qui écrit
