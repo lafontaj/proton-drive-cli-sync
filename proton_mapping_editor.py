@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.37.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.38.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -1384,6 +1384,16 @@ _EDITOR_STATUS_PREFIXES = ("===", "▶", "⏸", "✓", "✗", "❌", "⚠", "�
                            # n'apparaissait qu'en mode « Détaillé ».
                            "ℹ")
 
+# Ligne d'un mapping marqué ♻ dans la liste (voir row_tags).
+ATTENTION_TAG = "attention"
+ATTENTION_BG = "#f6d2d2"
+
+
+def row_tags(symbol):
+    """Les étiquettes d'une ligne de la liste : colorée tant qu'elle est
+    marquée ♻ (dossier Proton disparu, à la corbeille ou déplacé)."""
+    return (ATTENTION_TAG,) if symbol == "♻" else ()
+
 _EDITOR_FAILURE_COUNTERS = (
     "files_failed",
     "folders_listing_failed",
@@ -1393,6 +1403,7 @@ _EDITOR_FAILURE_COUNTERS = (
     "trash_failed",
     "deletions_refused",
     "sources_missing",
+    "destinations_missing",
 )
 
 
@@ -2164,18 +2175,22 @@ class MappingEditor(tk.Tk):
         ttk.Label(self, textvariable=self.excl_summary, anchor="w",
                   padding=(10, 2), foreground="#555577").pack(side="top", fill="x")
 
-        # Barre d'état (placée AVANT le paned pour rester collée en bas) :
-        # message de statut à gauche, TÉMOIN de connexion Proton à droite
-        # (remplace l'ancien bouton d'auth de la barre d'outils — l'action de
-        # connexion vit désormais dans « ⚙ Configuration… »).
+        # Bas de la fenêtre (placé AVANT le paned pour rester collé en bas) :
+        # un seul bloc de deux rangées. À DROITE, les deux témoins l'un sous
+        # l'autre — la sonde d'événements (avec son bouton de connexion quand il
+        # paraît), puis le CLI (le témoin de connexion Proton ; l'action vit
+        # dans « ⚙ Configuration… »). À GAUCHE, le message de statut, sur toute
+        # la hauteur des deux rangées : un message de deux lignes (un chemin
+        # Proton, la marche à suivre d'un ♻) tient dans la place qui existe
+        # déjà, au lieu d'agrandir la fenêtre ou d'être coupé à droite.
         statusbar = ttk.Frame(self)
         statusbar.pack(side="bottom", fill="x")
-        # Ligne PERMANENTE de la sonde d'événements, juste au-dessus du témoin
-        # du CLI : présente même vide (aucun mapping deux sens), et de hauteur
-        # fixe — celle du bouton qu'elle peut porter —, pour que rien ne bouge
-        # quand son contenu change. Le témoin du CLI garde sa place.
-        self.probe_row = ttk.Frame(self)
-        self.probe_row.pack(side="bottom", fill="x")
+        statusbar.columnconfigure(0, weight=1)
+        # Ligne PERMANENTE de la sonde, présente même vide, de la hauteur du
+        # bouton qu'elle peut porter (rangée de hauteur minimale fixe) : rien
+        # ne bouge quand son contenu change. Le témoin du CLI garde sa place.
+        self.probe_row = ttk.Frame(statusbar)
+        self.probe_row.grid(row=0, column=1, sticky="e")
         self.probe_status = tk.StringVar(value="")
         self.probe_label = ttk.Label(self.probe_row, textvariable=self.probe_status,
                                      anchor="e", padding=(8, 0))
@@ -2184,20 +2199,26 @@ class MappingEditor(tk.Tk):
         self.probe_label.pack(side="right", anchor="se")
         self.probe_btn = ttk.Button(self.probe_row, text=_("🔑 Sign in to Proton"),
                                     command=self.on_sign_in_all)
-        self.probe_row.update_idletasks()
-        self.probe_row.configure(height=self.probe_btn.winfo_reqheight())
-        self.probe_row.pack_propagate(False)
+        statusbar.update_idletasks()
+        statusbar.rowconfigure(0, minsize=self.probe_btn.winfo_reqheight())
+        self.auth_status = tk.StringVar(value="")
+        self.auth_label = ttk.Label(statusbar, textvariable=self.auth_status,
+                                    anchor="e", padding=(8, 4))
+        self.auth_label.grid(row=1, column=1, sticky="e")
+        # Le message : largeur demandée minimale (width=1), la colonne prend
+        # le reste, et le retour à la ligne suit la largeur réellement obtenue.
+        self.status = tk.StringVar(value=_("Ready."))
+        self.status_label = ttk.Label(statusbar, textvariable=self.status,
+                                      anchor="w", justify="left", width=1,
+                                      padding=(8, 4))
+        self.status_label.grid(row=0, column=0, rowspan=2, sticky="nsew")
+        self.status_label.bind(
+            "<Configure>", lambda e: self.status_label.configure(
+                wraplength=max(e.width - 16, 100)))
         # Emplacement du rappel « application mise à jour » : vide (hauteur
         # nulle) tant qu'il n'y a rien à dire, juste au-dessus de la barre.
         self._update_banner_slot = tk.Frame(self, height=0)
         self._update_banner_slot.pack(side="bottom", fill="x")
-        self.status = tk.StringVar(value=_("Ready."))
-        ttk.Label(statusbar, textvariable=self.status, anchor="w",
-                  padding=(8, 4)).pack(side="left", fill="x", expand=True)
-        self.auth_status = tk.StringVar(value="")
-        self.auth_label = ttk.Label(statusbar, textvariable=self.auth_status,
-                                    anchor="e", padding=(8, 4))
-        self.auth_label.pack(side="right")
 
         # --- Zone de lancement de la synchro (au-dessus de la barre d'état) ---
         run_frame = ttk.LabelFrame(self, text=_("Manual sync"), padding=8)
@@ -2316,6 +2337,12 @@ class MappingEditor(tk.Tk):
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
+        # Ligne entière colorée tant que le mapping est marqué ♻ : un dossier
+        # Proton disparu, à la corbeille ou déplacé. Une ligne de journal passe
+        # vite quand on n'est pas devant l'écran ; la couleur reste, et s'en va
+        # d'elle-même quand le problème est réglé. (Tk ne colore pas une case
+        # seule, et n'affiche pas les emojis en couleur.)
+        self.tree.tag_configure(ATTENTION_TAG, background=ATTENTION_BG)
         self.tree.bind("<Double-1>", lambda e: self.on_edit_mapping())
         self.tree.bind("<<TreeviewSelect>>", self._on_mapping_select)
         self.tree.bind("<Control-a>", self._select_all_rows)
@@ -2539,10 +2566,12 @@ class MappingEditor(tk.Tk):
                 rev_sym = "↺" if self._cli_supports_revisions() else "⚠"
             else:
                 rev_sym = ""
+            state_sym = self._mapping_state_symbol(m)
             self.tree.insert("", "end", iid=str(i),
-                             values=(self._mapping_state_symbol(m),
+                             values=(state_sym,
                                      label, del_sym, rev_sym,
-                                     m["source"], m["dest_parent"], excl_txt))
+                                     m["source"], m["dest_parent"], excl_txt),
+                             tags=row_tags(state_sym))
         # Un mapping deux sens ajouté, retiré ou changé de mode : la ligne de la
         # sonde suit la liste. Pas encore pendant la construction de la fenêtre
         # (la ligne n'existe pas) : l'ouverture du fichier s'en charge.
@@ -2651,8 +2680,54 @@ class MappingEditor(tk.Tk):
         elif symbol == "✅" and sync_mode(m) != "twoway":
             self.status.set(_("No SHA1 content check on record for this mapping."))
         elif symbol == "♻":
-            self.status.set(_("The Proton folder of this mapping no longer exists: "
-                              "“♻ Reset mapping” recreates it from the files here."))
+            self.status.set(self._reset_reason(m, data))
+
+    @staticmethod
+    def _dest_missing_mark(mapping, cache_data):
+        """La marque ♻ que le moteur a posée sur un mapping à sens unique
+        (clé __meta__/dest_missing du cache), si elle vise sa destination
+        ACTUELLE : changer la destination la rend caduque. Sinon None."""
+        meta = cache_data.get("__meta__") if isinstance(cache_data, dict) else None
+        marks = meta.get("dest_missing") if isinstance(meta, dict) else None
+        source = mapping.get("source") or ""
+        entry = (marks.get(os.path.normpath(source))
+                 if isinstance(marks, dict) and source else None)
+        if not isinstance(entry, dict):
+            return None
+        remote = ((mapping.get("dest_parent") or "").rstrip("/") + "/"
+                  + os.path.basename(source.rstrip("/")))
+        return entry if entry.get("remote") == remote else None
+
+    def _reset_reason(self, mapping, cache_data=None):
+        """La phrase de la barre d'état pour un mapping marqué ♻ : ce qui est
+        arrivé à son dossier Proton, et comment en sortir."""
+        data = cache_data if cache_data is not None else self._read_cache_data()
+        mark = (self._dest_missing_mark(mapping, data)
+                if sync_mode(mapping) != "twoway" else None)
+        missing = mark.get("missing") if mark else None
+        now_at = mark.get("now_at") if mark else None
+        if missing == "trashed":
+            return _("The Proton folder of this mapping is in the Proton trash: "
+                     "restore it from there, or “♻ Reset mapping” recreates it "
+                     "from the files here.")
+        if missing == "moved" and isinstance(now_at, str) and now_at:
+            name = os.path.basename((mapping.get("source") or "").rstrip("/"))
+            if now_at.rstrip("/").rsplit("/", 1)[-1] == name:
+                return _("The Proton folder of this mapping was moved: it is now "
+                         "{n}. Set the destination to {d} to go on backing up "
+                         "into it, or “♻ Reset mapping” recreates it where it "
+                         "was.").format(
+                             n=now_at, d=now_at.rstrip("/").rsplit("/", 1)[0] or "/")
+            return _("The Proton folder of this mapping was moved and renamed: "
+                     "it is now {n}. Rename it back to {f} on Proton, or “♻ "
+                     "Reset mapping” recreates it where it was.").format(
+                         n=now_at, f=name)
+        if missing == "moved":
+            return _("The Proton folder of this mapping was moved out of “My "
+                     "files”: move it back, or “♻ Reset mapping” recreates it "
+                     "where it was.")
+        return _("The Proton folder of this mapping no longer exists: "
+                 "“♻ Reset mapping” recreates it from the files here.")
 
     def _mapping_state_symbol(self, mapping, cache_data=None):
         """✅ si le mapping est PRÊT pour le temps réel (racine subtree_complete ET
@@ -2669,6 +2744,8 @@ class MappingEditor(tk.Tk):
         if sync_mode(mapping) == "twoway":
             return self._twoway_state_symbol(mapping)
         data = cache_data if cache_data is not None else self._read_cache_data()
+        if self._dest_missing_mark(mapping, data):
+            return "♻"
         src = os.path.normpath(mapping.get("source", ""))
         entry = data.get(src)
         if not isinstance(entry, dict) or not entry.get("subtree_complete"):
@@ -2701,7 +2778,9 @@ class MappingEditor(tk.Tk):
         for i, m in enumerate(self.mappings):
             iid = str(i)
             if self.tree.exists(iid):
-                self.tree.set(iid, "state", self._mapping_state_symbol(m, data))
+                symbol = self._mapping_state_symbol(m, data)
+                self.tree.set(iid, "state", symbol)
+                self.tree.item(iid, tags=row_tags(symbol))
 
     def _excl_summary_text(self, ex):
         names = ex.get("names", []) or []
@@ -4624,7 +4703,11 @@ class MappingEditor(tk.Tk):
         return [m for m in self.mappings if sync_mode(m) == "twoway"]
 
     def _probe_wanted(self):
-        return _TWE is not None and bool(self._twoway_mappings())
+        """La ligne de la sonde : pour un mapping deux sens (elle en a besoin)
+        ou un mapping dossier à sens unique (elle vérifie son dossier Proton)."""
+        return _TWE is not None and (
+            bool(self._twoway_mappings())
+            or any(m.get("type") == "folder" for m in self.mappings))
 
     def _probe_needs_login(self, doc):
         """True quand une connexion de la sonde réglerait le problème."""
@@ -4636,7 +4719,10 @@ class MappingEditor(tk.Tk):
 
     def _probe_text(self, doc):
         """(texte, couleur) de la ligne de la sonde. Vert : la synchro deux
-        sens peut tourner ; orange : elle est en pause, avec la cause."""
+        sens peut tourner ; orange : elle est en pause, avec la cause. Sans
+        mapping deux sens, la sonde ne fait que vérifier les dossiers Proton des
+        mappings à sens unique : sa panne coupe cette vérification, rien
+        d'autre ; non installée, ce n'est pas une panne (gris)."""
         ok, warn = "#1a9e57", "#e8a200"
         if not isinstance(doc, dict):
             return _("🔑 Events probe: checking…"), "#555577"
@@ -4644,6 +4730,8 @@ class MappingEditor(tk.Tk):
         primary = doc.get("primary") or ""
         if state == "signed-in" and doc.get("same_account") is not False:
             return (_("🔑 Events probe: connected to {u}").format(u=primary), ok)
+        if not self._twoway_mappings():
+            return self._probe_text_one_way(state, primary, doc, warn)
         if state == "signed-in":
             return (_("🔑 Events probe: connected to another account ({u}) — "
                       "two-way sync paused").format(u=primary), warn)
@@ -4661,6 +4749,29 @@ class MappingEditor(tk.Tk):
             return (_("🔑 Events probe: too old, install the current one — "
                       "two-way sync paused"), warn)
         return (_("🔑 Events probe: not working — two-way sync paused"), warn)
+
+    @staticmethod
+    def _probe_text_one_way(state, primary, doc, warn):
+        """_probe_text sans mapping deux sens : ce que la panne coupe, c'est
+        la vérification des dossiers Proton des mappings à sens unique."""
+        if state == "missing":
+            return (_("🔑 Events probe: not installed — the Proton folders of "
+                      "the mappings are not checked"), "#555577")
+        if state == "signed-in":
+            return (_("🔑 Events probe: connected to another account ({u}) — "
+                      "the Proton folders of the mappings are not checked"
+                      ).format(u=primary), warn)
+        if state == "signed-out":
+            return (_("🔑 Events probe: not signed in — the Proton folders of "
+                      "the mappings are not checked"), warn)
+        if state == "no-answer":
+            return (_("🔑 Events probe: not answering (network or Proton) — "
+                      "the Proton folders of the mappings are not checked"), warn)
+        if state == "too-old":
+            return (_("🔑 Events probe: too old, install the current one — the "
+                      "Proton folders of the mappings are not checked"), warn)
+        return (_("🔑 Events probe: not working — the Proton folders of the "
+                  "mappings are not checked"), warn)
 
     def _paint_probe_line(self, doc):
         """Peint la ligne de la sonde (fil principal seulement). Vide quand le

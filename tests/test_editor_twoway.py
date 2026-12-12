@@ -809,21 +809,31 @@ def test_the_probe_line_sees_the_two_way_mappings_of_a_loaded_file(ed, shown, tm
     assert ed.MappingEditor._probe_wanted(stub)
 
 
-def test_the_probe_line_is_not_wanted_without_a_two_way_mapping(ed, shown, tmp_path):
+def test_the_probe_line_is_wanted_for_an_upload_folder_mapping(ed, shown, tmp_path):
+    # The probe also checks the Proton folders of the upload mappings.
     stub = _stub(ed)
     _load(ed, stub, tmp_path / "m.json", {"mappings": [_m("/h/Up", "/my-files")]})
     assert ed.MappingEditor._twoway_mappings(stub) == []
+    assert ed.MappingEditor._probe_wanted(stub)
+
+
+def test_the_probe_line_is_not_wanted_without_a_folder_mapping(ed, shown, tmp_path):
+    stub = _stub(ed)
+    _load(ed, stub, tmp_path / "m.json",
+          {"mappings": [{"type": "file", "source": "/h/f.txt",
+                         "dest_parent": "/my-files"}]})
     assert not ed.MappingEditor._probe_wanted(stub)
 
 
 def test_the_probe_line_follows_the_list_before_saving(ed, shown, tmp_path):
-    # A two-way mapping added or removed in the window counts at once.
+    # A mapping added in the window counts at once.
     stub = _stub(ed)
     _load(ed, stub, tmp_path / "m.json", {"mappings": []})
+    assert not ed.MappingEditor._probe_wanted(stub)
     stub.mappings.append(_tw("/h/Two", "/my-files", source_kind="local"))
     assert ed.MappingEditor._probe_wanted(stub)
     mk.set_sync_mode(stub.mappings[0], "upload")
-    assert not ed.MappingEditor._probe_wanted(stub)
+    assert ed.MappingEditor._probe_wanted(stub)
 
 
 def test_refreshing_the_list_refreshes_the_probe_line(ed):
