@@ -5,12 +5,13 @@ Proton Drive folders since its previous run, read from the Drive event stream
 instead of walking the whole tree.
 
 It is an **experiment** for the `twoway` branch of proton-drive-cli-sync, whose
-two-way mappings use it. It is not part of a release, and it is a third-party
+two-way mappings use it, and whose one-way mappings use its "stream only"
+mode. It is not part of a release, and it is a third-party
 program, **not officially supported by Proton**.
 
 It is built from the sources of the official Proton Drive CLI, in the
 [ProtonDriveApps/sdk](https://github.com/ProtonDriveApps/sdk) repository
-(MIT licence, see [LICENSE.md](LICENSE.md)), with its own entry point and two
+(MIT licence, see [LICENSE.md](LICENSE.md)), with its own entry point and three
 new commands.
 
 ## What it keeps to itself
@@ -36,6 +37,7 @@ proton-sync-events auth status [-j]
 proton-sync-events events changes [-k] [-e] [-j] <folder>
 proton-sync-events events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
 proton-sync-events events changes -s [-k] [-j] [--check-only <folder> ...] [<folder> ...]
+proton-sync-events events stream [-j] --input <file.json>
 ```
 
 - `-j`, `--json`: one JSON object per run (below).
@@ -120,6 +122,51 @@ Output (`--json`), one entry per folder, in the order given:
 ```
 
 The fields of each entry are those of a single-folder run (below).
+
+## Stream only (`events stream`)
+
+The caller keeps the picture: proton-drive-cli-sync records, in its own sync
+database, the id and path of every Proton item its listings showed. This
+command keeps **no state of its own** for it: no record, no map, no bookmark.
+It is given, in a JSON file (`--input`):
+
+```json
+{"roots": [{"path": "/my-files/Backups/Docs", "uid": "<id last seen there>"}],
+ "bookmarks": {"<volume id>": "<event id>"},
+ "known": ["<item id>", "..."]}
+```
+
+and in one run it:
+
+1. reads the event stream of each volume named in `bookmarks`, from that
+   bookmark — **first**, so that the SDK's cache is current before any lookup;
+2. checks where each root is, exactly as `--check-only` does (there, in the
+   trash, moved, gone), by the id given and then by its path;
+3. reports every event about an item in `known`, or whose parent is in
+   `known` or is a root, with that one item decrypted (name, type, size, date,
+   SHA1, revision); a folder created or moved into that area makes its own
+   content known for the rest of the run. Other events are only counted, and
+   nothing is ever walked;
+4. starts the stream of a root's volume that has no bookmark yet: nothing is
+   read, the answer carries the latest event id (`"started": true`).
+
+```json
+{"roots": [{"path": "/my-files/Backups/Docs", "uid": "…", "scopeId": "…"},
+           {"path": "/my-files/Backups/Old", "error": "…", "missing": "trashed", "uid": "…"}],
+ "scopes": [{"scopeId": "…", "from": "<bookmark given>", "last": "<bookmark to give next time>",
+             "started": false, "eventsRead": 12, "ignored": 9,
+             "events": [{"eventId": "…", "type": "node_created", "nodeUid": "…",
+                         "parentNodeUid": "…", "isTrashed": false,
+                         "node": {"uid": "…", "parentUid": "…", "name": "a.txt", "type": "file",
+                                  "trashed": false, "size": 4, "modificationTime": "…",
+                                  "revisionUid": "…", "sha1": "…"}}]}]}
+```
+
+`tree_refresh` (Proton asks to read everything again) and `tree_remove` (the
+volume can no longer be read) are always reported; `fast_forward` (no event,
+only a newer bookmark) never is. A stream that fails keeps the bookmark it
+was given (`"error"` on that scope). The caller records `last` only once it
+has applied the events, so an interrupted run loses nothing.
 
 ## Is it signed in? (`auth status`)
 
@@ -237,9 +284,9 @@ version installs the dependencies without error but leaves the patched
    (cd client/js && bun install)
    ```
 
-5. Run the tests (76: 28 for the change detection and 37 for several folders
-   and their place, on a fake Drive; 6 for the records on disk; 5 for
-   `auth status`):
+5. Run the tests (88: 28 for the change detection, 37 for several folders
+   and their place and 12 for the stream only mode, on a fake Drive; 6 for the
+   records on disk; 5 for `auth status`):
 
    ```
    cd cli
@@ -250,7 +297,7 @@ version installs the dependencies without error but leaves the patched
 
    ```
    bun build --compile --bytecode --target=bun-linux-x64-baseline --format=esm --minify --sourcemap=none \
-     --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.5.0-alpha"' \
+     --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.6.0-alpha"' \
      --define 'SDK_VERSION="js@cli-v0.9.0"' --define 'SENTRY_DSN=undefined' \
      src/proton-sync-events.ts --outfile=release-probe/proton-sync-events
    ```

@@ -19,7 +19,7 @@ import { type FolderOutcome, runShared, type SharedNode, type SharedResult, type
 import { FileSharedStore } from './sharedStore';
 
 const STATE_FILE = 'changes-state.json';
-const LOCK_FILE = 'changes.lock';
+export const LOCK_FILE = 'changes.lock';
 
 export class CommandEventsChanges implements Command {
     group = 'events';
@@ -186,7 +186,7 @@ function adaptSdk(sdk: ProtonDriveClient): ProbeSdk {
     };
 }
 
-function adaptSharedSdk(sdk: ProtonDriveClient, paths: ActionArgs['paths']): SharedSdk {
+export function adaptSharedSdk(sdk: ProtonDriveClient, paths: ActionArgs['paths']): SharedSdk {
     let rootUid: string | undefined;
     const shared = (node: NodeEntity): SharedNode => ({ ...toProbeNode(node), scopeId: node.treeEventScopeId });
     return {
@@ -255,7 +255,7 @@ function removeFile(filePath: string): void {
     } catch {}
 }
 
-function acquireLock(lockPath: string): boolean {
+export function acquireLock(lockPath: string): boolean {
     fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
     try {
         fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 });
@@ -274,7 +274,7 @@ function acquireLock(lockPath: string): boolean {
     }
 }
 
-function releaseLock(lockPath: string): void {
+export function releaseLock(lockPath: string): void {
     removeFile(lockPath);
 }
 

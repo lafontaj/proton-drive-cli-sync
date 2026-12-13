@@ -1,9 +1,10 @@
 /**
  * proton-sync-events — experimental, read-only probe for proton-drive-cli-sync.
  *
- * Built from the official Proton Drive CLI sources, with only four commands:
- * sign in, sign out, say whether it is signed in, and report the changes in
- * one Drive folder since the last run, read from the Drive event stream. It has
+ * Built from the official Proton Drive CLI sources, with only five commands:
+ * sign in, sign out, say whether it is signed in, report the changes in Drive
+ * folders since the last run, read from the Drive event stream, and report
+ * that stream for the items a caller knows (stream only, no state kept). It has
  * its own session (its own entry in the system keyring) and its own data
  * folder, so it never touches the official CLI's session, cache or event
  * bookmarks.
@@ -19,6 +20,7 @@ import { CommandAuthLogin } from './commands/auth/commandAuthLogin';
 import { CommandAuthLogout } from './commands/auth/commandAuthLogout';
 import { CommandAuthStatus } from './probe/commandAuthStatus';
 import { CommandEventsChanges } from './probe/commandEventsChanges';
+import { CommandEventsStream } from './probe/commandEventsStream';
 
 declare const APP_VERSION: string;
 declare const SDK_VERSION: string | undefined;
@@ -35,6 +37,7 @@ const COMMANDS = applyDefaultCliOptions([
     new CommandAuthLogout(),
     new CommandAuthStatus(),
     new CommandEventsChanges(),
+    new CommandEventsStream(),
 ]);
 
 const argv = Bun.argv;
