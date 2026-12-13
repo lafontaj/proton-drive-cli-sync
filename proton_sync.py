@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.31.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.32.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -2966,8 +2966,10 @@ def _check_destinations(mappings, cache, config_path, dry_run=False,
     déplacée sur Proton passait inaperçue, et le premier dossier hors cache
     l'aurait recréée en silence à l'ancien endroit.
 
-    C'est la sonde d'événements qui vérifie (``--check-only`` : un appel pour
-    tous, sans rien lire du contenu). Sans sonde utilisable, les mappings
+    C'est la sonde d'événements qui vérifie (``events stream`` : un appel pour
+    tous, sans rien lire du contenu ; le même appel lit le flux d'événements de
+    leurs volumes et tient à jour, dans la base, l'image de Proton — sauf en
+    essai à blanc). Sans sonde utilisable, les mappings
     passent comme avant, non vérifiés — sauf ceux déjà marqués ♻, qui restent
     refusés tant que la marque tient. ``use_probe`` False : la marque seule
     (passage du temps réel sur un sous-dossier : c'est la relève de 30 s,
@@ -2986,7 +2988,8 @@ def _check_destinations(mappings, cache, config_path, dry_run=False,
         return {}
     results, reason = {}, None
     if use_probe:
-        results, reason = twoway_events.check_destinations(folders, config_path)
+        results, reason = twoway_events.check_destinations(
+            folders, config_path, dry_run=dry_run)
         if reason == twoway_events.NOT_INSTALLED:
             if verbose:
                 print("   ℹ " + _("Destination check inactive: the events probe "

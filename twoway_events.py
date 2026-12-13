@@ -18,12 +18,18 @@ per folder: a mapping left out of the second run (its pass failed, or the pass
 was restricted to other mappings) is not moved on and gets the same events
 again next time. Its data folder is one per mappings file.
 
-The probe also checks the place of a folder without reading it
-(``--check-only``): ``check_destinations`` asks it, once per pass, whether the
-Proton folders of the one-way (upload) mappings are still there, out of the
-trash and at their path. Their content is not followed: the one-way engine
-keeps its own cache. Without a usable probe, the one-way mappings run as
-before, unchecked; the two-way ones pause.
+For the one-way (upload) mappings, the probe runs in "stream only" mode
+(``events stream``): ``check_destinations`` asks it, once per pass and on every
+real-time tick, whether their Proton folders are still there, out of the
+trash and at their path, and what the event stream of their volume says since
+the last time. The probe keeps no state for that: the bookmark of each volume
+lives in the sync database (``syncdb``), which also holds what Proton last
+showed of each item (``proton_nodes``, filled by the engine's listings). The
+events about known items are applied there, and the bookmark is moved only
+after. Nothing is decided from them yet: they keep that picture of Proton
+current. A probe built before ``events stream`` falls back to
+``--check-only`` (the place only). Without a usable probe, the one-way
+mappings run as before, unchecked; the two-way ones pause.
 
 Before the probe reads anything, its session is checked once per pass
 (``auth status``): it must be signed in, to the same Proton account as the
@@ -32,7 +38,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.1"
 
 import hashlib
 import json
@@ -90,6 +96,10 @@ _STATE_RESET = re.compile(r"State reset|asked for a full refresh", re.I)
 _MISSING = ("gone", "trashed", "moved")
 # A probe built before --check-only refuses the option.
 _TOO_OLD_FOR_CHECK = re.compile(r"Unknown option '--check-only'", re.I)
+# A probe built before `events stream` does not know the command.
+# (The CLI framework answers "Command not found: events stream", exit 1.)
+_TOO_OLD_FOR_STREAM = re.compile(r"Command not found: events stream", re.I)
+_EVENT_TYPES_ON_NODES = ("node_created", "node_updated")
 
 
 class Result:
@@ -496,13 +506,17 @@ def begin_pass(mappings, config_path, dry_run=False):
         results={mapping_id(m): found[remote_folder(m)] for m in batch})
 
 
-def check_destinations(mappings, config_path):
+def check_destinations(mappings, config_path, dry_run=False):
     """Ask the probe, in one run, whether the Proton folder of each one-way
     folder mapping of ``mappings`` is still in place: there, out of the trash,
     at its path. Returns (results, reason): {normalized source: Result} for the
     folders checked, and the reason no check could be made (None when it was,
     or when there was nothing to check). ``NOT_INSTALLED`` as the reason: no
-    probe at all, which is not a fault for one-way mappings."""
+    probe at all, which is not a fault for one-way mappings.
+
+    The same run reads the event stream of their volumes and applies what it
+    says to the sync database (``stream_check``); not on a dry run, which
+    leaves the bookmarks where they are."""
     wanted = [m for m in mappings
               if m.get("type") == "folder" and m.get("source")
               and m.get("dest_parent")]
@@ -513,14 +527,262 @@ def check_destinations(mappings, config_path):
     blocked = session_gate()
     if blocked is not None:
         return {}, blocked
-    folders = list(dict.fromkeys(remote_folder(m) for m in wanted))
-    found = _run_shared([], config_path, keep=True, timeout=PROBE_TIMEOUT,
-                        check=folders)
+    found = stream_check(wanted, config_path, apply=not dry_run)
     results = {os.path.normpath(m["source"]): found[remote_folder(m)]
                for m in wanted}
     if not any(r.ok or r.missing for r in results.values()):
         return results, next(iter(results.values())).reason
     return results, None
+
+
+def _iso_seconds(value):
+    """Epoch seconds of an ISO 8601 date, or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        import datetime
+        return datetime.datetime.fromisoformat(
+            value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _stream_node(node):
+    """The ``record_node`` fields of a node the probe reported."""
+    size = node.get("size")
+    return {
+        "uid": node.get("uid"),
+        "type": node.get("type") if node.get("type") in _TYPES else None,
+        "claimed_size": size if isinstance(size, int) and not isinstance(
+            size, bool) else None,
+        "claimed_mtime": _iso_seconds(node.get("modificationTime")),
+        "sha1": node.get("sha1") if isinstance(node.get("sha1"), str) else None,
+        "revision_uid": (node.get("revisionUid")
+                         if isinstance(node.get("revisionUid"), str) else None),
+    }
+
+
+def _apply_event(db, event, now, roots=frozenset()):
+    """One event of the stream applied to what the database knows of Proton:
+    an item created, changed, moved or renamed under a known folder is
+    recorded at its place; trashed, deleted, gone, or moved out of every known
+    folder, it is forgotten with its subtree.
+
+    ``roots``: the ids of the mappings' own folders found by this same run,
+    in place, in the trash or moved. An event about one of them is left
+    alone: its parent is above the mapping, so the base never knows it, and
+    the event would make it forget the whole mapping (found in production: a
+    folder trashed, then restored). The place check of the run is the
+    authority on those; only a folder gone for good is forgotten."""
+    kind = event.get("type")
+    uid = event.get("nodeUid")
+    if not isinstance(uid, str) or not uid:
+        return
+    if uid in roots:
+        return
+    if kind == "node_deleted" or event.get("gone") is True:
+        db.forget_uid(uid)
+        return
+    if kind not in _EVENT_TYPES_ON_NODES:
+        return
+    node = event.get("node")
+    if not isinstance(node, dict):
+        return
+    name = node.get("name")
+    if (node.get("trashed") is True or not isinstance(name, str) or not name
+            or "/" in name):
+        db.forget_uid(uid)
+        return
+    parent = db.node(node.get("parentUid")) if node.get("parentUid") else None
+    if parent is None or parent.get("type") != "folder":
+        db.forget_uid(uid)          # outside every folder the base knows
+        return
+    path = parent["remote_path"].rstrip("/") + "/" + name
+    db.record_node(path, _stream_node(node), now)
+
+
+def stream_check(mappings, config_path, apply=True, timeout=None):
+    """One run of the probe in "stream only" mode for the one-way folder
+    ``mappings``: {remote folder: Result}, the Result of the place check of
+    each (``check_only``; ``replaced`` when another folder than the one the
+    database knew is now at the path). With ``apply``, the events of their
+    volumes are applied to the sync database and the bookmarks moved after.
+    A probe built before the stream mode gets the place check only
+    (``--check-only``), as before."""
+    timeout = PROBE_TIMEOUT if timeout is None else timeout
+    folders = list(dict.fromkeys(remote_folder(m) for m in mappings))
+
+    def all_failed(result):
+        return {f: result for f in folders}
+
+    probe = probe_path()
+    if not probe:
+        return all_failed(Result(False, _(
+            "the events probe {n} was not found (put it next to the scripts or "
+            "on the PATH)").format(n=PROBE_NAME)))
+    data_dir = shared_dir(config_path)
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+    except OSError as exc:
+        return all_failed(Result(False, _(
+            "its data folder cannot be created: {e}").format(e=exc)))
+    try:
+        db = syncdb.SyncDB(syncdb.database_path(config_path))
+    except Exception as exc:
+        db = None
+        print(_("   ⚠  Proton ids are no longer recorded for this pass ({e}); "
+                "the pass goes on.").format(e=exc))
+    try:
+        return _stream_run(probe, db, folders, config_path, data_dir, apply,
+                           timeout, all_failed)
+    finally:
+        if db is not None:
+            db.close()
+
+
+def _stream_run(probe, db, folders, config_path, data_dir, apply, timeout,
+                all_failed):
+    known_roots = {}
+    request = {"roots": [], "bookmarks": {}, "known": []}
+    for folder in folders:
+        row = db.node_at(folder) if db is not None else None
+        known_roots[folder] = row["uid"] if row else None
+        request["roots"].append({"path": folder, "uid": known_roots[folder]}
+                                if known_roots[folder] else {"path": folder})
+    if db is not None and apply:
+        request["bookmarks"] = db.stream_bookmarks()
+        request["known"] = db.node_uids()
+    input_path = os.path.join(data_dir, "stream-input.json")
+    try:
+        with open(input_path, "w", encoding="utf-8") as handle:
+            os.chmod(input_path, 0o600)
+            json.dump(request, handle)
+    except OSError as exc:
+        return all_failed(Result(False, _(
+            "its data folder cannot be created: {e}").format(e=exc)))
+    cmd = [probe, "events", "stream", "-j", "--input", input_path]
+    env = dict(os.environ, PROTON_SYNC_EVENTS_DIR=data_dir)
+    started = time.monotonic()
+    try:
+        done = subprocess.run(
+            cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return all_failed(Result(False, _(
+            "it did not answer within {s} seconds").format(s=timeout),
+            elapsed=time.monotonic() - started))
+    except OSError as exc:
+        return all_failed(Result(False, _(
+            "it could not be started: {e}").format(e=exc)))
+    elapsed = time.monotonic() - started
+    if done.returncode != 0:
+        said = ((done.stderr or "") + " " + (done.stdout or "")).strip()
+        said = " ".join(said.split())[:300]
+        if _TOO_OLD_FOR_STREAM.search(said):
+            # A probe from before the stream mode: the place only, as before.
+            return _run_shared([], config_path, keep=True, timeout=timeout,
+                               check=folders)
+        if _NO_SESSION.search(said):
+            reason = _("there is no signed-in session; run: {n} auth "
+                       "login").format(n=PROBE_NAME)
+        else:
+            reason = _("it failed (exit {c}): {s}").format(
+                c=done.returncode, s=said or _("no message"))
+        return all_failed(Result(False, reason, elapsed=elapsed))
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        return all_failed(Result(False, _("the output is not valid JSON")))
+    roots = data.get("roots") if isinstance(data, dict) else None
+    scopes = data.get("scopes") if isinstance(data, dict) else None
+    if not isinstance(roots, list) or not isinstance(scopes, list):
+        return all_failed(Result(False, _(
+            "the output has no valid \"roots\" and \"scopes\" lists")))
+    by_path = {}
+    for item in roots:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            by_path.setdefault(item["path"], item)
+    now = time.time()
+    out = {}
+    in_place = set()
+    for folder in folders:
+        item = by_path.get(folder)
+        if item is None:
+            result = Result(False, _("the probe said nothing about this folder"))
+        elif isinstance(item.get("error"), str):
+            missing = item.get("missing")
+            missing = missing if missing in _MISSING else None
+            now_at = item.get("nowAt")
+            now_at = (now_at if isinstance(now_at, str) and now_at.startswith("/")
+                      else None)
+            result = Result(False, _("it could not read this folder: {e}").format(
+                e=item["error"]), folder_missing=bool(
+                    missing or _FOLDER_MISSING.search(item["error"])),
+                missing=missing, now_at=now_at if missing == "moved" else None)
+            if db is not None and apply and missing == "gone":
+                db.forget_nodes(folder)
+            elif missing in ("trashed", "moved") and isinstance(
+                    item.get("uid"), str) and item["uid"]:
+                # In the trash or moved, the folder still exists, with its
+                # content: what the base knows of it is kept, so that it is
+                # right again the moment the folder is back in place.
+                in_place.add(item["uid"])
+        elif isinstance(item.get("uid"), str) and item["uid"]:
+            result = Result(True)
+            result.replaced = bool(known_roots.get(folder)
+                                   and known_roots[folder] != item["uid"])
+            in_place.add(item["uid"])
+            if db is not None and apply:
+                db.record_node(folder, {"uid": item["uid"], "type": "folder"}, now)
+        else:
+            result = Result(False, _("the probe said nothing about this folder"))
+        result.check_only = True
+        result.elapsed = elapsed
+        out[folder] = result
+    if db is not None and apply:
+        _apply_scopes(db, scopes, now, in_place)
+    return out
+
+
+def _apply_scopes(db, scopes, now, roots=frozenset()):
+    """The events of each volume, then its new bookmark, in that order: a run
+    stopped in between reads the same events again next time."""
+    for scope in scopes:
+        if not isinstance(scope, dict):
+            continue
+        scope_id = scope.get("scopeId")
+        last = scope.get("last")
+        if not isinstance(scope_id, str) or not scope_id:
+            continue
+        if isinstance(scope.get("error"), str):
+            continue                # not read: same bookmark, same events
+        since = None
+        if scope.get("started") is True:
+            since = now             # followed from now on
+        removed = False
+        for event in scope.get("events") or ():
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "tree_refresh":
+                # Proton asks to read everything again: what was listed before
+                # now may have missed a change. Each folder becomes current
+                # again when it is next listed; nothing is read now.
+                since = now
+                print("   ℹ  " + _("[events] Proton asked to read everything "
+                                   "again on one volume: the picture of Proton "
+                                   "kept for the one-way mappings is complete "
+                                   "again folder by folder, as each one is "
+                                   "next listed."))
+                continue
+            if kind == "tree_remove":
+                removed = True
+                continue
+            _apply_event(db, event, now, roots)
+        if removed:
+            db.drop_stream(scope_id)
+        elif isinstance(last, str) and last:
+            db.save_stream(scope_id, last, since)
 
 
 NOT_INSTALLED = "not-installed"
@@ -564,9 +826,9 @@ def describe_missing(source, remote, missing, now_at, refused):
 
 def poll(config_path, sync_mappings, upload_mappings):
     """The real-time poll (``--twoway-poll``): one read of the probe, with
-    ``--keep``, for every two-way mapping it already follows, and, in the same
-    run, a check of the Proton folders of the one-way folder mappings
-    (``--check-only``). Returns (sources, reason, checks): ``reason`` when
+    ``--keep``, for every two-way mapping it already follows, and, in a run of
+    its own (``stream_check``), a check of the Proton folders of the one-way
+    folder mappings with the event stream of their volumes. Returns (sources, reason, checks): ``reason`` when
     two-way sync is paused; else the sources of the two-way mappings to run
     now, empty when nothing is new; ``checks``, {normalized source: Result} of
     the one-way folder mappings checked (empty when none could be). The read is
@@ -600,13 +862,17 @@ def poll(config_path, sync_mappings, upload_mappings):
     blocked = session_gate(quiet=True)
     if blocked is not None:
         return [], (blocked if wanted else None), {}
-    folders = list(dict.fromkeys(remote_folder(m) for m in wanted))
-    found = _run_shared(folders, config_path, keep=True, timeout=PROBE_TIMEOUT,
-                        check=[remote_folder(m) for m in check])
-    checks = {os.path.normpath(m["source"]): found[remote_folder(m)]
-              for m in check}
+    checks = {}
+    if check:
+        # The one-way mappings: place check and event stream, in their own run
+        # (stream only, no map). Their content is never read here.
+        streamed = stream_check(check, config_path)
+        checks = {os.path.normpath(m["source"]): streamed[remote_folder(m)]
+                  for m in check}
     if not wanted:
         return [], None, checks
+    folders = list(dict.fromkeys(remote_folder(m) for m in wanted))
+    found = _run_shared(folders, config_path, keep=True, timeout=PROBE_TIMEOUT)
     results = {mapping_id(m): found[remote_folder(m)] for m in wanted}
     if not any(r.ok or r.pending for r in results.values()):
         return [], next(iter(results.values())).reason, checks

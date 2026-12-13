@@ -264,3 +264,40 @@ def test_engine_renames_and_moves_follow_in_the_table(fake_drive, tmp_path,
         assert proton_sync._nodes_db().node(sub) is None
     finally:
         proton_sync.nodes_end()
+
+
+# ── Stream helpers (lot 2, step B) ───────────────────────────────────────
+
+def test_record_node_leaves_the_siblings_alone(tmp_path):
+    with _db(tmp_path) as db:
+        db.record_listing("/p", [{"name": "a", "uid": "u-a"}], seen_at=1.0)
+        db.record_node("/p/b", {"uid": "u-b", "type": "file", "sha1": "bb"}, 2.0)
+        assert _paths(db) == [("/p/a", "u-a"), ("/p/b", "u-b")]
+        db.record_node("/q/b", {"uid": "u-b", "type": "file"}, 3.0)   # moved
+        assert db.node("u-b")["remote_path"] == "/q/b"
+        db.forget_uid("u-b")
+        db.forget_uid("never-seen")
+        assert _paths(db) == [("/p/a", "u-a")]
+
+
+def test_listing_times_follow_moves_and_forgets(tmp_path):
+    with _db(tmp_path) as db:
+        db.record_listing("/p", [{"name": "Sub", "uid": "u-sub", "type": "folder"}],
+                          seen_at=5.0)
+        db.record_listing("/p/Sub", [], seen_at=6.0)
+        assert (db.listed_at("/p"), db.listed_at("/p/Sub")) == (5.0, 6.0)
+        db.move_nodes("/p/Sub", "/p/Other")
+        assert db.listed_at("/p/Sub") is None and db.listed_at("/p/Other") == 6.0
+        db.forget_nodes("/p/Other")
+        assert db.listed_at("/p/Other") is None
+
+
+def test_stream_bookmarks_and_gapless_time(tmp_path):
+    with _db(tmp_path) as db:
+        assert db.stream_bookmarks() == {}
+        db.save_stream("vol", "e1", since=10.0)
+        db.save_stream("vol", "e2")
+        assert db.stream_bookmarks() == {"vol": "e2"}
+        assert db.stream_since("vol") == 10.0
+        db.drop_stream("vol")
+        assert db.stream_bookmarks() == {} and db.stream_since("vol") is None

@@ -35,7 +35,8 @@ def probe(tmp_path, monkeypatch):
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", str(target) + os.pathsep + os.environ.get("PATH", ""))
     for name in ("FAKE_PROBE_FAULT", "FAKE_PROBE_SCRIPT", "FAKE_PROBE_NOTE",
-                 "FAKE_PROBE_AUTH", "FAKE_PROBE_LOG", "FAKE_PROBE_NO_CHECK"):
+                 "FAKE_PROBE_AUTH", "FAKE_PROBE_LOG", "FAKE_PROBE_NO_CHECK",
+                 "FAKE_PROBE_NO_STREAM", "FAKE_PROBE_STREAM_REFRESH"):
         monkeypatch.delenv(name, raising=False)
     return binary
 
@@ -308,10 +309,25 @@ def test_a_probe_too_old_to_check_says_so(
         probe, fake_drive, local_tree, write_mappings, engine, monkeypatch):
     src, cfg = _setup(local_tree, write_mappings)
     _first_pass(engine, cfg, fake_drive)
+    monkeypatch.setenv("FAKE_PROBE_NO_STREAM", "1")
     monkeypatch.setenv("FAKE_PROBE_NO_CHECK", "1")
     result = engine(cfg, full_check=False)
     assert result.returncode == 0, result.stdout
     assert "too old to check the Proton folders" in result.stdout
+
+
+def test_a_probe_without_the_stream_mode_still_checks_the_place(
+        probe, fake_drive, local_tree, write_mappings, engine, monkeypatch):
+    """A probe built before `events stream`: the place check of --check-only,
+    as in the first lot, and nothing else."""
+    src, cfg = _setup(local_tree, write_mappings)
+    sent = _first_pass(engine, cfg, fake_drive)
+    monkeypatch.setenv("FAKE_PROBE_NO_STREAM", "1")
+    _trash(fake_drive, DEST)
+    result = engine(cfg, full_check=False)
+    assert result.returncode == 5, result.stdout
+    assert "[destination-missing]" in result.stdout
+    assert len(fake_drive.uploads()) == sent
 
 
 def test_the_real_time_pass_refuses_a_marked_mapping(
@@ -342,9 +358,9 @@ def test_one_probe_run_checks_every_mapping(
     assert engine(cfg, full_check=False).returncode == 0
     runs = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(runs) == 1
-    args = runs[0]["args"]
-    assert args.count("--check-only") == 2
-    assert PARENT + "/A" in args and PARENT + "/B" in args
+    assert runs[0]["args"][:2] == ["events", "stream"]
+    roots = [r["path"] for r in runs[0]["request"]["roots"]]
+    assert sorted(roots) == [PARENT + "/A", PARENT + "/B"]
 
 
 # ── The real-time poll keeps the mark up to date ─────────────────────────────

@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 import os
 import sqlite3
@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS proton_nodes (
     seen_at REAL
 );
 CREATE INDEX IF NOT EXISTS proton_nodes_by_parent ON proton_nodes (parent_path);
+CREATE TABLE IF NOT EXISTS proton_listings (
+    remote_path TEXT PRIMARY KEY,
+    listed_at REAL NOT NULL
+);
 """
 
 _NODE_COLUMNS = (
@@ -108,6 +112,12 @@ _NODE_COLUMNS = (
 # Meta key that says a mapping's Proton tree was read in full (see
 # SyncDB.nodes_mark_complete). The remote root of the mapping follows it.
 NODES_COMPLETE_PREFIX = "proton_nodes_complete:"
+# Meta keys of the event stream, one per Proton volume (its tree scope id):
+# the bookmark to read from next time, and since when the stream has been
+# followed without a gap (a folder listed before that time may have missed a
+# change; one listed after it cannot).
+STREAM_BOOKMARK_PREFIX = "stream_bookmark:"
+STREAM_SINCE_PREFIX = "stream_since:"
 
 
 def _remote_base(remote_path):
@@ -355,6 +365,7 @@ class SyncDB:
     def _nodes_forget(self, remote_path):
         where, args = self._nodes_where_under(remote_path)
         self._conn.execute("DELETE FROM proton_nodes WHERE " + where, args)
+        self._conn.execute("DELETE FROM proton_listings WHERE " + where, args)
         base = _remote_base(remote_path)
         prefix = NODES_COMPLETE_PREFIX
         found = self._conn.execute(
@@ -388,6 +399,13 @@ class SyncDB:
             self._conn.execute(
                 "UPDATE proton_nodes SET remote_path = ?, parent_path = ? "
                 "WHERE uid = ?", (path2, parent2, uid))
+        moved = self._conn.execute(
+            "SELECT remote_path FROM proton_listings WHERE " + where,
+            args).fetchall()
+        for (path,) in moved:
+            self._conn.execute(
+                "UPDATE proton_listings SET remote_path = ? WHERE remote_path = ?",
+                (new_base + path[len(old_base):], path))
         self._drop_complete_marks_around(old_base)
         self._drop_complete_marks_around(new_base)
 
@@ -430,40 +448,123 @@ class SyncDB:
                 if child is None or _optional_text(child.get("uid")) != uid:
                     self._nodes_forget(path)
             for name, child in listed.items():
-                path = _remote_child(parent, name)
-                uid = _optional_text(child.get("uid"))
-                if uid is None:
-                    self._nodes_forget(path)
-                    continue
-                row = self._conn.execute(
-                    "SELECT remote_path FROM proton_nodes WHERE uid = ?",
-                    (uid,)).fetchone()
-                if row is not None and row[0] != path:
-                    self._nodes_move(row[0], path)
-                other = self._conn.execute(
-                    "SELECT uid FROM proton_nodes WHERE remote_path = ?",
-                    (path,)).fetchone()
-                if other is not None and other[0] != uid:
-                    self._nodes_forget(path)
-                values = (
-                    uid, path, parent,
-                    _optional_text(child.get("type")),
-                    _optional_int(child.get("claimed_size")),
-                    _optional_float(child.get("claimed_mtime")),
-                    _optional_text(child.get("sha1")),
-                    _optional_text(child.get("revision_uid")),
-                    _optional_float(seen_at),
-                )
-                assignments = ", ".join(
-                    "{c} = excluded.{c}".format(c=c)
-                    for c in _NODE_COLUMNS if c != "uid")
+                self._node_put(_remote_child(parent, name), child, seen_at)
+            if seen_at is not None:
                 self._conn.execute(
-                    "INSERT INTO proton_nodes ({cols}) VALUES ({marks}) "
-                    "ON CONFLICT(uid) DO UPDATE SET {a}".format(
-                        cols=", ".join(_NODE_COLUMNS),
-                        marks=", ".join("?" for _ in _NODE_COLUMNS),
-                        a=assignments),
-                    values)
+                    "INSERT INTO proton_listings (remote_path, listed_at) "
+                    "VALUES (?, ?) ON CONFLICT(remote_path) DO UPDATE SET "
+                    "listed_at = excluded.listed_at",
+                    (parent, float(seen_at)))
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+
+    def _node_put(self, path, child, seen_at):
+        """Record one item at ``path``: a known id elsewhere moves here with
+        its subtree, another id here is forgotten first. No id: forgotten."""
+        parent = _remote_base(os.path.dirname(path))
+        uid = _optional_text(child.get("uid"))
+        if uid is None:
+            self._nodes_forget(path)
+            return
+        row = self._conn.execute(
+            "SELECT remote_path FROM proton_nodes WHERE uid = ?",
+            (uid,)).fetchone()
+        if row is not None and row[0] != path:
+            self._nodes_move(row[0], path)
+        other = self._conn.execute(
+            "SELECT uid FROM proton_nodes WHERE remote_path = ?",
+            (path,)).fetchone()
+        if other is not None and other[0] != uid:
+            self._nodes_forget(path)
+        values = (
+            uid, path, parent,
+            _optional_text(child.get("type")),
+            _optional_int(child.get("claimed_size")),
+            _optional_float(child.get("claimed_mtime")),
+            _optional_text(child.get("sha1")),
+            _optional_text(child.get("revision_uid")),
+            _optional_float(seen_at),
+        )
+        assignments = ", ".join(
+            "{c} = excluded.{c}".format(c=c)
+            for c in _NODE_COLUMNS if c != "uid")
+        self._conn.execute(
+            "INSERT INTO proton_nodes ({cols}) VALUES ({marks}) "
+            "ON CONFLICT(uid) DO UPDATE SET {a}".format(
+                cols=", ".join(_NODE_COLUMNS),
+                marks=", ".join("?" for _ in _NODE_COLUMNS),
+                a=assignments),
+            values)
+
+    def record_node(self, remote_path, node, seen_at=None):
+        """Record ONE item at ``remote_path``, as an event of the stream
+        showed it (``node``: same keys as a ``record_listing`` child, without
+        ``name``). Its siblings are left alone: an event is not a listing."""
+        path = _remote_base(remote_path)
+        if path == "/":
+            return
+        try:
+            self._node_put(path, node or {}, seen_at)
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+
+    def forget_uid(self, uid):
+        """Forget the item with this id, wherever it is, with its subtree."""
+        row = self.node(uid)
+        if row is not None:
+            self.forget_nodes(row["remote_path"])
+
+    def node_uids(self):
+        return [r[0] for r in self._conn.execute("SELECT uid FROM proton_nodes")]
+
+    def listed_at(self, remote_path):
+        """When the content of the Proton folder ``remote_path`` was last
+        listed in full (a successful listing), or None."""
+        row = self._conn.execute(
+            "SELECT listed_at FROM proton_listings WHERE remote_path = ?",
+            (_remote_base(remote_path),)).fetchone()
+        return None if row is None else row[0]
+
+    def stream_bookmarks(self):
+        """{volume id: bookmark} of the event streams followed."""
+        prefix = STREAM_BOOKMARK_PREFIX
+        found = self._conn.execute(
+            "SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+            (len(prefix), prefix)).fetchall()
+        return {key[len(prefix):]: value for key, value in found if value}
+
+    def stream_since(self, scope_id):
+        return _optional_float(self.get_meta(STREAM_SINCE_PREFIX + scope_id))
+
+    def save_stream(self, scope_id, bookmark, since=None):
+        """The stream of ``scope_id`` was applied up to ``bookmark``; with
+        ``since``, it is followed without a gap from that time on (a start,
+        or a restart after Proton asked to read everything again)."""
+        try:
+            self._conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) "
+                "DO UPDATE SET value = excluded.value",
+                (STREAM_BOOKMARK_PREFIX + scope_id, str(bookmark)))
+            if since is not None:
+                self._conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) "
+                    "DO UPDATE SET value = excluded.value",
+                    (STREAM_SINCE_PREFIX + scope_id, repr(float(since))))
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+
+    def drop_stream(self, scope_id):
+        """The volume can no longer be read: its stream is no longer followed."""
+        try:
+            for prefix in (STREAM_BOOKMARK_PREFIX, STREAM_SINCE_PREFIX):
+                self._conn.execute("DELETE FROM meta WHERE key = ?",
+                                   (prefix + scope_id,))
             self._conn.commit()
         except BaseException:
             self._conn.rollback()

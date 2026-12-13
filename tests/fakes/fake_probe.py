@@ -5,6 +5,7 @@ experimental/events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
     fake_probe.py events changes [-k] [-e] [-j] <folder>
     fake_probe.py events changes -s [-k] [-e] [-j] <folder> [<folder> ...]
     fake_probe.py events changes -s [-k] [-j] [--check-only <folder> ...] [<folder> ...]
+    fake_probe.py events stream -j --input <file.json>
     fake_probe.py auth status -j
 
 It accepts exactly the options the real probe accepts (-s/--shared, -k/--keep,
@@ -29,6 +30,19 @@ are read. --check-only folders get the same check and nothing else: no record,
 no listing, only their uid kept (shared/checked.json); "checkOnly": true, and
 "replaced": true when another folder than last time is at the path.
 
+`events stream` (stream only mode) answers like the real probe: it keeps no
+state of its own for the caller, the bookmarks come from the input file. The
+fake Drive has no event log, so a bookmark names a snapshot of "My files"
+(uid → path, parent, name, type, trashed, content) saved in
+$PROTON_SYNC_EVENTS_DIR/stream/<bookmark>.json; the events since a bookmark
+are the differences between that snapshot and the Drive now, by uid: created
+(parents first), updated (moved, renamed, trashed or another content) and
+deleted. The volume of the fake Drive is "fakevol". A bookmark whose snapshot
+is missing answers a tree_refresh, like Proton asking to read everything
+again; so does FAKE_PROBE_STREAM_REFRESH. Same relevance rule as the real
+one: only events about a known item, or under one, or under a root, are
+reported (with the item decrypted); the others are counted.
+
 `auth status -j` answers like the real probe: exit 0 and
 {"signedIn": true, "primaryEmail": ..., "emails": [...]} for the account of the
 fake Drive (the one the fake CLI shows), exit 3 when not signed in, exit 4 when
@@ -46,6 +60,8 @@ Test controls, all in the environment:
   FAKE_PROBE_NOTE     text added to the notes of every run (to model a probe note)
   FAKE_PROBE_NO_SHARED  set: behave like a probe older than -s (rejects it)
   FAKE_PROBE_NO_CHECK   set: behave like a probe older than --check-only
+  FAKE_PROBE_NO_STREAM  set: behave like a probe older than `events stream`
+  FAKE_PROBE_STREAM_REFRESH  set: every stream read answers a tree_refresh
   FAKE_PROBE_SCRIPT   JSON file {"<run number>" or "ack": [{"op": "write", "path": "/my-files/x",
                       "text": "..."}, {"op": "trash", "path": ...},
                       {"op": "move", "from": ..., "to": ...}]} applied to the
@@ -53,7 +69,7 @@ Test controls, all in the environment:
                       arrives between two runs
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import base64
 import hashlib
@@ -260,9 +276,177 @@ def _auth_status(argv):
     return 0
 
 
+FAKE_VOLUME = "fakevol"
+
+
+def _volume_snapshot(state):
+    """{uid: item} of every node under /my-files, trashed ones included."""
+    by_path = {p: n for p, n in state["nodes"].items() if isinstance(n, dict)}
+    out = {}
+    for path, node in by_path.items():
+        if not path.startswith("/my-files/") or not node.get("uid"):
+            continue
+        parent_path, name = path.rsplit("/", 1)
+        parent = by_path.get(parent_path) or {}
+        item = {"uid": node["uid"], "path": path, "name": name,
+                "parentUid": parent.get("uid"), "type": node.get("type"),
+                "trashed": bool(node.get("trashed")),
+                "revisions": node.get("revisions") or 1}
+        if node.get("type") == "file":
+            data = base64.b64decode(node.get("content_b64") or "")
+            item["sha1"] = hashlib.sha1(data).hexdigest()
+            item["size"] = len(data)
+            item["modificationTime"] = remote_state.claimed_modification_time(
+                node.get("mtime"))
+            item["revisionUid"] = "%s-r%d" % (node["uid"], item["revisions"])
+        out[node["uid"]] = item
+    return out
+
+
+def _probe_node(item):
+    keys = ("uid", "parentUid", "name", "type", "trashed", "size",
+            "modificationTime", "revisionUid", "sha1")
+    return {k: item[k] for k in keys if item.get(k) is not None}
+
+
+def _stream(argv):
+    if os.environ.get("FAKE_PROBE_NO_STREAM"):
+        _fail("Command not found: events stream")
+    rest = argv[2:]
+    input_path = None
+    tokens = iter(rest)
+    for token in tokens:
+        if token in ("-j", "--json"):
+            continue
+        if token == "--input":
+            input_path = next(tokens, None)
+            continue
+        _fail("Unknown option '%s'" % token)
+    if not input_path:
+        _fail("--input <file.json> is required")
+    with open(input_path, "r", encoding="utf-8") as handle:
+        request = json.load(handle)
+    data_dir = os.environ.get("PROTON_SYNC_EVENTS_DIR")
+    if not data_dir:
+        _fail("fake: PROTON_SYNC_EVENTS_DIR is unset")
+    os.makedirs(os.path.join(data_dir, "stream"), exist_ok=True)
+    run_number = _count_run(data_dir)
+    log = os.environ.get("FAKE_PROBE_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"args": argv, "data_dir": data_dir,
+                                     "run": run_number,
+                                     "request": request}) + "\n")
+    fault = _fault_for(run_number, True)
+    if fault == "fail":
+        _fail("Error: the Proton service did not answer")
+    if fault == "nosession":
+        _fail("Error: not signed in. Run 'auth login' first.")
+    if fault == "hang":
+        time.sleep(600)
+    _apply_script(run_number, True)
+    state = remote_state.load(os.environ.get("FAKE_PROTON_STATE"))
+    remote_state.assign_uids(state)
+    now = _volume_snapshot(state)
+
+    def save_snapshot():
+        counter = os.path.join(data_dir, "stream", "next")
+        try:
+            with open(counter, "r", encoding="utf-8") as handle:
+                number = int(handle.read().strip() or 0) + 1
+        except (OSError, ValueError):
+            number = 1
+        with open(counter, "w", encoding="utf-8") as handle:
+            handle.write(str(number))
+        mark = "fk-%d" % number
+        with open(os.path.join(data_dir, "stream", mark + ".json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump(now, handle)
+        return mark
+
+    relevant = set(request.get("known") or [])
+    roots = []
+    for root in request.get("roots") or []:
+        folder = remote_state.normalize(root.get("path"))
+        uid, problem = _place(state, folder, root.get("uid"))
+        if problem:
+            entry = {"path": root.get("path")}
+            entry.update(problem)
+            roots.append(entry)
+            continue
+        roots.append({"path": root.get("path"), "uid": uid,
+                      "scopeId": FAKE_VOLUME})
+        relevant.add(uid)
+    scopes = []
+    bookmarks = request.get("bookmarks") or {}
+    for scope_id, mark in bookmarks.items():
+        scope = {"scopeId": scope_id, "from": mark, "last": mark,
+                 "started": False, "eventsRead": 0, "ignored": 0,
+                 "events": []}
+        old_path = os.path.join(data_dir, "stream", str(mark) + ".json")
+        if scope_id != FAKE_VOLUME:
+            scope["error"] = "Volume not found"
+            scopes.append(scope)
+            continue
+        try:
+            with open(old_path, "r", encoding="utf-8") as handle:
+                old = json.load(handle)
+        except (OSError, ValueError):
+            old = None
+        last = save_snapshot()
+        if old is None or os.environ.get("FAKE_PROBE_STREAM_REFRESH"):
+            scope["events"].append({"eventId": last, "type": "tree_refresh"})
+            scope["eventsRead"] = 1
+            scope["last"] = last
+            scopes.append(scope)
+            continue
+        events = []
+        created = sorted((u for u in now if u not in old),
+                         key=lambda u: now[u]["path"].count("/"))
+        for u in created:
+            events.append(("node_created", now[u]))
+        for u in sorted(now, key=lambda u: now[u]["path"].count("/")):
+            if u in old and any(now[u].get(k) != old[u].get(k) for k in (
+                    "path", "trashed", "sha1", "size", "revisions")):
+                events.append(("node_updated", now[u]))
+        for u in old:
+            if u not in now:
+                events.append(("node_deleted", old[u]))
+        for number, (kind, item) in enumerate(events, 1):
+            scope["eventsRead"] += 1
+            event = {"eventId": "%s.%d" % (last, number), "type": kind,
+                     "nodeUid": item["uid"]}
+            if item.get("parentUid"):
+                event["parentNodeUid"] = item["parentUid"]
+            event["isTrashed"] = item.get("trashed", False)
+            if kind == "node_deleted":
+                if item["uid"] in relevant:
+                    scope["events"].append(event)
+                else:
+                    scope["ignored"] += 1
+                continue
+            if item["uid"] in relevant or item.get("parentUid") in relevant:
+                event["node"] = _probe_node(item)
+                scope["events"].append(event)
+                if item.get("type") == "folder" and not item.get("trashed"):
+                    relevant.add(item["uid"])
+            else:
+                scope["ignored"] += 1
+        scope["last"] = last
+        scopes.append(scope)
+    if any("uid" in r for r in roots) and FAKE_VOLUME not in bookmarks:
+        scopes.append({"scopeId": FAKE_VOLUME, "from": None,
+                       "last": save_snapshot(), "started": True,
+                       "eventsRead": 0, "ignored": 0, "events": []})
+    print(json.dumps({"roots": roots, "scopes": scopes}))
+    return 0
+
+
 def main(argv):
     if argv[:2] == ["auth", "status"]:
         return _auth_status(argv)
+    if argv[:2] == ["events", "stream"]:
+        return _stream(argv)
     if argv[:2] != ["events", "changes"]:
         _fail("Unknown command: %s" % " ".join(argv[:2]))
     rest = argv[2:]
@@ -402,10 +586,11 @@ def _place(state, folder, known_uid):
             if node.get("uid") == known_uid and node.get("type") == "folder":
                 if node.get("trashed"):
                     problem = {"error": "%s is in the trash (itself or a parent "
-                               "folder)" % folder, "missing": "trashed"}
+                               "folder)" % folder, "missing": "trashed",
+                               "uid": known_uid}
                 elif path != folder:
                     problem = {"error": "%s was moved to %s" % (folder, path),
-                               "missing": "moved"}
+                               "missing": "moved", "uid": known_uid}
                     if path.startswith("/my-files/"):
                         problem["nowAt"] = path
                     else:
