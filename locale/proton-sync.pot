@@ -5065,3 +5065,12 @@ msgid ""
 "   ⚠  Proton ids are no longer recorded for this pass ({e}); the pass goes "
 "on."
 msgstr ""
+
+msgid ""
+"[events] Proton asked to read everything again on one volume: the picture of "
+"Proton kept for the one-way mappings is complete again folder by folder, as "
+"each one is next listed."
+msgstr ""
+
+msgid "the output has no valid \"roots\" and \"scopes\" lists"
+msgstr ""
