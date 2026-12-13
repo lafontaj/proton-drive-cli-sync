@@ -5060,3 +5060,8 @@ msgid ""
 "with the same name; this mapping is compared again in full on the next "
 "scheduled or manual pass, or with “Prime the cache”."
 msgstr ""
+
+msgid ""
+"   ⚠  Proton ids are no longer recorded for this pass ({e}); the pass goes "
+"on."
+msgstr ""
