@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.30.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.31.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -1681,6 +1681,9 @@ def ensure_remote_path(path, known_absent=False):
             # « -- » : un nom de dossier qui commence par « - » serait lu comme
             # une option (même défaut que pour l'envoi, cf. upload_batch).
             res = run_cli(["filesystem", "create-folder", "--", parent, part])
+            if res.returncode == 0:
+                # Un dossier créé après les listings : la base ne le connaît pas.
+                _NODES["created"] = True
             if res.returncode != 0 and not _already_exists_error(res.stderr):
                 # Permission refusée : destination non inscriptible. On s'arrête
                 # ICI (un seul message) — inutile de tenter les uploads ni de
@@ -1699,6 +1702,100 @@ def ensure_remote_path(path, known_absent=False):
                 continue        # création en échec : ne PAS tenir ce segment pour connu
         _REMOTE_KNOWN.add(current)
     return True
+
+
+# ── Mémoire des identifiants Proton (table proton_nodes de la base SQLite) ──
+#
+# Chaque listing Proton RÉUSSI est inscrit dans la base du fichier de mappings
+# (syncdb.SyncDB.record_listing) : l'identifiant de chaque élément, avec ce que
+# Proton en déclare. Tous les mappings, envoi seul comme bidirectionnel. Aucun
+# appel de plus à Proton : on garde ce qu'on lisait déjà, puis jetait.
+#
+# Rien dans le moteur ne lit encore cette table : elle prépare le rattachement
+# des événements de la sonde à un mapping (lot 2). Elle ne doit donc JAMAIS
+# arrêter un passage : à la moindre erreur, une ligne, et le passage continue
+# sans elle. Rien n'est écrit en essai à blanc, ni hors d'un passage du moteur
+# (l'éditeur liste aussi Proton, mais n'appelle pas nodes_begin).
+_NODES = {"config": None, "db": None, "off": True, "created": False}
+
+
+def nodes_begin(config_path, dry_run=False):
+    """Active l'inscription pour ce passage (fichier de mappings ``config_path``)."""
+    _NODES.update(config=config_path, db=None, off=bool(dry_run) or not config_path)
+
+
+def nodes_end():
+    db, _NODES["db"] = _NODES.get("db"), None
+    _NODES["off"] = True
+    if db is not None:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
+atexit.register(nodes_end)
+
+
+def _nodes_db():
+    if _NODES["off"]:
+        return None
+    if _NODES["db"] is None:
+        try:
+            import syncdb
+            _NODES["db"] = syncdb.SyncDB(syncdb.database_path(_NODES["config"]))
+        except Exception as exc:
+            _nodes_failed(exc)
+            return None
+    return _NODES["db"]
+
+
+def _nodes_failed(exc):
+    """Une erreur de la base : on le dit une fois, et on continue sans elle."""
+    print(_("   ⚠  Proton ids are no longer recorded for this pass ({e}); "
+            "the pass goes on.").format(e=exc))
+    _NODES["off"] = True
+    db, _NODES["db"] = _NODES.get("db"), None
+    if db is not None:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
+def _nodes_call(method, *args):
+    db = _nodes_db()
+    if db is None:
+        return
+    try:
+        getattr(db, method)(*args)
+    except Exception as exc:
+        _nodes_failed(exc)
+
+
+def _nodes_record(remote_path, listing):
+    children = [{
+        "name": name,
+        "uid": meta.get("node_id"),
+        "type": meta.get("type"),
+        "claimed_size": meta.get("claimed_size"),
+        "claimed_mtime": meta.get("mtime"),
+        "sha1": meta.get("sha1"),
+        "revision_uid": meta.get("revision_uid"),
+    } for name, meta in listing.items()]
+    _nodes_call("record_listing", remote_path, children, time.time())
+
+
+def _nodes_forget(remote_path):
+    _nodes_call("forget_nodes", remote_path)
+
+
+def _nodes_move(old_path, new_path):
+    _nodes_call("move_nodes", old_path, new_path)
+
+
+def _nodes_mark_complete(remote_root):
+    _nodes_call("nodes_mark_complete", remote_root, time.time())
 
 
 class RemoteListing(dict):
@@ -1766,6 +1863,13 @@ def get_remote_listing(remote_path, verbose=False):
         node_id = _unwrap(item.get("uid"))
         if not isinstance(node_id, str) or not node_id:
             node_id = None
+        # Identifiant de la révision active, si le CLI le donne : il distingue
+        # une modification d'un simple changement de nom. Inscrit seulement.
+        revision_uid = None
+        if isinstance(active_rev, dict):
+            revision_uid = _unwrap(active_rev.get("uid"))
+            if not isinstance(revision_uid, str) or not revision_uid:
+                revision_uid = None
         listing[name] = {
             "size": size,
             "mtime": mtime,
@@ -1773,10 +1877,12 @@ def get_remote_listing(remote_path, verbose=False):
             "type": rtype,
             "claimed_size": claimed_size,
             "node_id": node_id,
+            "revision_uid": revision_uid,
         }
         if rtype == "folder":
             _remember_remote(remote_path.rstrip("/") + "/" + name)
     _remember_remote(remote_path)
+    _nodes_record(remote_path, listing)
     return RemoteListing(listing, ok=True)
 
 
@@ -2411,6 +2517,7 @@ def remote_trash(remote_path, permanent=False, dry_run=False):
         return False
     print(f"    🗑  " + _("sent to trash") + f" : {remote_path}")
     _RUN.add("items_trashed")
+    _nodes_forget(remote_path)
     return True
 
 
@@ -2439,6 +2546,8 @@ def remote_rename(remote_path, new_name, dry_run=False):
             p=remote_path, n=new_name, e=_cli_failure_reason(res)))
         _RUN.add("rename_failed")
         return False
+    _nodes_move(remote_path, remote_path.rstrip("/").rsplit("/", 1)[0]
+                + "/" + new_name)
     return True
 
 
@@ -2460,7 +2569,14 @@ def remote_move(remote_paths, target_parent, dry_run=False):
         reason = refused[-1] if refused else _cli_failure_reason(res)
         print(_("    ❌ move into {t} failed: {e}").format(t=target_parent, e=reason))
         _RUN.add("move_failed")
+        # Ce qui a bougé ou non n'est pas sûr : on oublie les éléments
+        # concernés ; le prochain listing de chaque dossier les réinscrira.
+        for path in remote_paths:
+            _nodes_forget(path)
         return False
+    for path in remote_paths:
+        _nodes_move(path, target_parent.rstrip("/") + "/"
+                    + path.rstrip("/").rsplit("/", 1)[-1])
     return True
 
 
@@ -4317,6 +4433,7 @@ def main():
         print(_("   Lock: {p}").format(p=LOCK_FILE))
         print(_("   (If you are sure no other instance is running, delete this file.)"))
         sys.exit(1)
+    nodes_begin(args.config, args.dry_run)
 
     # Horloge du passage : sert à last-run.json, y compris si l'auth échoue
     # juste après. Pas avant le verrou : un code 1 ne publie rien.
@@ -4824,6 +4941,8 @@ def main():
         # Exclusions effectives pour ce mapping = globales + propres au mapping.
         eff_ex = mapping_exclusions(m, global_ex)
         if m["type"] == "folder":
+            _nodes_sent_before = _RUN.files_uploaded
+            _NODES["created"] = False
             # sync_folder_guarded applique le garde-fou de montage avant toute
             # suppression. Le mode de suppression (corbeille/définitif) est celui
             # déclaré dans le mapping ('delete_mode') — il fait foi.
@@ -4839,6 +4958,16 @@ def main():
                 _RUN.add("mappings_complete")
                 if not args.dry_run and (args.verify_hash or args.ignore_cache or _fresh):
                     cache.mark_sha1_verified(m["source"], time.time())
+                    # Même condition : chaque dossier du mapping a été listé
+                    # sans échec. La base connaît alors tout son arbre Proton,
+                    # sauf ce que ce passage a envoyé ou créé APRÈS ses
+                    # listings : dans ce cas, pas de marque ; un passage qui
+                    # relit tout sans rien changer la posera.
+                    if (_RUN.files_uploaded == _nodes_sent_before
+                            and not _NODES["created"]):
+                        _nodes_mark_complete(
+                            m["dest_parent"].rstrip("/") + "/"
+                            + os.path.basename(os.path.normpath(m["source"])))
             health.append((m["source"], bool(complete), _take_unreadable()))
             _report_links()
         else:

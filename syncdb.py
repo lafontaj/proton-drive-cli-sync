@@ -2,9 +2,22 @@
 
 The path comes from ``config.DATA_DIR`` (or an explicit directory). This
 module does not call the Proton CLI and does not decide uploads or downloads.
+
+Two kinds of rows live here and must not be confused:
+
+- ``files`` and ``folders`` hold what a two-way mapping last AGREED on with
+  Proton. A row there means "both sides were equal".
+- ``proton_nodes`` holds what Proton LAST SHOWED, for every mapping, one-way
+  or two-way: the node id of each listed item and its claimed metadata. It
+  agrees on nothing. It is filled from listings the engine makes anyway, so
+  the events probe can later attach an event (which names node ids only) to a
+  mapping and a path without walking the whole tree a second time.
+
+The table was added without changing ``schema_version``: older code ignores
+it, and a database it created is still opened by them.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import os
 import sqlite3
@@ -66,7 +79,45 @@ CREATE TABLE IF NOT EXISTS folders (
     local_seen INTEGER NOT NULL DEFAULT 0,
     remote_seen INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS proton_nodes (
+    uid TEXT PRIMARY KEY,
+    remote_path TEXT NOT NULL UNIQUE,
+    parent_path TEXT NOT NULL,
+    type TEXT,
+    claimed_size INTEGER,
+    claimed_mtime REAL,
+    sha1 TEXT,
+    revision_uid TEXT,
+    seen_at REAL
+);
+CREATE INDEX IF NOT EXISTS proton_nodes_by_parent ON proton_nodes (parent_path);
 """
+
+_NODE_COLUMNS = (
+    "uid",
+    "remote_path",
+    "parent_path",
+    "type",
+    "claimed_size",
+    "claimed_mtime",
+    "sha1",
+    "revision_uid",
+    "seen_at",
+)
+
+# Meta key that says a mapping's Proton tree was read in full (see
+# SyncDB.nodes_mark_complete). The remote root of the mapping follows it.
+NODES_COMPLETE_PREFIX = "proton_nodes_complete:"
+
+
+def _remote_base(remote_path):
+    """``remote_path`` without a trailing slash; the root stays ``/``."""
+    base = os.fspath(remote_path).rstrip("/")
+    return base or "/"
+
+
+def _remote_child(parent, name):
+    return ("/" + name) if parent == "/" else (parent + "/" + name)
 
 def database_path(mappings_file, data_dir=None):
     """Path of the SQLite file for ``mappings_file``.
@@ -290,6 +341,184 @@ class SyncDB:
             (local_path,),
         )
         self._conn.commit()
+
+    # ── proton_nodes : what Proton last showed ─────────────────────────────
+
+    def _nodes_where_under(self, remote_path):
+        base = _remote_base(remote_path)
+        if base == "/":
+            return "1 = 1", ()
+        prefix = base + "/"
+        return ("(remote_path = ? OR substr(remote_path, 1, ?) = ?)",
+                (base, len(prefix), prefix))
+
+    def _nodes_forget(self, remote_path):
+        where, args = self._nodes_where_under(remote_path)
+        self._conn.execute("DELETE FROM proton_nodes WHERE " + where, args)
+        base = _remote_base(remote_path)
+        prefix = NODES_COMPLETE_PREFIX
+        found = self._conn.execute(
+            "SELECT key FROM meta WHERE substr(key, 1, ?) = ?",
+            (len(prefix), prefix)).fetchall()
+        for (key,) in found:
+            root = key[len(prefix):]
+            if base == "/" or root == base or root.startswith(base + "/"):
+                # The mapping's own folder (or one above it) is gone: its tree
+                # is no longer known. Something forgotten INSIDE the mapping
+                # leaves the mark alone: the table still says what is there.
+                self._conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+
+    def _nodes_move(self, old_path, new_path):
+        old_base = _remote_base(old_path)
+        new_base = _remote_base(new_path)
+        if old_base == new_base or old_base == "/":
+            return
+        self._nodes_forget(new_base)
+        where, args = self._nodes_where_under(old_base)
+        found = self._conn.execute(
+            "SELECT uid, remote_path, parent_path FROM proton_nodes WHERE "
+            + where, args).fetchall()
+        new_parent = _remote_base(os.path.dirname(new_base))
+        for uid, path, parent in found:
+            path2 = new_base + path[len(old_base):]
+            if path == old_base:
+                parent2 = new_parent
+            else:
+                parent2 = new_base + parent[len(old_base):]
+            self._conn.execute(
+                "UPDATE proton_nodes SET remote_path = ?, parent_path = ? "
+                "WHERE uid = ?", (path2, parent2, uid))
+        self._drop_complete_marks_around(old_base)
+        self._drop_complete_marks_around(new_base)
+
+    def _drop_complete_marks_around(self, base):
+        prefix = NODES_COMPLETE_PREFIX
+        found = self._conn.execute(
+            "SELECT key FROM meta WHERE substr(key, 1, ?) = ?",
+            (len(prefix), prefix)).fetchall()
+        for (key,) in found:
+            root = key[len(prefix):]
+            if root == base or root.startswith(base + "/"):
+                self._conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+
+    def record_listing(self, parent_path, children, seen_at=None):
+        """Record a SUCCESSFUL listing of the Proton folder ``parent_path``.
+
+        ``children`` is a list of dicts with ``name`` and ``uid``, and
+        optionally ``type``, ``claimed_size``, ``claimed_mtime``, ``sha1`` and
+        ``revision_uid``. A listing is the whole truth about the folder's
+        direct content: a child no longer listed is forgotten with everything
+        below it, a child that came back with another id replaces the old one,
+        and a known id met at a new path is moved there with its subtree.
+        A child without an id cannot be recorded and is forgotten.
+
+        Never call this for a listing that FAILED: an unreadable folder is
+        not an empty one."""
+        parent = _remote_base(parent_path)
+        listed = {}
+        for child in children or ():
+            name = child.get("name") if isinstance(child, dict) else None
+            if isinstance(name, str) and name and "/" not in name:
+                listed[name] = child
+        try:
+            known = self._conn.execute(
+                "SELECT uid, remote_path FROM proton_nodes WHERE parent_path = ?",
+                (parent,)).fetchall()
+            for uid, path in known:
+                name = path[len(parent):].lstrip("/") if parent != "/" else path[1:]
+                child = listed.get(name)
+                if child is None or _optional_text(child.get("uid")) != uid:
+                    self._nodes_forget(path)
+            for name, child in listed.items():
+                path = _remote_child(parent, name)
+                uid = _optional_text(child.get("uid"))
+                if uid is None:
+                    self._nodes_forget(path)
+                    continue
+                row = self._conn.execute(
+                    "SELECT remote_path FROM proton_nodes WHERE uid = ?",
+                    (uid,)).fetchone()
+                if row is not None and row[0] != path:
+                    self._nodes_move(row[0], path)
+                other = self._conn.execute(
+                    "SELECT uid FROM proton_nodes WHERE remote_path = ?",
+                    (path,)).fetchone()
+                if other is not None and other[0] != uid:
+                    self._nodes_forget(path)
+                values = (
+                    uid, path, parent,
+                    _optional_text(child.get("type")),
+                    _optional_int(child.get("claimed_size")),
+                    _optional_float(child.get("claimed_mtime")),
+                    _optional_text(child.get("sha1")),
+                    _optional_text(child.get("revision_uid")),
+                    _optional_float(seen_at),
+                )
+                assignments = ", ".join(
+                    "{c} = excluded.{c}".format(c=c)
+                    for c in _NODE_COLUMNS if c != "uid")
+                self._conn.execute(
+                    "INSERT INTO proton_nodes ({cols}) VALUES ({marks}) "
+                    "ON CONFLICT(uid) DO UPDATE SET {a}".format(
+                        cols=", ".join(_NODE_COLUMNS),
+                        marks=", ".join("?" for _ in _NODE_COLUMNS),
+                        a=assignments),
+                    values)
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+
+    def forget_nodes(self, remote_path):
+        """Forget ``remote_path`` and everything below it (it was trashed)."""
+        try:
+            self._nodes_forget(remote_path)
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+
+    def move_nodes(self, old_path, new_path):
+        """``old_path`` was renamed or moved to ``new_path`` on Proton."""
+        try:
+            self._nodes_move(old_path, new_path)
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+
+    def node(self, uid):
+        row = self._conn.execute(
+            "SELECT {c} FROM proton_nodes WHERE uid = ?".format(
+                c=", ".join(_NODE_COLUMNS)), (uid,)).fetchone()
+        return None if row is None else dict(zip(_NODE_COLUMNS, row))
+
+    def node_at(self, remote_path):
+        row = self._conn.execute(
+            "SELECT {c} FROM proton_nodes WHERE remote_path = ?".format(
+                c=", ".join(_NODE_COLUMNS)),
+            (_remote_base(remote_path),)).fetchone()
+        return None if row is None else dict(zip(_NODE_COLUMNS, row))
+
+    def nodes_under(self, remote_path):
+        """Every recorded node at or below ``remote_path``."""
+        where, args = self._nodes_where_under(remote_path)
+        found = self._conn.execute(
+            "SELECT {c} FROM proton_nodes WHERE {w} ORDER BY remote_path".format(
+                c=", ".join(_NODE_COLUMNS), w=where), args).fetchall()
+        return [dict(zip(_NODE_COLUMNS, row)) for row in found]
+
+    def nodes_mark_complete(self, remote_root, when):
+        """Every folder of the mapping rooted at ``remote_root`` was listed,
+        without a failure, by one pass. Files that pass SENT are not in the
+        table yet: their ids come later (listing or event)."""
+        self.set_meta(NODES_COMPLETE_PREFIX + _remote_base(remote_root),
+                      repr(float(when)))
+
+    def nodes_complete(self, remote_root):
+        """The time the mapping was last read in full, or None."""
+        value = self.get_meta(NODES_COMPLETE_PREFIX + _remote_base(remote_root))
+        return _optional_float(value)
 
     def forget_tree(self, local_dir):
         """Drop every file and folder row at or below ``local_dir``.

@@ -750,3 +750,21 @@ def test_local_deletion_trashes_while_another_file_waits_on_a_conflict(
     assert again.returncode == 0, again.stdout + again.stderr
     assert not (src / "Docs" / "b.txt").exists()
     assert "[download]" not in again.stdout
+
+
+def test_two_way_listings_feed_the_proton_nodes_table_too(
+        fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """Both modes fill the same table; the agreed rows keep their meaning."""
+    src = local_tree({"Two/a.txt": (b"AAAA", 1_000_000_000)})
+    cfg = write_mappings([_mapping(src / "Two", "/my-files/TwoWay")])
+    assert engine(cfg).returncode == 0
+    again = engine(cfg)
+    assert again.returncode == 0, again.stdout + again.stderr
+    remote = "/my-files/TwoWay/Two/a.txt"
+    with syncdb.SyncDB(_db(isolated_home, cfg)) as db:
+        node = db.node_at(remote)
+        agreed = db.get(str(src / "Two" / "a.txt"))
+    assert node is not None
+    assert agreed is not None and agreed["state"] == "synced"
+    assert node["uid"] == agreed["remote_node_id"]
+    assert node["sha1"] == agreed["sha1"]
