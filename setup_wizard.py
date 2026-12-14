@@ -19,7 +19,7 @@ Ouverture : seul au premier lancement (aucun settings.json), sinon par le
 bouton « Setup assistant… » de l'éditeur, ou proposé aux pages du NAS quand
 on coche « Use a NAS » dans la Configuration.
 """
-__version__ = "1.1.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.3.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import getpass
 import os
@@ -38,6 +38,10 @@ except ImportError:
 import config as appconfig
 import realtime_manager
 import schedule_manager
+try:
+    import twoway_events
+except Exception:           # sans le module : l'étape de la sonde se tait
+    twoway_events = None
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CLI_DOWNLOAD_URL = "https://proton.me/download/drive/cli/index.html"
@@ -47,8 +51,8 @@ MUTED = "#555577"
 
 # Ordre des pages. « nas » ouvre l'assistant directement au dossier partagé
 # (activation du NAS sur une installation existante).
-PAGES = ["welcome", "cli", "login", "mode", "shared", "pairs", "watcher",
-         "services", "done"]
+PAGES = ["welcome", "cli", "login", "probe", "mode", "shared", "pairs",
+         "watcher", "services", "done"]
 START_AT = {"welcome": "welcome", "nas": "shared"}
 
 
@@ -263,7 +267,8 @@ class SetupWizard(tk.Toplevel):
         titles = {
             "welcome": _("Welcome"),
             "cli": _("Proton Drive CLI"),
-            "login": _("Sign in to Proton"),
+            "login": _("Connect the Proton Drive CLI"),
+            "probe": _("Events probe"),
             "mode": _("Local only, or with a NAS"),
             "shared": _("NAS — shared folder"),
             "pairs": _("NAS — data folders"),
@@ -272,7 +277,7 @@ class SetupWizard(tk.Toplevel):
             "done": _("Ready"),
         }
         self.head_title.configure(text=titles[name])
-        # Numérotation des étapes réelles (1 = CLI … 7 = services), comme la
+        # Numérotation des étapes réelles (1 = CLI … 8 = services), comme la
         # liste de la page d'accueil ; ni l'accueil ni la fin ne comptent.
         steps = len(PAGES) - 2
         self.head_step.configure(
@@ -291,7 +296,8 @@ class SetupWizard(tk.Toplevel):
             self.btn_next.configure(text=_("Finish"), state="normal")
             return
         self.btn_next.configure(text=_("Next ›"))
-        needs_check = name in ("cli", "login", "shared", "watcher", "services")
+        needs_check = (name in ("cli", "login", "shared", "watcher", "services")
+                       or (name == "probe" and self.probe_var.get()))
         ok = (not needs_check) or self._page_ok.get(name, False)
         self.btn_next.configure(
             state="normal" if ok and not self._busy else "disabled")
@@ -359,11 +365,13 @@ class SetupWizard(tk.Toplevel):
             "Drive, step by step. Each step is checked before you move on."))
         self._text(f, _(
             "1. The Proton Drive CLI, which does the actual transfers.\n"
-            "2. Signing in to your Proton account.\n"
-            "3. Local only, or with a NAS.\n"
-            "4–6. For a NAS: the shared folder, the data folders, and the "
+            "2. Connecting the CLI to your Proton account.\n"
+            "3. The events probe, which tells what changed on Proton "
+            "(recommended).\n"
+            "4. Local only, or with a NAS.\n"
+            "5–7. For a NAS: the shared folder, the data folders, and the "
             "watcher that runs on the NAS.\n"
-            "7. The nightly pass and real time.\n"
+            "8. The nightly pass and real time.\n"
             "At the end, the system is running and only waits for the folders "
             "you want to back up."))
         self._text(f, _(
@@ -472,8 +480,10 @@ class SetupWizard(tk.Toplevel):
 
     def _build_login(self, f):
         self._text(f, _(
-            "A browser window opens for you to sign in to Proton. Your password "
-            "and 2FA stay in the browser — this application never sees them."))
+            "The Proton Drive CLI, which does the transfers, connects to your "
+            "account: a browser window opens. Your password and 2FA stay in "
+            "the browser — this application never sees them. The events probe "
+            "connects on its own, at the next step."))
         row = ttk.Frame(f)
         row.pack(anchor="w", pady=(0, 6))
         ttk.Button(row, text=_("Sign in…"), command=self._login).pack(side="left")
@@ -513,7 +523,7 @@ class SetupWizard(tk.Toplevel):
             if ok is True:
                 self._page_ok["login"] = True
                 self.login_dot.set(GREEN)
-                self.login_msg.set(_("Connected to Proton."))
+                self.login_msg.set(_("CLI connected to Proton."))
                 try:
                     self.app._refresh_auth_indicator()
                 except Exception:
@@ -524,7 +534,122 @@ class SetupWizard(tk.Toplevel):
             self._refresh_nav()
         self._run(realtime_manager.check_auth, done)
 
-    # ---------- 3. Mode ----------
+    # ---------- 3. Sonde d'événements ----------
+
+    def _build_probe(self, f):
+        self._text(f, _(
+            "The events probe reads what changes on Proton. Two-way folders "
+            "need it; for the folders that are only sent, it checks that "
+            "their Proton folder is still there and signals what was changed "
+            "on Proton by something else than this application. Without it, "
+            "sending works as before."))
+        self._text(f, _(
+            "It is downloaded from the release of this project on GitHub "
+            "(about 90 MB) and checked against the fingerprint this version "
+            "expects. It signs in on its own, with the same Proton account: a "
+            "browser window opens again."), muted=True)
+        self.probe_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text=_("Use the events probe (recommended)"),
+                        variable=self.probe_var,
+                        command=self._refresh_nav).pack(anchor="w",
+                                                        pady=(0, 6))
+        row = ttk.Frame(f)
+        row.pack(anchor="w", pady=(0, 6))
+        self.probe_install_btn = ttk.Button(
+            row, text=_("⬇ Install the events probe"),
+            command=self._install_probe)
+        self.probe_install_btn.pack(side="left")
+        ttk.Button(row, text=_("Sign in…"), command=self._probe_login).pack(
+            side="left", padx=(6, 0))
+        ttk.Button(row, text=_("Check again"), command=self._check_probe).pack(
+            side="left", padx=(6, 0))
+        self.probe_dot, self.probe_msg = self._status_row(f)
+
+    def _enter_probe(self):
+        if not self._page_ok.get("probe"):
+            self._check_probe()
+
+    def _install_probe(self):
+        if twoway_events is None:
+            return
+
+        def done(_ok):
+            self._check_probe()
+        # Le geste de l'éditeur, tel quel : confirmation, fil, empreinte.
+        self.app.on_install_probe(parent=self, on_done=done)
+
+    def _probe_login(self):
+        if twoway_events is None:
+            return
+        steps = [(_("Events probe"), twoway_events.login_command())]
+        self.ui.ProtonLoginDialog(self, on_done=lambda: self.after(
+            300, self._check_probe), steps=steps)
+
+    def _check_probe(self):
+        self._page_ok["probe"] = False
+        if twoway_events is None:
+            self.probe_dot.set(GREY)
+            self.probe_msg.set(_("The events probe module is missing."))
+            self.probe_install_btn.configure(state="disabled")
+            self._refresh_nav()
+            return
+        self.probe_dot.set(BLUE)
+        self.probe_msg.set(_("Checking the events probe…"))
+        account = getattr(self.app, "_account_email", None)
+
+        def work():
+            state, version = twoway_events.probe_install_state()
+            doc = (twoway_events.check_session(account, force=True)
+                   if state != twoway_events.PROBE_MISSING else None)
+            return state, version, doc
+
+        def done(res):
+            if isinstance(res, Exception):
+                self.probe_dot.set(RED)
+                self.probe_install_btn.configure(state="normal")
+                self.probe_msg.set(str(res))
+                self._refresh_nav()
+                return
+            state, version, doc = res
+            expected = twoway_events.PROBE_VERSION
+            # Grisé quand la version attendue est déjà là ; actif sinon, pour
+            # que la page garde la même disposition dans tous les cas.
+            self.probe_install_btn.configure(
+                state=("disabled" if state == twoway_events.PROBE_OK
+                       else "normal"))
+            if state == twoway_events.PROBE_MISSING:
+                self.probe_dot.set(YELLOW)
+                self.probe_msg.set(_("Not installed. Press “⬇ Install the "
+                                     "events probe”."))
+            elif state == twoway_events.PROBE_OTHER:
+                self.probe_dot.set(YELLOW)
+                self.probe_msg.set(_("Version {v} installed, {e} expected. "
+                                     "Press “⬇ Install the events probe”."
+                                     ).format(v=version, e=expected))
+            elif not isinstance(doc, dict) or doc.get("state") != "signed-in":
+                self.probe_dot.set(YELLOW)
+                self.probe_msg.set(_("Installed, not signed in yet. Press "
+                                     "“Sign in…”."))
+            elif doc.get("same_account") is False:
+                self.probe_dot.set(RED)
+                self.probe_msg.set(_("Signed in to another account ({u}): "
+                                     "sign it out, then in again with the "
+                                     "account of the CLI.").format(
+                                         u=doc.get("primary") or ""))
+            else:
+                self._page_ok["probe"] = True
+                self.probe_dot.set(GREEN)
+                self.probe_msg.set(_("Events probe {v}, connected to {u}."
+                                     ).format(v=version or expected,
+                                              u=doc.get("primary") or ""))
+                try:
+                    self.app._refresh_probe_line(force=True)
+                except Exception:
+                    pass
+            self._refresh_nav()
+        self._run(work, done)
+
+    # ---------- 4. Mode ----------
 
     def _build_mode(self, f):
         self.nas_var = tk.BooleanVar(value=appconfig.nas_enabled())
@@ -545,7 +670,7 @@ class SetupWizard(tk.Toplevel):
         appconfig.set_nas_enabled(bool(self.nas_var.get()))
         return True
 
-    # ---------- 4. Dossier partagé ----------
+    # ---------- 5. Dossier partagé ----------
 
     def _build_shared(self, f):
         self._text(f, _(
@@ -657,7 +782,7 @@ class SetupWizard(tk.Toplevel):
             self._refresh_nav()
         self._run(work, done)
 
-    # ---------- 5. Correspondances ----------
+    # ---------- 6. Correspondances ----------
 
     def _build_pairs(self, f):
         self._text(f, _(
@@ -721,7 +846,7 @@ class SetupWizard(tk.Toplevel):
         self._invalidate("watcher")
         return True
 
-    # ---------- 6. Watcher du NAS ----------
+    # ---------- 7. Watcher du NAS ----------
 
     def _build_watcher(self, f):
         self._text(f, _(
@@ -852,7 +977,7 @@ class SetupWizard(tk.Toplevel):
             self._refresh_nav()
         self._run(work, done)
 
-    # ---------- 7. Planification et temps réel ----------
+    # ---------- 8. Planification et temps réel ----------
 
     def _build_services(self, f):
         self._text(f, _(
@@ -1025,7 +1150,7 @@ class SetupWizard(tk.Toplevel):
         self.ui._safe_grab(self)
         return ok
 
-    # ---------- 8. Fin ----------
+    # ---------- 9. Fin ----------
 
     def _build_done(self, f):
         self._text(f, _(

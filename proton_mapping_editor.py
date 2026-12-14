@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.41.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.42.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -2222,6 +2222,11 @@ class MappingEditor(tk.Tk):
         self.probe_label.pack(side="right", anchor="se")
         self.probe_btn = ttk.Button(self.probe_row, text=_("🔑 Sign in to Proton"),
                                     command=self.on_sign_in_all)
+        # Sonde absente, trop ancienne ou d'une autre version que celle
+        # attendue : le même geste que --install-probe, depuis l'interface.
+        self.probe_install_btn = ttk.Button(
+            self.probe_row, text=_("⬇ Install the events probe"),
+            command=self.on_install_probe)
         statusbar.update_idletasks()
         statusbar.rowconfigure(0, minsize=self.probe_btn.winfo_reqheight())
         self.auth_status = tk.StringVar(value="")
@@ -4967,6 +4972,7 @@ class MappingEditor(tk.Tk):
         if not self._probe_wanted():
             self.probe_status.set("")
             self.probe_btn.pack_forget()
+            self.probe_install_btn.pack_forget()
             return
         if (isinstance(doc, dict) and doc.get("state") == "signed-in"
                 and self._account_email):
@@ -4976,12 +4982,27 @@ class MappingEditor(tk.Tk):
                 self._account_email, doc.get("emails") or ()))
         self._probe_doc = doc
         text, color = self._probe_text(doc)
+        installed = doc.get("install") if isinstance(doc, dict) else None
+        other = (_TWE is not None and isinstance(installed, (list, tuple))
+                 and installed[0] == _TWE.PROBE_OTHER)
+        if other:
+            # Une autre version que celle attendue : le dire, même connectée.
+            text = _("🔑 Events probe: version {v} installed, {e} expected"
+                     ).format(v=installed[1], e=_TWE.PROBE_VERSION)
+            color = "#e8a200"
         self.probe_status.set(text)
         self.probe_label.config(foreground=color)
-        if self._probe_needs_login(doc):
+        install = other or (isinstance(doc, dict)
+                            and doc.get("state") in ("missing", "too-old"))
+        if install:
+            self.probe_btn.pack_forget()
+            self.probe_install_btn.pack(side="right", anchor="se", padx=(0, 4))
+        elif self._probe_needs_login(doc):
+            self.probe_install_btn.pack_forget()
             self.probe_btn.pack(side="right", anchor="se", padx=(0, 4))
         else:
             self.probe_btn.pack_forget()
+            self.probe_install_btn.pack_forget()
 
     def _refresh_probe_line(self, force=False):
         """Vérifie la session de la sonde en arrière-plan, puis repeint. Sans
@@ -5014,6 +5035,10 @@ class MappingEditor(tk.Tk):
                 return   # une vérification est déjà en cours
             try:
                 doc = _TWE.check_session(self._account_email, force=force)
+                if isinstance(doc, dict):
+                    # Lue sur disque tant que le binaire ne change pas : ne
+                    # lance --version qu'une fois par binaire.
+                    doc = dict(doc, install=_TWE.probe_install_state())
             except Exception:
                 doc = None
             finally:
@@ -5029,6 +5054,55 @@ class MappingEditor(tk.Tk):
             doc = _TWE.read_status()
             if doc is not None:
                 self._paint_probe_line(doc)
+
+    def on_install_probe(self, parent=None, on_done=None):
+        """« Installer la sonde » : la télécharge depuis la release du projet,
+        en vérifie l'empreinte et la version, la met en place (le même geste
+        que --install-probe). Le téléchargement tourne dans un fil ; la barre
+        d'état suit, relevée par le fil principal."""
+        if _TWE is None:
+            return
+        parent = parent or self
+        if not dlg_confirm(parent, _(
+                "The events probe {v} is downloaded from the release of this "
+                "project on GitHub (about 90 MB), checked against the "
+                "fingerprint this version of the application expects, and put "
+                "next to the scripts. The probe that was there, if any, is "
+                "kept beside it.\n\n{u}\n\nDownload it now?").format(
+                    v=_TWE.PROBE_VERSION, u=_TWE.probe_download_url()),
+                title=_("Install the events probe"),
+                ok_text=_("Download")):
+            return
+        self.probe_install_btn.config(state="disabled")
+        self.status.set(_("Downloading the events probe…"))
+
+        def progress(done, total):
+            if total:
+                pct = int(done * 100 / total)
+                self._ui(lambda: self.status.set(_(
+                    "Downloading the events probe… {p} %").format(p=pct)))
+
+        def work():
+            try:
+                result = _TWE.install_probe(progress=progress)
+            except Exception as exc:
+                result = (False, str(exc), None)
+            self._ui(lambda: finish(*result))
+
+        def finish(ok, message, _path):
+            self.probe_install_btn.config(state="normal")
+            self.status.set(message)
+            if ok:
+                dlg_success(parent, message + "\n\n" + _(
+                    "Next, sign it in to your Proton account: “🔑 Sign in to "
+                    "Proton” on the line of the probe."),
+                    title=_("Install the events probe"))
+            else:
+                dlg_error(parent, message, title=_("Install the events probe"))
+            self._refresh_probe_line(force=True)
+            if on_done:
+                on_done(ok)
+        threading.Thread(target=work, daemon=True).start()
 
     def _sign_in_steps(self, probe_doc=None):
         """Les connexions à refaire, dans l'ordre : le CLI s'il est déconnecté,
@@ -6600,7 +6674,7 @@ class MappingEditor(tk.Tk):
             self._ui(self._reread_probe_line)
         except Exception as e:
             self._append_output("\n" + _("=== Launch error: {e} ===").format(e=e) + "\n\n")
-            self._ui(lambda: self.status.set(_("Error: {e}").format(e=e)))
+            self._ui(lambda e=e: self.status.set(_("Error: {e}").format(e=e)))
             refused = []
         finally:
             self.sync_process = None
@@ -7294,10 +7368,10 @@ class MappingEditor(tk.Tk):
         except Exception as e:
             if is_reset:
                 self._append_output("\n=== " + _("Reset error: {e}").format(e=e) + " ===\n")
-                self._ui(lambda: self.status.set(_("Reset error: {e}").format(e=e)))
+                self._ui(lambda e=e: self.status.set(_("Reset error: {e}").format(e=e)))
             else:
                 self._append_output("\n=== " + _("Priming error: {e}").format(e=e) + " ===\n")
-                self._ui(lambda: self.status.set(_("Priming error: {e}").format(e=e)))
+                self._ui(lambda e=e: self.status.set(_("Priming error: {e}").format(e=e)))
         finally:
             # FILET DE SÉCURITÉ : si le consommateur/timer ont été arrêtés mais
             # que le redémarrage normal (étape 4) n'a pas eu lieu — annulation
