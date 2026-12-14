@@ -102,13 +102,17 @@ def test_the_row_colour_follows_the_state_column(ed, tmp_path, monkeypatch):
     try:
         root.withdraw()
         from tkinter import ttk
-        tree = ttk.Treeview(root, columns=("state",), show="headings")
+        tree = ttk.Treeview(root, columns=("state", "watch"), show="headings")
         tree.tag_configure(ed.ATTENTION_TAG, background=ed.ATTENTION_BG)
         state = {"symbol": "♻"}
         host = types.SimpleNamespace(
             tree=tree, mappings=[_m()], _read_cache_data=lambda: {},
-            _mapping_state_symbol=lambda m, d=None: state["symbol"])
-        tree.insert("", "end", iid="0", values=("",))
+            _mapping_state_symbol=lambda m, d=None: state["symbol"],
+            _alert_counts=lambda: {},
+            _changes_count=ed.MappingEditor._changes_count,
+            _watch_states=lambda: {},
+            _watch_symbol=ed.MappingEditor._watch_symbol)
+        tree.insert("", "end", iid="0", values=("", ""))
         ed.MappingEditor._refresh_state_column(host)
         assert list(tree.item("0", "tags")) == [ed.ATTENTION_TAG]
         state["symbol"] = "✅"

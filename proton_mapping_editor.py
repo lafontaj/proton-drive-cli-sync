@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.38.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.40.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -115,6 +115,14 @@ try:
     import twoway as _TW
 except Exception:
     _TW = None
+
+# Base de synchro (une par fichier de mappings) : l'éditeur y LIT les
+# changements faits sur Proton ailleurs que par l'application (étape C du
+# lot 2) et y efface le signal quand l'utilisateur l'a vu. Import tolérant.
+try:
+    import syncdb as _SDB
+except Exception:
+    _SDB = None
 
 
 def TWO_SIGN_INS_TEXT():
@@ -1387,12 +1395,27 @@ _EDITOR_STATUS_PREFIXES = ("===", "▶", "⏸", "✓", "✗", "❌", "⚠", "�
 # Ligne d'un mapping marqué ♻ dans la liste (voir row_tags).
 ATTENTION_TAG = "attention"
 ATTENTION_BG = "#f6d2d2"
+# Ligne d'un mapping dont le dossier Proton a été changé ailleurs que par
+# l'application (voir row_tags) : une autre couleur que ♻, pour ne pas
+# confondre « dossier absent » et « changé ailleurs ».
+CHANGED_TAG = "changed_elsewhere"
+CHANGED_BG = "#fff2b3"
 
 
-def row_tags(symbol):
+def row_tags(symbol, changed=False):
     """Les étiquettes d'une ligne de la liste : colorée tant qu'elle est
-    marquée ♻ (dossier Proton disparu, à la corbeille ou déplacé)."""
-    return (ATTENTION_TAG,) if symbol == "♻" else ()
+    marquée ♻ (dossier Proton disparu, à la corbeille ou déplacé) ; sinon,
+    d'une autre couleur tant que des changements faits sur Proton ailleurs que
+    par l'application attendent que l'utilisateur les voie."""
+    if symbol == "♻":
+        return (ATTENTION_TAG,)
+    return (CHANGED_TAG,) if changed else ()
+
+
+def mapping_remote_root(mapping):
+    """Le dossier Proton d'un mapping dossier."""
+    return ((mapping.get("dest_parent") or "").rstrip("/") + "/"
+            + os.path.basename(os.path.normpath(mapping.get("source") or "")))
 
 _EDITOR_FAILURE_COUNTERS = (
     "files_failed",
@@ -2288,6 +2311,10 @@ class MappingEditor(tk.Tk):
         self.reset_button = ttk.Button(cache_actions, text=_("♻ Reset mapping"),
                                        command=self.on_reset_mapping)
         self.reset_button.pack(side="left", padx=2)
+        self.changes_button = ttk.Button(cache_actions,
+                                         text=_("🔎 Changes on Proton…"),
+                                         command=self.on_proton_changes)
+        self.changes_button.pack(side="left", padx=2)
         # Arrêter PROPRE à la boîte Cache : actif seulement pendant un amorçage /
         # une réinitialisation. Appelle le même on_stop_sync (le process est
         # partagé : self.sync_process). Placé ICI pour que l'utilisateur trouve
@@ -2306,9 +2333,11 @@ class MappingEditor(tk.Tk):
 
         # Tableau des mappings (panneau du haut)
         tree_frame = ttk.Frame(paned)
-        columns = ("state", "type", "del", "rev", "source", "dest_parent", "exclusions")
+        columns = ("state", "watch", "type", "del", "rev", "source", "dest_parent",
+                   "exclusions")
         self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="extended")
         self.tree.heading("state", text=_("Ready"))
+        self.tree.heading("watch", text=_("Tracking"))
         self.tree.heading("type", text=_("Type"))
         self.tree.heading("del", text="🗑")
         self.tree.heading("rev", text="↺")
@@ -2316,6 +2345,7 @@ class MappingEditor(tk.Tk):
         self.tree.heading("dest_parent", text=_("Destination (parent folder on Proton Drive)"))
         self.tree.heading("exclusions", text=_("Mapping exclusions"))
         self.tree.column("state", width=48, anchor="center")
+        self.tree.column("watch", width=48, anchor="center")
         self.tree.column("type", width=55, anchor="w")
         self.tree.column("del", width=34, anchor="center")
         # Colonne « révisions » : VIDE dans le cas courant (mode remplacement),
@@ -2343,6 +2373,7 @@ class MappingEditor(tk.Tk):
         # d'elle-même quand le problème est réglé. (Tk ne colore pas une case
         # seule, et n'affiche pas les emojis en couleur.)
         self.tree.tag_configure(ATTENTION_TAG, background=ATTENTION_BG)
+        self.tree.tag_configure(CHANGED_TAG, background=CHANGED_BG)
         self.tree.bind("<Double-1>", lambda e: self.on_edit_mapping())
         self.tree.bind("<<TreeviewSelect>>", self._on_mapping_select)
         self.tree.bind("<Control-a>", self._select_all_rows)
@@ -2458,6 +2489,8 @@ class MappingEditor(tk.Tk):
 
         # Prêt : en-tête texte traduit (mesuré), valeurs = glyphes (proxy).
         fit("state", [], values_are_glyph=True, glyph_count=2)
+        # Suivi : même traitement, une seule valeur glyphe (✅, ⏳) ou « — ».
+        fit("watch", ["—"], values_are_glyph=True)
         # Type : en-tête + valeurs = texte traduit, mesuré normalement.
         fit("type",  [_("Folder"), _("File")])
         # Corbeille : en-tête ET valeurs = glyphes (aucune mesure d'emoji).
@@ -2534,6 +2567,8 @@ class MappingEditor(tk.Tk):
 
     def _refresh_tree(self):
         self.tree.delete(*self.tree.get_children())
+        counts = self._alert_counts()
+        watch = self._watch_states()
         for i, m in enumerate(self.mappings):
             label = _("Folder") if m["type"] == "folder" else _("File")
             if sync_mode(m) == "twoway":
@@ -2568,10 +2603,11 @@ class MappingEditor(tk.Tk):
                 rev_sym = ""
             state_sym = self._mapping_state_symbol(m)
             self.tree.insert("", "end", iid=str(i),
-                             values=(state_sym,
+                             values=(state_sym, self._watch_symbol(m, watch),
                                      label, del_sym, rev_sym,
                                      m["source"], m["dest_parent"], excl_txt),
-                             tags=row_tags(state_sym))
+                             tags=row_tags(state_sym,
+                                           bool(self._changes_count(m, counts))))
         # Un mapping deux sens ajouté, retiré ou changé de mode : la ligne de la
         # sonde suit la liste. Pas encore pendant la construction de la fenêtre
         # (la ligne n'existe pas) : l'ouverture du fichier s'en charge.
@@ -2673,7 +2709,12 @@ class MappingEditor(tk.Tk):
             return
         data = self._read_cache_data()
         symbol = self._mapping_state_symbol(m, data)
-        if symbol == "✅✅":
+        changed = self._changes_count(m, self._alert_counts())
+        if changed and symbol != "♻":
+            self.status.set(_("{n} change(s) made on Proton by something else "
+                              "than this application — “🔎 Changes on Proton…” "
+                              "shows them.").format(n=changed))
+        elif symbol == "✅✅":
             when = self._sha1_verified_at(m, data)
             self.status.set(_("Content checked by SHA1 on {date}.").format(
                 date=time.strftime("%Y-%m-%d %H:%M", time.localtime(when))))
@@ -2775,12 +2816,139 @@ class MappingEditor(tk.Tk):
         if not self.tree.get_children():
             return
         data = self._read_cache_data()
+        counts = self._alert_counts()
+        watch = self._watch_states()
         for i, m in enumerate(self.mappings):
             iid = str(i)
             if self.tree.exists(iid):
                 symbol = self._mapping_state_symbol(m, data)
                 self.tree.set(iid, "state", symbol)
-                self.tree.item(iid, tags=row_tags(symbol))
+                self.tree.set(iid, "watch", self._watch_symbol(m, watch))
+                self.tree.item(iid, tags=row_tags(
+                    symbol, bool(self._changes_count(m, counts))))
+
+    # ── Changements faits sur Proton ailleurs que par l'application ────────
+
+    def _sync_db_path(self):
+        """La base de synchro du fichier de mappings ouvert, si elle existe
+        (l'éditeur ne la crée jamais : c'est le moteur qui la remplit)."""
+        if _SDB is None or not self.config_path:
+            return None
+        try:
+            path = _SDB.database_path(self.config_path)
+        except Exception:
+            return None
+        return path if os.path.isfile(path) else None
+
+    def _alert_counts(self):
+        """{dossier Proton d'un mapping: nombre de changements faits ailleurs},
+        lu une fois. Vide sans base, ou à la moindre erreur de lecture."""
+        path = self._sync_db_path()
+        if path is None:
+            return {}
+        try:
+            with _SDB.SyncDB(path) as db:
+                return db.alert_counts()
+        except Exception:
+            return {}
+
+    def _watch_states(self):
+        """{dossier Proton d'un mapping à sens unique: nombre de dossiers pas
+        encore vérifiés, ou None quand le flux d'événements n'est pas suivi},
+        lu une fois pour toute la liste. Vide sans base, ou à la moindre
+        erreur de lecture : la colonne « Suivi » affiche alors « — »."""
+        path = self._sync_db_path()
+        if path is None:
+            return {}
+        out = {}
+        try:
+            with _SDB.SyncDB(path) as db:
+                for m in self.mappings:
+                    if m.get("type") != "folder" or sync_mode(m) == "twoway":
+                        continue
+                    root = mapping_remote_root(m)
+                    if root and root not in out:
+                        folders, since = db.unverified_folders(root)
+                        out[root] = None if since is None else len(folders)
+        except Exception:
+            return {}
+        return out
+
+    @staticmethod
+    def _watch_symbol(mapping, states):
+        """Colonne « Suivi » : l'image de Proton que garde la base pour ce
+        mapping. ✅ complète (tout dossier relu depuis que le flux est suivi :
+        un changement fait ailleurs sera vu) ; ⏳ incomplète (des dossiers
+        restent à vérifier) ; — sans objet (mapping fichier ou deux sens,
+        flux non suivi, base absente). Un état, pas une alerte : aucune
+        couleur de ligne (la couleur est réservée à ce qui ne va pas)."""
+        if mapping.get("type") != "folder" or sync_mode(mapping) == "twoway":
+            return "—"
+        count = states.get(mapping_remote_root(mapping)) if states else None
+        if count is None:
+            return "—"
+        return "⏳" if count else "✅"
+
+    @staticmethod
+    def _changes_count(mapping, counts):
+        if (not counts or mapping.get("type") != "folder"
+                or sync_mode(mapping) == "twoway"):
+            return 0
+        return counts.get(mapping_remote_root(mapping), 0)
+
+    def on_proton_changes(self):
+        """Ouvre la liste des changements faits sur Proton ailleurs que par
+        l'application, pour le mapping sélectionné (envoi seul, dossier)."""
+        sel = self.tree.selection()
+        mapping = None
+        if len(sel) == 1:
+            try:
+                mapping = self.mappings[int(sel[0])]
+            except (ValueError, IndexError):
+                mapping = None
+        if (mapping is None or mapping.get("type") != "folder"
+                or sync_mode(mapping) == "twoway"):
+            dlg_info(self, _("Select one one-way folder mapping first."),
+                     title=_("Changes on Proton"))
+            return
+        ProtonChangesDialog(self, mapping, self._sync_db_path())
+
+    def on_verify_mapping(self, source):
+        """Relit tout le dossier Proton d'un mapping (passage réel, comme
+        l'amorçage, en ignorant le cache) : ses dossiers non vérifiés le
+        redeviennent. Mêmes préalables et même orchestration que l'amorçage."""
+        if not self.config_path:
+            dlg_info(self, _("Open or save a mappings file first."), title=_("No file"))
+            return
+        if self.sync_process and self.sync_process.poll() is None:
+            dlg_info(self, _("A sync is already running."), title=_("Already running"))
+            return
+        if not os.path.exists(DEFAULT_ENGINE):
+            dlg_error(self, _("The engine was not found at:\n{p}").format(p=DEFAULT_ENGINE),
+                      title=_("Engine not found"))
+            return
+        if not dlg_confirm(
+                self,
+                _("This is a REAL pass, not a test: every folder of this mapping "
+                  "is read again on Proton, as for priming, and the mapping's own "
+                  "settings apply (a mirror mapping reconciles its destination). "
+                  "It can take a while on a large folder.\n\n  • {name}\n\n"
+                  "Start the check?").format(
+                      name=os.path.basename(os.path.normpath(source))),
+                title=_("Check the mapping"), kind="question",
+                ok_text=_("Start the check"), cancel_text=_("Cancel")):
+            return
+        self.prime_button.configure(state="disabled")
+        self.reset_button.configure(state="disabled")
+        self.run_button.configure(state="disabled")
+        self.cache_stop_button.configure(state="normal")
+        self._prime_current = ""
+        self._progress_kind = "prime"
+        self._prime_running = True
+        t = threading.Thread(target=self._prime_thread, args=([source],),
+                             kwargs={"ignore_cache": True}, daemon=True)
+        t.start()
+        self._prime_tick()
 
     def _excl_summary_text(self, ex):
         names = ex.get("names", []) or []
@@ -6865,7 +7033,7 @@ class MappingEditor(tk.Tk):
             cmd += ["--only-source", s]
         return cmd
 
-    def _prime_thread(self, sources, twoway_sources=()):
+    def _prime_thread(self, sources, twoway_sources=(), ignore_cache=False):
         """Enveloppe : construit la commande d'amorçage puis délègue à
         l'orchestration commune.
 
@@ -6881,6 +7049,9 @@ class MappingEditor(tk.Tk):
         # sans effet.
         cmd = ["python3", DEFAULT_ENGINE, self.config_path, "--delete", "-v",
                "--accept-account-change"]
+        if ignore_cache:
+            # « Vérifier ces dossiers » (changements sur Proton) : tout relire.
+            cmd.append("--ignore-cache")
         for s in sources:
             cmd += ["--only-source", s]
         cmds = [cmd] if sources else []
@@ -7182,6 +7353,164 @@ class MappingEditor(tk.Tk):
 # ============================================================
 #  Fenêtre de gestion de la planification systemd
 # ============================================================
+class ProtonChangesDialog(tk.Toplevel):
+    """Les changements faits sur Proton, dans le dossier d'un mapping à sens
+    unique, par autre chose que l'application (le site, un autre appareil…),
+    tels que le flux d'événements les a vus ; et les dossiers dont l'image
+    peut avoir manqué un changement. « Effacer le signal » : l'utilisateur les
+    a vus. Le passage suivant remet Proton d'accord avec les fichiers d'ici ;
+    l'effacement ne change rien à cela."""
+
+    KINDS = {
+        "added": lambda: _("Added on Proton"),
+        "modified": lambda: _("Modified on Proton"),
+        "removed": lambda: _("Removed from Proton (trash, deleted or moved out)"),
+        "renamed": lambda: _("Renamed on Proton"),
+    }
+
+    def __init__(self, parent, mapping, db_path):
+        super().__init__(parent)
+        self.withdraw()
+        self.parent = parent
+        self.mapping = mapping
+        self.db_path = db_path
+        self.root_path = mapping_remote_root(mapping)
+        self.title(_("Changes on Proton"))
+        self.transient(parent)
+        alerts, unverified, since = self._read()
+        self._build(alerts, unverified, since)
+        self._place()
+        self.deiconify()
+        _safe_grab(self)
+
+    def _read(self):
+        if _SDB is None or not self.db_path:
+            return [], [], None
+        try:
+            with _SDB.SyncDB(self.db_path) as db:
+                folders, since = db.unverified_folders(self.root_path)
+                return db.alerts(self.root_path), folders, since
+        except Exception:
+            return [], [], None
+
+    def _build(self, alerts, unverified, since):
+        name = os.path.basename(os.path.normpath(self.mapping.get("source") or ""))
+        # Boutons d'abord (côté bas) : à court de place, c'est la liste qui
+        # rétrécit, jamais eux.
+        bar = ttk.Frame(self, padding=(10, 6))
+        bar.pack(side="bottom", fill="x")
+        ttk.Button(bar, text=_("Close"), command=self.destroy).pack(side="right", padx=2)
+        self.clear_button = ttk.Button(bar, text=_("Clear the signal"),
+                                       command=self._clear,
+                                       state="normal" if alerts else "disabled")
+        self.clear_button.pack(side="right", padx=2)
+
+        check = ttk.LabelFrame(self, text=_("Folders not verified"), padding=8)
+        check.pack(side="bottom", fill="x", padx=10, pady=(0, 6))
+        if since is None:
+            text = _("The event stream is not followed for this mapping (events "
+                     "probe not installed or not signed in): changes made "
+                     "elsewhere cannot be seen.")
+        elif unverified:
+            text = _("{n} folder(s) of this mapping were not read again since "
+                     "the event stream has been followed ({date}): a change made "
+                     "there before then may have been missed. A pass that reads "
+                     "everything again checks them.").format(
+                         n=len(unverified), date=time.strftime(
+                             "%Y-%m-%d %H:%M", time.localtime(since)))
+        else:
+            text = _("Every folder of this mapping is verified: what is shown "
+                     "above is complete.")
+        ttk.Label(check, text=text, wraplength=620, justify="left").pack(
+            side="top", anchor="w")
+        if since is not None and unverified:
+            ttk.Button(check, text=_("🔍 Check these folders"),
+                       command=self._verify).pack(side="top", anchor="w",
+                                                   pady=(6, 0))
+
+        top = ttk.Frame(self, padding=(10, 10, 10, 4))
+        top.pack(side="top", fill="x")
+        ttk.Label(top, wraplength=620, justify="left", text=(
+            _("Mapping: {name}  →  {remote}").format(name=name, remote=self.root_path)
+            + "\n\n" + _(
+                "These changes were made on Proton by something else than this "
+                "application (the website, another device…). The next pass puts "
+                "Proton back in line with the files here: what was removed or "
+                "modified there is sent again; what was added there goes to the "
+                "trash only in a mirror mapping."))).pack(anchor="w")
+
+        body = ttk.Frame(self, padding=(10, 0, 10, 6))
+        body.pack(side="top", fill="both", expand=True)
+        cols = ("when", "what", "path")
+        self.list = ttk.Treeview(body, columns=cols, show="headings", height=8)
+        # La colonne « Ce qui s'est passé » prend la largeur de son plus long
+        # libellé, mesurée dans la police nommée des cellules (jamais une
+        # police jetable ; aucun emoji dans ces libellés) : en français, le
+        # libellé du retrait est bien plus long qu'en anglais.
+        try:
+            import tkinter.font as tkfont
+            cell = tkfont.nametofont("TkDefaultFont")
+            what_w = max(cell.measure(label()) for label in self.KINDS.values()) + 24
+        except Exception:
+            what_w = 420
+        for col, head, width in (("when", _("When"), 130),
+                                 ("what", _("What happened"), max(340, what_w)),
+                                 ("path", _("Path in the mapping"), 270)):
+            self.list.heading(col, text=head)
+            self.list.column(col, width=width, anchor="w", stretch=(col == "path"))
+        vsb = ttk.Scrollbar(body, orient="vertical", command=self.list.yview)
+        self.list.configure(yscrollcommand=vsb.set)
+        self.list.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        if not alerts:
+            self.list.insert("", "end", values=("", _("No change made elsewhere."), ""))
+        for a in alerts:
+            what = self.KINDS.get(a["kind"], lambda: a["kind"])()
+            path = a["rel_path"]
+            if a["kind"] == "renamed" and a.get("other"):
+                path = _("{old}  →  {new}").format(old=a["other"], new=path)
+            self.list.insert("", "end", values=(
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(a["seen_at"])),
+                what, path))
+
+    def _place(self):
+        """Taille du contenu, plafonnée à 90 % de l'écran ; position bornée
+        aux deux bouts pour rester entièrement visible."""
+        self.update_idletasks()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = min(max(780, self.winfo_reqwidth()), int(sw * 0.90))
+        h = min(max(420, self.winfo_reqheight()), int(sh * 0.90))
+        try:
+            px = self.parent.winfo_rootx() + (self.parent.winfo_width() - w) // 2
+            py = self.parent.winfo_rooty() + (self.parent.winfo_height() - h) // 2
+        except tk.TclError:
+            px, py = (sw - w) // 2, (sh - h) // 2
+        x = max(0, min(px, sw - w))
+        y = max(0, min(py, sh - h))
+        self.minsize(min(520, w), min(320, h))
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _clear(self):
+        try:
+            with _SDB.SyncDB(self.db_path) as db:
+                db.clear_alerts(self.root_path)
+        except Exception as exc:
+            dlg_error(self, _("The signal could not be cleared: {e}").format(e=exc),
+                      title=_("Changes on Proton"))
+            return
+        try:
+            self.parent._refresh_state_column()
+            self.parent.status.set(_("Signal cleared."))
+        except Exception:
+            pass
+        self.destroy()
+
+    def _verify(self):
+        source = self.mapping.get("source")
+        self.destroy()
+        self.parent.on_verify_mapping(source)
+
+
 class ScheduleDialog(tk.Toplevel):
     """Fenêtre de gestion complète de la planification (timer systemd --user).
 

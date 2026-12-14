@@ -845,6 +845,10 @@ def test_refreshing_the_list_refreshes_the_probe_line(ed):
                                    insert=lambda *a, **k: rows.append(k)),
         _mapping_state_symbol=lambda m: "",
         _cli_supports_revisions=lambda: True,
+        _alert_counts=lambda: {},
+        _changes_count=ed.MappingEditor._changes_count,
+        _watch_states=lambda: {},
+        _watch_symbol=ed.MappingEditor._watch_symbol,
         _refresh_probe_line=lambda **k: calls.append(k))
     # While the window is being built there is no probe line yet.
     ed.MappingEditor._refresh_tree(stub)
