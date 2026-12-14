@@ -109,20 +109,21 @@ def test_a_pass_started_by_events_counts_them_once(
         probe, fake_drive, local_tree, write_mappings, engine):
     src, cfg = _setup(local_tree, write_mappings)
     # The first pass creates the Proton folder, the second lists it in full
-    # (the probe has no starting point yet): both are full listings.
+    # (its folders were read before the stream was followed): both are full
+    # listings.
     for _pass in range(2):
         full = engine(cfg, full_check=False)
         assert "Listing" in full.stdout, full.stdout
         assert len(_count_line(full.stdout)) == 1, full.stdout
     second = engine(cfg, full_check=False)      # now started by events
     assert "ℹ  [events]" in second.stdout, second.stdout
-    assert "event(s) read" in second.stdout
+    assert "change(s) on Proton" in second.stdout
     # A folder holding a link is looked at again (a file changed in it): the
     # links are still counted once, from the walk of the whole local tree.
     (src / "Docs" / "sub" / "b.txt").write_bytes(b"BB")
     os.utime(src / "Docs" / "sub" / "b.txt", (1_100_000_000, 1_100_000_000))
     third = engine(cfg, full_check=False)
-    assert "event(s) read" in third.stdout, third.stdout
+    assert "change(s) on Proton" in third.stdout, third.stdout
     assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"BB"
     for result in (second, third):
         lines = _count_line(result.stdout)

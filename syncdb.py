@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.7.2"
+__version__ = "1.8.0"
 
 import os
 import sqlite3
@@ -107,6 +107,18 @@ CREATE TABLE IF NOT EXISTS proton_relist (
     remote_path TEXT PRIMARY KEY,
     asked_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS twoway_changes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    root TEXT NOT NULL,
+    action TEXT NOT NULL,
+    type TEXT,
+    path TEXT NOT NULL,
+    from_path TEXT,
+    size INTEGER,
+    sha1 TEXT,
+    seen_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS twoway_changes_by_root ON twoway_changes (root, seq);
 """
 
 _NODE_COLUMNS = (
@@ -669,12 +681,16 @@ class SyncDB:
     def set_root_scope(self, root, scope_id):
         self.set_meta(ROOT_SCOPE_PREFIX + _remote_base(root), scope_id)
 
-    def unverified_folders(self, root):
+    def unverified_folders(self, root, excluded=None):
         """The Proton folders of the mapping rooted at ``root`` whose picture
         may have missed a change: never listed in full, or listed before the
         event stream of their volume was followed without a gap. Returns
         (folders, since): ``since`` the time the stream has been followed from
-        (None when it is not followed: then every folder is unverified)."""
+        (None when it is not followed: then every folder is unverified).
+
+        ``excluded``: a test on one name; a folder with an excluded name in
+        its path below ``root`` is never listed by a pass, so it is left out
+        (it would stay "not verified" for ever)."""
         base = _remote_base(root)
         scope = self.get_meta(ROOT_SCOPE_PREFIX + base)
         since = self.stream_since(scope) if scope else None
@@ -692,6 +708,9 @@ class SyncDB:
         # no id. It belongs to the mapping all the same.
         folders.update(listed)
         folders.discard(base)
+        if excluded is not None:
+            folders = {f for f in folders if not any(
+                excluded(name) for name in f[len(base):].strip("/").split("/"))}
         out = []
         for path in [base] + sorted(folders):
             when = listed.get(path)
@@ -729,6 +748,65 @@ class SyncDB:
                 c=", ".join(_NODE_COLUMNS)),
             (_remote_base(remote_path),)).fetchone()
         return None if row is None else dict(zip(_NODE_COLUMNS, row))
+
+    def mark_listed(self, remote_path, when):
+        """``remote_path`` is known in full from ``when`` on without a listing:
+        a folder the event stream saw created (empty then; what comes into it
+        comes by later events)."""
+        self._conn.execute(
+            "INSERT INTO proton_listings (remote_path, listed_at) VALUES (?, ?) "
+            "ON CONFLICT(remote_path) DO UPDATE SET listed_at = "
+            "excluded.listed_at", (_remote_base(remote_path), float(when)))
+        self._conn.commit()
+
+    # ── Changes waiting for a two-way pass ─────────────────────────────────
+
+    def add_twoway_change(self, root, change, when):
+        """Keep one change of the two-way mapping rooted at ``root`` until a
+        pass applies it: ``change`` as the two-way pass reads it (``action``,
+        ``type``, ``path`` and ``from`` relative to the root, ``size``,
+        ``sha1``). Written before the event moves the picture of Proton, so
+        that an event read twice (a run stopped in between) loses nothing."""
+        self._conn.execute(
+            "INSERT INTO twoway_changes (root, action, type, path, from_path, "
+            "size, sha1, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (_remote_base(root), change["action"], change.get("type"),
+             change["path"], change.get("from"),
+             change.get("size") if isinstance(change.get("size"), int) else None,
+             _optional_text(change.get("sha1")), float(when)))
+        self._conn.commit()
+
+    def twoway_changes(self, root):
+        """(last seq, [change]) of the two-way mapping rooted at ``root``,
+        in the order they came; (0, []) when none waits."""
+        found = self._conn.execute(
+            "SELECT seq, action, type, path, from_path, size, sha1 FROM "
+            "twoway_changes WHERE root = ? ORDER BY seq",
+            (_remote_base(root),)).fetchall()
+        out = []
+        for _seq, action, kind, path, from_path, size, sha1 in found:
+            change = {"action": action, "type": kind, "path": path}
+            if from_path:
+                change["from"] = from_path
+            if size is not None:
+                change["size"] = size
+            if sha1:
+                change["sha1"] = sha1
+            out.append(change)
+        return (found[-1][0] if found else 0), out
+
+    def twoway_waiting(self):
+        """{root: number of changes waiting}."""
+        return dict(self._conn.execute(
+            "SELECT root, COUNT(*) FROM twoway_changes GROUP BY root"))
+
+    def clear_twoway_changes(self, root, upto):
+        """A pass applied the changes of ``root`` up to ``upto`` (the seq read
+        before it ran): those that came after stay for the next pass."""
+        self._conn.execute(
+            "DELETE FROM twoway_changes WHERE root = ? AND seq <= ?",
+            (_remote_base(root), int(upto)))
+        self._conn.commit()
 
     def nodes_under(self, remote_path):
         """Every recorded node at or below ``remote_path``."""

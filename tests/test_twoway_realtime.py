@@ -43,7 +43,7 @@ def test_a_calm_poll_reads_the_probe_once_and_says_nothing(
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip() == ""
     new = probe.runs(runs)
-    assert len(new) == 1 and "-k" in new[0]["args"]
+    assert len(new) == 1 and new[0]["args"][:2] == ["events", "stream"]
     assert len(fake_drive.calls()) == calls      # the CLI is not called
     assert _last_run(isolated_home) == before
 
@@ -57,9 +57,7 @@ def test_a_poll_brings_down_what_arrived_on_proton(
     result = _poll(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (src / "One" / "new.txt").read_bytes() == b"NEW"
-    new = probe.runs(runs)
-    assert [("-k" in r["args"]) for r in new] == [True, False]
-    assert new[1]["args"][-2:] == [REMOTE + "/One", REMOTE + "/Two"]
+    assert len(probe.runs(runs)) == 1           # the pass reuses the read
     record = _last_run(isolated_home)
     assert record["last_subpath"]["mode"] == "twoway-poll"
     # Then calm again.
@@ -103,7 +101,7 @@ def test_a_poll_leaves_a_new_mapping_to_the_scheduled_pass(
     result = _poll(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip() == ""
-    assert probe.runs(runs) == []
+    assert len(probe.runs(runs)) <= 1           # the stream, not a pass
     assert fake_drive.content(REMOTE + "/One/one.txt") is None
 
 

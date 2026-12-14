@@ -47,7 +47,8 @@ def probe(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(target) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("FAKE_PROBE_LOG", str(log))
     for name in ("FAKE_PROBE_FAULT", "FAKE_PROBE_SCRIPT", "FAKE_PROBE_NOTE",
-                 "FAKE_PROBE_AUTH", "FAKE_PROBE_NO_SHARED"):
+                 "FAKE_PROBE_AUTH", "FAKE_PROBE_NO_SHARED",
+                 "FAKE_PROBE_STREAM_REFRESH", "FAKE_PROBE_NO_STREAM"):
         monkeypatch.delenv(name, raising=False)
 
     class _Probe:
@@ -160,9 +161,19 @@ def _quiet(engine, fake_drive, probe, cfg):
     assert result.returncode == 0, result.stdout + result.stderr
     assert _listed(fake_drive, start) == []
     assert _transfers(fake_drive, start) == []
-    assert probe.count() == runs + 1          # read once, with --keep, no ack
-    assert "-k" in probe.runs(runs)[0]["args"]
+    assert probe.count() == runs + 1          # the stream, read once
+    assert probe.runs(runs)[0]["args"][:2] == ["events", "stream"]
+    assert "0 change(s) on Proton" in result.stdout
     return result
+
+
+def _waiting(isolated_home, cfg):
+    """{root: number of changes kept for a two-way pass}."""
+    path = syncdb.database_path(
+        os.path.basename(str(cfg)),
+        data_dir=str(isolated_home / ".proton-drive-sync"))
+    with syncdb.SyncDB(path) as database:
+        return database.twoway_waiting()
 
 
 # ── No trigger setting ───────────────────────────────────────────────────────
@@ -191,14 +202,12 @@ def test_first_run_lists_everything_then_a_quiet_pass_lists_nothing(
     fake_drive.seed_folder(REMOTE + "/Docs")
     result = _events(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "ℹ  [events] Listing the whole Proton side: the probe has no " \
-        "starting point yet for this folder" in result.stdout
+    assert "ℹ  [events] Listing the whole Proton side: nothing is recorded " \
+        "yet for this folder" in result.stdout
     assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"BBBB"
-    assert probe.count() == 1                 # initializing needs no second read
-    for _ in range(2):                        # the uploads show up as events
-        assert _events(engine, cfg).returncode == 0
-    result = _quiet(engine, fake_drive, probe, cfg)
-    assert "0 event(s) read" in result.stdout
+    assert probe.count() == 1                 # the stream, read once
+    assert _events(engine, cfg).returncode == 0   # the uploads come back
+    _quiet(engine, fake_drive, probe, cfg)
     assert _flags(engine.isolated_home, cfg) == []
 
 
@@ -273,11 +282,10 @@ def test_a_change_on_proton_looks_only_at_its_folder(
     assert result.returncode == 0, result.stdout + result.stderr
     assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
     assert _listed(fake_drive, start) == [REMOTE + "/Docs", REMOTE + "/Docs/sub"]
-    ran = probe.runs(runs)
-    assert len(ran) == 2
-    assert "-k" in ran[0]["args"] and "-k" not in ran[1]["args"]
-    assert "1 event(s) read" in result.stdout
+    assert len(probe.runs(runs)) == 1         # one read of the stream
+    assert "1 change(s) on Proton" in result.stdout
     assert _flags(engine.isolated_home, cfg) == []
+    assert _waiting(engine.isolated_home, cfg) == {}
     _quiet(engine, fake_drive, probe, cfg)
 
 
@@ -460,23 +468,22 @@ def test_a_lost_mount_scans_nothing_and_does_not_acknowledge(
     start, runs = len(fake_drive.calls()), probe.count()
     result = _events(engine, cfg)
     assert "mount check failed" in result.stdout
-    assert "read again on the next pass" in result.stdout
+    assert "The changes on Proton wait for the next pass." in result.stdout
     assert result.returncode != 0
     assert _listed(fake_drive, start) == []
     assert _transfers(fake_drive, start) == []
     assert not (src / "Docs" / "sub" / "new.txt").exists()
-    ran = probe.runs(runs)
-    assert len(ran) == 1 and "-k" in ran[0]["args"]    # bookmark not moved
+    assert len(probe.runs(runs)) == 1
+    assert sum(_waiting(engine.isolated_home, cfg).values()) == 1   # kept
     monkeypatch.delenv("ENGINE_TEST_PATCH")
-    assert _events(engine, cfg).returncode == 0         # read again, applied
+    assert _events(engine, cfg).returncode == 0         # applied now
     assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
+    assert _waiting(engine.isolated_home, cfg) == {}
 
 
 @pytest.mark.parametrize("fault, words", [
     ("fail", "it failed"),
     ("nosession", "auth login"),
-    ("badjson", "not valid JSON"),
-    ("escape", "outside the watched folder"),
 ])
 def test_a_failing_probe_pauses_the_mapping_and_lists_nothing(
         fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
@@ -493,8 +500,7 @@ def test_a_failing_probe_pauses_the_mapping_and_lists_nothing(
     assert "\"twoway_paused\": 1" in result.stdout
     assert not (src / "Docs" / "sub" / "new.txt").exists()
     assert _listed(fake_drive, start) == []                      # no listing
-    ran = probe.runs(runs)
-    assert len(ran) == 1 and "-k" in ran[0]["args"]              # no acknowledge
+    assert len(probe.runs(runs)) == 1           # bookmark not moved
     monkeypatch.delenv("FAKE_PROBE_FAULT")                       # tried again
     result = _events(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -607,40 +613,27 @@ def test_a_renamed_parent_names_the_new_place(
     assert (src / "Docs" / "a.txt").exists()
 
 
-def test_a_failed_acknowledge_leaves_the_rescan_flag_and_the_next_pass_lists_all(
+def test_a_crash_after_the_stream_was_read_loses_nothing(
         fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
         isolated_home):
+    """The stream is applied and its bookmark moved at the start of the pass;
+    the change waits in the database until a pass of the mapping completes,
+    so a pass killed in between loses nothing."""
     src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
     fake_drive.seed_file(REMOTE + "/Docs/sub/new.txt", b"NEW")
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "fail:ack")
-    result = _events(engine, cfg)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "could not be marked as read" in result.stdout
-    assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
-    assert len(_flags(isolated_home, cfg)) == 1
-    monkeypatch.delenv("FAKE_PROBE_FAULT")
-    start = len(fake_drive.calls())
-    result = _events(engine, cfg)
-    assert "the previous pass did not finish applying the events" in result.stdout
-    assert REMOTE + "/Docs/other" in _listed(fake_drive, start)   # everything
-    assert _flags(isolated_home, cfg) == []
-    _quiet(engine, fake_drive, probe, cfg)
-
-
-def test_a_crash_between_the_two_reads_loses_nothing(
-        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
-        isolated_home):
-    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
-    fake_drive.seed_file(REMOTE + "/Docs/sub/new.txt", b"NEW")
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "killparent:ack")
+    monkeypatch.setenv("ENGINE_TEST_PATCH", (
+        "import os, signal\n"
+        "def _die(*a, **k):\n"
+        "    os.kill(os.getpid(), signal.SIGKILL)\n"
+        "twoway._sync_dir = _die\n"))
     result = _events(engine, cfg)
     assert result.returncode != 0                     # the engine was killed
-    assert len(_flags(isolated_home, cfg)) == 1       # set before the second read
-    monkeypatch.delenv("FAKE_PROBE_FAULT")
+    assert sum(_waiting(isolated_home, cfg).values()) == 1
+    monkeypatch.delenv("ENGINE_TEST_PATCH")
     result = _events(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
-    assert _flags(isolated_home, cfg) == []
+    assert _waiting(isolated_home, cfg) == {}
     _quiet(engine, fake_drive, probe, cfg)
 
 
@@ -663,27 +656,40 @@ def test_a_crash_before_any_pass_work_is_done_is_read_again(
     assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
 
 
-def test_a_change_arriving_between_the_two_reads_is_applied_in_the_same_pass(
+def test_a_change_arriving_during_the_pass_is_applied_on_the_next_one(
         fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
         tmp_path, isolated_home):
+    """The stream is read once, at the start of the pass: what arrives on
+    Proton while it runs comes with the next read."""
     src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
     fake_drive.seed_file(REMOTE + "/Docs/sub/first.txt", b"ONE")
-    script = tmp_path / "probe-script.json"
-    script.write_text(json.dumps({"ack": [
-        {"op": "write", "path": REMOTE + "/Docs/other/late.txt",
-         "text": "LATE", "mtime": 1_000_000_000}]}), encoding="utf-8")
-    monkeypatch.setenv("FAKE_PROBE_SCRIPT", str(script))
+    monkeypatch.setenv("ENGINE_TEST_PATCH", (
+        "import os, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import remote_state\n"
+        "_real = twoway.sync_mapping\n"
+        "def _late(*a, **k):\n"
+        "    done = _real(*a, **k)\n"
+        "    state = remote_state.load(os.environ['FAKE_PROTON_STATE'])\n"
+        "    remote_state.store_file(state, %r, b'LATE', 1_000_000_000)\n"
+        "    remote_state.assign_uids(state)\n"
+        "    remote_state.save(os.environ['FAKE_PROTON_STATE'], state)\n"
+        "    return done\n"
+        "twoway.sync_mapping = _late\n") % (
+            FAKES, REMOTE + "/Docs/other/late.txt"))
     result = _events(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (src / "Docs" / "sub" / "first.txt").read_bytes() == b"ONE"
+    assert not (src / "Docs" / "other" / "late.txt").exists()
+    monkeypatch.delenv("ENGINE_TEST_PATCH")
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
     assert (src / "Docs" / "other" / "late.txt").read_bytes() == b"LATE"
-    assert "1 change(s) arrived while the pass ran" in result.stdout
     assert _flags(isolated_home, cfg) == []
-    monkeypatch.delenv("FAKE_PROBE_SCRIPT")
     _quiet(engine, fake_drive, probe, cfg)
 
 
-def test_a_full_check_lists_everything_and_still_acknowledges(
+def test_a_full_check_lists_everything_and_applies_the_changes(
         fake_drive, local_tree, write_mappings, engine, probe):
     src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
     fake_drive.seed_file(REMOTE + "/Docs/sub/new.txt", b"NEW")
@@ -692,8 +698,10 @@ def test_a_full_check_lists_everything_and_still_acknowledges(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "a full check was asked for" in result.stdout
     assert REMOTE + "/Docs/other" in _listed(fake_drive, start)
-    ran = probe.runs(runs)
-    assert len(ran) == 2 and "-k" not in ran[1]["args"]
+    assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
+    assert len(probe.runs(runs)) == 1
+    assert _waiting(engine.isolated_home, cfg) == {}
+    assert _events(engine, cfg).returncode == 0   # our own download? none
     _quiet(engine, fake_drive, probe, cfg)
 
 
@@ -706,12 +714,12 @@ def test_a_dry_run_does_not_call_the_probe_and_writes_no_data_folder(
     assert "ℹ  [events] Listing the whole Proton side: a dry run does not " \
         "use the events probe" in result.stdout
     assert probe.count() == 0
-    assert not (isolated_home / ".proton-drive-sync" / "events").exists()
+    assert not (isolated_home / ".proton-drive-sync" / "events-shared").exists()
     assert _flags(isolated_home, cfg) == []
     assert "a.txt" not in fake_drive.listing(REMOTE + "/Docs")   # nothing applied
-    # The first real pass still finds the probe without a starting point.
+    # The first real pass still lists everything.
     result = _events(engine, cfg)
-    assert "the probe has no starting point yet" in result.stdout
+    assert "nothing is recorded yet for this folder" in result.stdout
 
 
 # ── Two mappings ─────────────────────────────────────────────────────────────
@@ -734,9 +742,11 @@ def test_the_mappings_of_a_file_share_one_probe_run_and_one_data_folder(
     assert len(dirs) == 1
     assert fake_drive.content(REMOTE + "/One/a.txt") == b"A"
     assert fake_drive.content(REMOTE + "/Two/b.txt") == b"B"
+    assert probe.count() == 3                 # one read of the stream per pass
     for run in probe.runs():
-        assert "-s" in run["args"]
-        assert run["args"][-2:] == [REMOTE + "/One", REMOTE + "/Two"]
+        assert run["args"][:2] == ["events", "stream"]
+        assert [r["path"] for r in run["request"]["roots"]] == [
+            REMOTE + "/One", REMOTE + "/Two"]
 
 
 def test_another_mappings_file_gets_another_data_folder(
@@ -751,126 +761,100 @@ def test_another_mappings_file_gets_another_data_folder(
     assert len({run["data_dir"] for run in probe.runs()}) == 2
 
 
-# ── The probe, read directly ─────────────────────────────────────────────────
+# ── The changes, from the event stream ──────────────────────────────────────
 
 
-@pytest.fixture
-def direct(fake_drive, probe, tmp_path, monkeypatch):
-    monkeypatch.setattr(twoway_events, "events_dir",
-                        lambda mapping: str(tmp_path / "events-data"))
-    fake_drive.seed_file(REMOTE + "/Docs/a.txt", b"A")
-    return {"source": str(tmp_path / "Docs"), "dest_parent": REMOTE}
+_SPY_CHANGES = (
+    "_real = twoway.sync_mapping\n"
+    "def _spy(*a, **k):\n"
+    "    print('CHANGES', sorted((c['action'], c['path'])\n"
+    "                            for c in (k.get('changes') or [])))\n"
+    "    return _real(*a, **k)\n"
+    "twoway.sync_mapping = _spy\n")
 
 
-def test_read_changes_parses_what_the_probe_reports(direct, fake_drive):
-    first = twoway_events.read_changes(direct, keep=True)
-    assert first.ok and first.initialized and first.changes == []
-    fake_drive.seed_file(REMOTE + "/Docs/b.txt", b"B")
-    second = twoway_events.read_changes(direct, keep=True)
-    assert second.ok and not second.initialized and second.events_read == 1
-    assert [(c["action"], c["path"]) for c in second.changes] == [
-        ("created", "b.txt")]
-    again = twoway_events.read_changes(direct, keep=False)
-    assert [c["path"] for c in again.changes] == ["b.txt"]
-    assert twoway_events.read_changes(direct, keep=False).changes == []
+def test_a_new_version_with_the_same_content_is_revised_not_modified(
+        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch):
+    """The rule the probe applied with its own map: the SHA-1 decides; the
+    same content in a new version is "revised", nothing to fetch."""
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+
+    def again(state):                       # a new version, same bytes
+        node = state["nodes"][REMOTE + "/Docs/a.txt"]
+        node["revisions"] = (node.get("revisions") or 1) + 1
+    fake_drive._update(again)
+    monkeypatch.setenv("ENGINE_TEST_PATCH", _SPY_CHANGES)
+    start = len(fake_drive.calls())
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "CHANGES [('revised', 'a.txt')]" in result.stdout
+    assert _transfers(fake_drive, start) == []
 
 
-def test_read_changes_missing_probe(direct, probe, monkeypatch):
-    _without_probe(monkeypatch, probe)
-    result = twoway_events.read_changes(direct, keep=True)
-    assert not result.ok and "not found" in result.reason
+def test_a_changed_file_on_proton_is_modified(
+        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    fake_drive.seed_file(REMOTE + "/Docs/a.txt", b"NEWER", mtime=1_500_000_000)
+    monkeypatch.setenv("ENGINE_TEST_PATCH", _SPY_CHANGES)
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "CHANGES [('modified', 'a.txt')]" in result.stdout
+    assert (src / "Docs" / "a.txt").read_bytes() == b"NEWER"
 
 
-def test_read_changes_failing_probe(direct, monkeypatch):
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "fail")
-    result = twoway_events.read_changes(direct, keep=True)
-    assert not result.ok and "it failed (exit 1)" in result.reason
+def test_a_restricted_pass_keeps_the_changes_of_the_others(
+        fake_drive, local_tree, write_mappings, engine, probe, tmp_path,
+        isolated_home):
+    """The stream is read for every mapping of the file: a pass restricted to
+    one mapping moves the bookmark for all, and the others find their changes
+    waiting in the database."""
+    one = local_tree({"One/a.txt": (b"A", 1_000_000_000)})
+    other = tmp_path / "src2"
+    (other / "Two").mkdir(parents=True)
+    (other / "Two" / "b.txt").write_bytes(b"B")
+    cfg = write_mappings([_mapping(one / "One"), _mapping(other / "Two")])
+    fake_drive.seed_folder(REMOTE + "/One")
+    fake_drive.seed_folder(REMOTE + "/Two")
+    for _ in range(3):
+        assert _events(engine, cfg).returncode == 0
+    fake_drive.seed_file(REMOTE + "/Two/new.txt", b"NEW")
+    result = _events(engine, cfg, "--only-source", str(one / "One"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (other / "Two" / "new.txt").exists()
+    assert _waiting(isolated_home, cfg) == {REMOTE + "/Two": 1}
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (other / "Two" / "new.txt").read_bytes() == b"NEW"
+    assert _waiting(isolated_home, cfg) == {}
 
 
-def test_read_changes_no_session_names_the_login_command(direct, monkeypatch):
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "nosession")
-    result = twoway_events.read_changes(direct, keep=True)
-    assert not result.ok
-    assert "proton-sync-events auth login" in result.reason
+def test_a_folder_created_on_proton_is_known_in_full_without_a_listing(
+        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
+        isolated_home):
+    """A folder the stream saw created is complete from then on: the picture
+    stays complete, and the next pass looks at it only."""
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    fake_drive.seed_file(REMOTE + "/Docs/fresh/x.txt", b"X")
+    start = len(fake_drive.calls())
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Listing the whole Proton side" not in result.stdout
+    assert (src / "Docs" / "fresh" / "x.txt").read_bytes() == b"X"
+    assert REMOTE + "/Docs/other" not in _listed(fake_drive, start)
+    monkeypatch.setattr("config.DATA_DIR",
+                        str(isolated_home / ".proton-drive-sync"))
+    assert twoway_events.has_state(_mapping(src / "Docs"), str(cfg))
 
 
-def test_read_changes_timeout(direct, monkeypatch):
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "hang")
-    monkeypatch.setattr(twoway_events, "PROBE_TIMEOUT", 1)
-    result = twoway_events.read_changes(direct, keep=True)
-    assert not result.ok and "did not answer within 1 seconds" in result.reason
-
-
-def test_read_changes_invalid_json(direct, monkeypatch):
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "badjson")
-    result = twoway_events.read_changes(direct, keep=True)
-    assert not result.ok and "not valid JSON" in result.reason
-
-
-def test_read_changes_path_escaping_the_folder_is_invalid(direct, monkeypatch):
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "escape")
-    result = twoway_events.read_changes(direct, keep=True)
-    assert not result.ok
-    assert "outside the watched folder" in result.reason
-
-
-@pytest.mark.parametrize("path", ["../x", "/abs", "a//b", "a/../b", "", "./a"])
-def test_unsafe_paths_are_refused(path):
-    assert twoway_events._safe_path(path) is None
-
-
-def test_safe_paths_are_kept():
-    assert twoway_events._safe_path("a/b c/d.txt") == "a/b c/d.txt"
-
-
-@pytest.mark.parametrize("text", [
-    "[]", '{"initialized": "yes", "changes": []}',
-    '{"initialized": false, "eventsRead": -1, "changes": []}',
-    '{"initialized": false, "eventsRead": 1, "changes": {}}',
-    '{"initialized": false, "eventsRead": 1, "changes": [{"action": "bogus",'
-    ' "type": "file", "path": "a"}]}',
-    '{"initialized": false, "eventsRead": 1, "changes": [{"action": "moved",'
-    ' "type": "file", "path": "a"}]}',
-])
-def test_malformed_output_is_a_failure(text):
-    assert not twoway_events._parse(text).ok
-
-
-def test_the_fake_probe_rejects_what_the_real_one_rejects(tmp_path):
-    fake = os.path.join(FAKES, "fake_probe.py")
-    env = dict(os.environ, PROTON_SYNC_EVENTS_DIR=str(tmp_path / "d"),
-               FAKE_PROTON_STATE=str(tmp_path / "state.json"))
-    for option in ("-x", "--json-lines", "--since", "-q"):
-        done = subprocess.run(
-            [sys.executable, fake, "events", "changes", option, "-j", "/f"],
-            env=env, capture_output=True, text=True)
-        assert done.returncode != 0
-        assert "Unknown option" in done.stderr
-
-
-def test_the_fake_probe_help_lists_exactly_the_real_options(tmp_path):
-    """The contract test: skipped when the real binary is not installed."""
-    real = os.environ.get("PROTON_SYNC_EVENTS_REAL") or shutil.which(
-        "proton-sync-events")
-    if not real or not os.access(real, os.X_OK):
-        pytest.skip("the real proton-sync-events binary is not installed")
-    import re
-    fake = os.path.join(FAKES, "fake_probe.py")
-    env = dict(os.environ, PROTON_SYNC_EVENTS_DIR=str(tmp_path / "d"))
-
-    def options(cmd):
-        done = subprocess.run(cmd + ["events", "changes", "--help"], env=env,
-                              capture_output=True, text=True, timeout=60,
-                              stdin=subprocess.DEVNULL)
-        text = done.stdout + done.stderr
-        return {o for o in re.findall(r"(?<!\w)(--?[a-z][\w-]*)", text)
-                if o in ("-j", "--json", "-k", "--keep", "-e", "--events")}
-    assert options([real]) == options([sys.executable, fake]) == {
-        "-j", "--json", "-k", "--keep", "-e", "--events"}
-    done = subprocess.run(
-        [real, "events", "changes", "--bogus-option", "/x"], env=env,
-        capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    assert done.returncode != 0
+def test_an_excluded_folder_on_proton_does_not_keep_the_picture_incomplete(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    """A folder whose name is excluded is never listed by a pass: it does not
+    make every pass list the whole Proton side."""
+    fake_drive.seed_file(REMOTE + "/Docs/node_modules/x.js", b"X")
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe,
+                        exclusions={"names": ["node_modules"], "patterns": []})
+    _quiet(engine, fake_drive, probe, cfg)
+    assert not (src / "Docs" / "node_modules").exists()
 
 
 # ── Review fixes ─────────────────────────────────────────────────────────────
@@ -891,14 +875,15 @@ def test_a_first_listing_that_stops_halfway_is_not_forgotten(
     cfg = write_mappings([_mapping(src / "Docs")])
     fake_drive.seed_file(REMOTE + "/Docs/sub/missed.txt", b"MISSED")
     monkeypatch.setenv("ENGINE_TEST_PATCH", _FAIL_ONE_LISTING)
-    result = _events(engine, cfg)          # the probe starts, the listing fails
-    assert "the probe has no starting point yet" in result.stdout
+    result = _events(engine, cfg)          # the first listing fails halfway
+    assert "nothing is recorded yet for this folder" in result.stdout
     assert not (src / "Docs" / "sub" / "missed.txt").exists()
     assert len(_flags(isolated_home, cfg)) == 1
     monkeypatch.delenv("ENGINE_TEST_PATCH")
     start = len(fake_drive.calls())
     result = _events(engine, cfg)
-    assert "the previous pass did not finish applying the events" in result.stdout
+    assert ("the previous listing of the whole Proton side did not finish"
+            in result.stdout)
     assert (src / "Docs" / "sub" / "missed.txt").read_bytes() == b"MISSED"
     assert REMOTE + "/Docs/other" in _listed(fake_drive, start)
     assert _flags(isolated_home, cfg) == []
@@ -920,15 +905,20 @@ def test_a_mapping_without_rows_gets_a_full_listing(
     assert len(probe.runs(runs)) >= 1
 
 
-def test_the_probe_note_about_a_full_refresh_means_a_full_listing(
+def test_a_lost_thread_means_a_full_listing(
         fake_drive, local_tree, write_mappings, engine, probe, monkeypatch):
+    """Proton asks to read everything again (tree_refresh): the picture is
+    no longer complete, and the next pass lists the whole Proton side."""
     src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
-    monkeypatch.setenv("FAKE_PROBE_NOTE", "Proton asked for a full refresh.")
+    monkeypatch.setenv("FAKE_PROBE_STREAM_REFRESH", "1")
     start = len(fake_drive.calls())
     result = _events(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "must be read again" in result.stdout
+    assert "Proton asked to read everything again" in result.stdout
+    assert "the picture of its Proton folder is not complete" in result.stdout
     assert REMOTE + "/Docs/other" in _listed(fake_drive, start)
+    monkeypatch.delenv("FAKE_PROBE_STREAM_REFRESH")
+    _quiet(engine, fake_drive, probe, cfg)
 
 
 def test_a_deletion_waiting_without_delete_keeps_only_its_folder_in_view(
@@ -942,8 +932,8 @@ def test_a_deletion_waiting_without_delete_keeps_only_its_folder_in_view(
     assert "[kept]" in result.stdout
     assert "A deletion is waiting" in result.stdout
     assert (src / "Docs" / "sub" / "b.txt").exists()
-    ran = probe.runs(runs)
-    assert len(ran) == 2 and "-k" not in ran[1]["args"]   # acknowledged
+    assert len(probe.runs(runs)) == 1
+    assert _waiting(isolated_home, cfg) == {}            # applied (kept here)
     assert list(_meta(isolated_home, cfg, "events_waiting:").values()) == [
         '["sub"]']
     assert _flags(isolated_home, cfg) == []
@@ -984,89 +974,7 @@ def test_a_deletion_waiting_in_a_full_listing_clears_the_flag_and_keeps_its_fold
     assert _meta(isolated_home, cfg, "events_waiting:") == {}
 
 
-# ── The probe's first walk ───────────────────────────────────────────────────
-
-_SHORT_WALK = ("import twoway_events; twoway_events.FIRST_WALK_TIMEOUT = 1; "
-               "twoway_events.SLOW_FAILURE = 0")
-
-
-def test_a_first_walk_that_times_out_pauses_the_mapping_for_a_day(
-        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
-        isolated_home):
-    src = local_tree(FILES)
-    cfg = write_mappings([_mapping(src / "Docs")])
-    fake_drive.seed_folder(REMOTE + "/Docs")
-    monkeypatch.setenv("ENGINE_TEST_PATCH", _SHORT_WALK)
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "hang")
-    start = len(fake_drive.calls())
-    result = _events(engine, cfg)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "⏸ Two-way sync paused for" in result.stdout
-    assert "did not answer within 1 seconds" in result.stdout
-    assert _listed(fake_drive, start) == []
-    assert len(_meta(isolated_home, cfg, "events_first_failed:")) == 1
-    # The next pass does not call the probe again, and says when it will.
-    monkeypatch.delenv("FAKE_PROBE_FAULT")
-    runs = probe.count()
-    result = _events(engine, cfg)
-    assert "first walk failed" in result.stdout
-    assert "It is tried again after" in result.stdout
-    assert probe.count() == runs
-    assert _listed(fake_drive, start) == []
-    # A day later it is tried again, and the failure is forgotten.
-    ((key, value),) = _meta(isolated_home, cfg, "events_first_failed:").items()
-    old = json.loads(value)
-    old["time"] -= 25 * 3600
-    path = syncdb.database_path(
-        os.path.basename(str(cfg)),
-        data_dir=str(isolated_home / ".proton-drive-sync"))
-    with syncdb.SyncDB(path) as database:
-        database.set_meta(key, json.dumps(old))
-    result = _events(engine, cfg)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert probe.count() > runs
-    assert fake_drive.content(REMOTE + "/Docs/a.txt") == b"AAAA"
-    assert _meta(isolated_home, cfg, "events_first_failed:") == {}
-
-
-def test_a_full_check_tries_a_failed_first_walk_at_once(
-        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
-        isolated_home):
-    src = local_tree(FILES)
-    cfg = write_mappings([_mapping(src / "Docs")])
-    fake_drive.seed_folder(REMOTE + "/Docs")
-    monkeypatch.setenv("ENGINE_TEST_PATCH", _SHORT_WALK)
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "hang:1")
-    _events(engine, cfg)
-    assert len(_meta(isolated_home, cfg, "events_first_failed:")) == 1
-    runs = probe.count()
-    result = engine(cfg, "--delete")                 # --twoway-full-check
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "Two-way sync paused" not in result.stdout
-    assert probe.count() > runs
-    assert fake_drive.content(REMOTE + "/Docs/a.txt") == b"AAAA"
-
-
-def test_a_fast_failure_of_the_first_walk_is_tried_on_every_pass(
-        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch,
-        isolated_home):
-    src = local_tree(FILES)
-    cfg = write_mappings([_mapping(src / "Docs")])
-    fake_drive.seed_folder(REMOTE + "/Docs")
-    monkeypatch.setenv("FAKE_PROBE_FAULT", "nosession")
-    for n in (1, 2):
-        result = _events(engine, cfg)
-        assert "⏸ Two-way sync paused for" in result.stdout
-        assert probe.count() == n
-    assert _meta(isolated_home, cfg, "events_first_failed:") == {}
-
-
-def test_the_probe_state_file_tells_a_first_walk(direct):
-    assert not twoway_events.has_state(direct)
-    assert twoway_events.read_changes(direct, keep=True).ok
-    assert twoway_events.has_state(direct)
-    other = dict(direct, dest_parent=REMOTE + "/Elsewhere")
-    assert not twoway_events.has_state(other)       # another folder
+# ── Local side ───────────────────────────────────────────────────────────────
 
 
 def test_a_local_rename_is_renamed_on_proton_without_a_transfer(

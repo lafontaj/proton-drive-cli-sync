@@ -157,6 +157,9 @@ def list_item(name, node, account):
     if not node.get("remove_size_meta"):
         item["totalStorageSize"] = size + STORAGE_OVERHEAD
     revision = {"claimedModificationTime": claimed_modification_time(node.get("mtime"))}
+    if isinstance(uid, str) and uid:
+        # The id of the active version: the same as the fake probe's.
+        revision["uid"] = "%s-r%d" % (uid, node.get("revisions") or 1)
     if not node.get("remove_size_meta"):
         revision["claimedSize"] = size
     if not node.get("remove_digest"):

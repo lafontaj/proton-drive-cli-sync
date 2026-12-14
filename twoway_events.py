@@ -1,35 +1,37 @@
-"""Events trigger of the two-way sync.
+"""Events trigger of the two-way sync, and the event stream of every mapping.
 
-The events probe (``proton-sync-events``, see experimental/events-probe) tells
-which paths of one Proton folder changed since its last run. Here those paths
-only decide which folders the pass looks at: the listing of a folder stays the
-truth, and every guard of the full pass runs unchanged. The probe is asked
-first with ``--keep`` (its bookmark stays where it is); only after a complete
-pass is it read again without ``--keep`` to move the bookmark, and what that
-second run reports beyond the first is applied too.
+The events probe (``proton-sync-events``, see experimental/events-probe) reads
+the event stream of the Proton volumes ("stream only" mode, ``events
+stream``): it keeps no state of its own. Once per pass, and on every real-time
+tick, ``stream_check`` asks it, in one run for every folder mapping of the
+mappings file, whether their Proton folders are still there (out of the trash,
+at their path) and what the stream says since the last time. The bookmark of
+each volume lives in the sync database (``syncdb``), which also holds what
+Proton last showed of each item (``proton_nodes``, filled by the engine's
+listings and kept current by the stream). The events are applied there, and
+the bookmark is moved only after.
 
-All the two-way mappings of a pass share one probe run (``--shared``): the
-event stream of each Proton volume is read once for all of them, instead of
-twice per mapping. ``begin_pass`` asks the probe, with ``--keep``, about every
-mapping of the pass; each mapping is then reconciled with its own changes; and
-``end_pass`` reads again without ``--keep``, for the mappings whose pass
-completed only, and applies what arrived in between. The probe keeps a bookmark
-per folder: a mapping left out of the second run (its pass failed, or the pass
-was restricted to other mappings) is not moved on and gets the same events
-again next time. Its data folder is one per mappings file.
+What an event changed is compared with the mappings:
 
-For the one-way (upload) mappings, the probe runs in "stream only" mode
-(``events stream``): ``check_destinations`` asks it, once per pass and on every
-real-time tick, whether their Proton folders are still there, out of the
-trash and at their path, and what the event stream of their volume says since
-the last time. The probe keeps no state for that: the bookmark of each volume
-lives in the sync database (``syncdb``), which also holds what Proton last
-showed of each item (``proton_nodes``, filled by the engine's listings). The
-events about known items are applied there, and the bookmark is moved only
-after. Nothing is decided from them yet: they keep that picture of Proton
-current. A probe built before ``events stream`` falls back to
-``--check-only`` (the place only). Without a usable probe, the one-way
-mappings run as before, unchecked; the two-way ones pause.
+* in a one-way (upload) mapping, with the local folder, which is its
+  reference: a difference is a change made on Proton by something else than
+  the engine, kept as a signal for the editor, and the folder is listed again
+  so that the mapping's own rules put it right;
+* in a two-way mapping, it becomes a change of that mapping (created,
+  modified, revised, moved, removed, with its path), kept in the database
+  until a pass of the mapping applies it. Those changes only decide which
+  folders the pass looks at: the listing of a folder stays the truth, and
+  every guard of the full pass runs unchanged. A pass that does not complete
+  leaves them waiting; the next one takes them up again.
+
+A two-way mapping is trusted on the changes alone when the picture of its
+Proton folder is complete: every folder of it read since the stream has been
+followed without a gap. Otherwise (a new mapping, a lost thread, a folder that
+came from elsewhere) its pass lists the whole Proton side, which completes the
+picture.
+
+Without a usable probe, the one-way mappings run as before, unchecked; the
+two-way ones pause.
 
 Before the probe reads anything, its session is checked once per pass
 (``auth status``): it must be signed in, to the same Proton account as the
@@ -38,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "1.8.0"
+__version__ = "2.0.0"
 
 import hashlib
 import json
@@ -66,36 +68,15 @@ except ImportError:
 PROBE_NAME = "proton-sync-events"
 # Seconds a probe run may take before it counts as a failure.
 PROBE_TIMEOUT = 300
-# The probe's first run lists the whole subtree, one call per folder: it gets
-# its own, much longer limit (6 hours).
-FIRST_WALK_TIMEOUT = 6 * 3600
-# After a first walk that failed slowly, the mapping waits this long (a day)
-# before the next try; a failure faster than SLOW_FAILURE seconds costs nothing
-# and is tried again on the next pass.
-FIRST_WALK_RETRY = 24 * 3600
-SLOW_FAILURE = 60
-STATE_FILE = "changes-state.json"   # the probe's own, in its data folder
-# Room the system leaves for the probe's arguments (all the Proton folders of
-# the pass) and its environment; ARG_MAX is about 2 MB on Linux.
-try:
-    ARG_ROOM = os.sysconf("SC_ARG_MAX") - 4096
-except (ValueError, OSError, AttributeError):
-    ARG_ROOM = 2 * 1024 * 1024 - 4096
 
-_ACTIONS = ("created", "modified", "revised", "moved", "removed")
 _TYPES = ("file", "folder")
 _NO_SESSION = re.compile(
     r"log ?in|sign ?in|session|authenticat|credential|unauthori[sz]ed", re.I)
-# The probe says the watched folder was lost ("State reset") or that Proton
-# asked for a full refresh: either way only a full listing can be trusted.
 # The watched Proton folder does not exist (yet): the real probe says
 # "Node not found" or "Item not found", the fake one "was not found".
 _FOLDER_MISSING = re.compile(r"(Node|Item) not found|was not found", re.I)
-_STATE_RESET = re.compile(r"State reset|asked for a full refresh", re.I)
 # Why the probe says a folder is not where it is watched (its "missing" field).
 _MISSING = ("gone", "trashed", "moved")
-# A probe built before --check-only refuses the option.
-_TOO_OLD_FOR_CHECK = re.compile(r"Unknown option '--check-only'", re.I)
 # A probe built before `events stream` does not know the command.
 # (The CLI framework answers "Command not found: events stream", exit 1.)
 _TOO_OLD_FOR_STREAM = re.compile(r"Command not found: events stream", re.I)
@@ -103,33 +84,22 @@ _EVENT_TYPES_ON_NODES = ("node_created", "node_updated")
 
 
 class Result:
-    """What one probe run returned: ``ok`` with the parsed fields, or not ok
-    with a ``reason`` in plain words. ``pending``: the probe did not read the
-    folder this time, it waits for its turn to be listed in full."""
+    """What the probe said of one mapping's Proton folder: ``ok`` when it is
+    in place, or not ok with a ``reason`` in plain words."""
 
-    def __init__(self, ok, reason="", initialized=False, events_read=0,
-                 changes=None, notes=None, elapsed=0.0, folder_missing=False,
-                 pending=False, missing=None, now_at=None):
+    def __init__(self, ok, reason="", elapsed=0.0, folder_missing=False,
+                 missing=None, now_at=None):
+        self.ok = ok
+        self.reason = reason
         self.elapsed = elapsed
         self.folder_missing = folder_missing
-        self.pending = pending
         # Not where it is watched: "gone", "trashed" or "moved" (with now_at,
         # its Proton path now, when the probe knows it).
         self.missing = missing
         self.now_at = now_at
-        # A folder only checked (its place, not its content), and whether
-        # another folder than last time is now at its path.
-        self.check_only = False
+        self.check_only = True
+        # Another folder than the one the database knew is now at the path.
         self.replaced = False
-        # Read from its own bookmark by a shared run: to be recorded even
-        # without any change, or every pass reads it apart again.
-        self.caught_up = False
-        self.ok = ok
-        self.reason = reason
-        self.initialized = initialized
-        self.events_read = events_read
-        self.changes = changes if changes is not None else []
-        self.notes = notes if notes is not None else []
 
 
 def probe_path():
@@ -153,177 +123,9 @@ def mapping_id(mapping):
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
-def events_dir(mapping):
-    """Data folder of the probe for this mapping; two mappings never share one."""
-    if appconfig is not None:
-        base = appconfig.DATA_DIR
-    else:
-        base = os.path.expanduser("~/.proton-drive-sync")
-    return os.path.join(base, "events", mapping_id(mapping))
-
-
-def _safe_path(value):
-    """A path relative to the watched folder, or None when it is not one."""
-    if not isinstance(value, str) or not value or "\0" in value:
-        return None
-    if value.startswith("/"):
-        return None
-    if any(p in ("", ".", "..") for p in value.split("/")):
-        return None
-    return value
-
-
-def _parse(text):
-    """The Result of a probe's output, or a failure for output that is not the
-    documented JSON."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return Result(False, _("the output is not valid JSON"))
-    return _parse_folder(data)
-
-
-def _parse_folder(data):
-    """The Result of the JSON object a probe gives for one folder."""
-    if not isinstance(data, dict):
-        return Result(False, _("the output is not a JSON object"))
-    initialized = data.get("initialized")
-    events_read = data.get("eventsRead", 0)
-    raw = data.get("changes", [])
-    if not isinstance(initialized, bool):
-        return Result(False, _("the output has no valid \"initialized\" field"))
-    if (not isinstance(events_read, int) or isinstance(events_read, bool)
-            or events_read < 0):
-        return Result(False, _("the output has no valid \"eventsRead\" field"))
-    if not isinstance(raw, list):
-        return Result(False, _("the output has no valid \"changes\" list"))
-    changes = []
-    for item in raw:
-        if (not isinstance(item, dict) or item.get("action") not in _ACTIONS
-                or item.get("type") not in _TYPES):
-            return Result(False, _("the output holds a change that is not valid"))
-        if _safe_path(item.get("path")) is None:
-            return Result(False, _(
-                "the output names a path outside the watched folder"))
-        if item["action"] == "moved" and _safe_path(item.get("from")) is None:
-            return Result(False, _(
-                "the output names a move without a valid old path"))
-        if "from" in item and item["action"] != "moved":
-            if _safe_path(item["from"]) is None:
-                return Result(False, _(
-                    "the output names a path outside the watched folder"))
-        changes.append(item)
-    notes = data.get("notes", [])
-    notes = [str(n) for n in notes] if isinstance(notes, list) else []
-    result = Result(True, "", initialized, events_read, changes, notes)
-    result.caught_up = data.get("caughtUp") is True
-    return result
-
-
-def has_state(mapping, config_path=None):
-    """True when the probe knows this mapping's Proton folder, so its next run
-    is not a first walk. With ``config_path``: in the shared data folder of that
-    mappings file (a record, or a single-folder state waiting to be taken over).
-    Without it: the state file of this mapping's own data folder, readable and
-    naming its Proton folder (its folderUid is there too)."""
-    if config_path is not None:
-        base = os.path.join(shared_dir(config_path), "shared")
-        suffix = "-" + _folder_hash(remote_folder(mapping)) + ".json"
-        try:
-            if any(n.endswith(suffix)
-                   for n in os.listdir(os.path.join(base, "folders"))):
-                return True
-        except OSError:
-            pass
-        return (os.path.isfile(os.path.join(base, "legacy",
-                                            mapping_id(mapping) + ".json"))
-                or has_state(mapping))
-    try:
-        with open(os.path.join(events_dir(mapping), STATE_FILE), "r",
-                  encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return False
-    return (isinstance(data, dict)
-            and data.get("folderPath") == remote_folder(mapping)
-            and isinstance(data.get("folderUid"), str)
-            and bool(data.get("folderUid")))
-
-
-def read_changes(mapping, keep, timeout=None):
-    """Run the probe on the mapping's Proton folder. ``keep`` leaves its
-    bookmark where it is. Returns a Result; a missing binary, a failure, a
-    timeout or output that is not valid is a failure with its reason.
-    ``timeout`` is in seconds. During a pass (see ``begin_pass``), the first
-    read of a mapping is the one the pass already made for all of them."""
-    if keep and mapping_id(mapping) in _BATCH.get("results", {}):
-        return _BATCH["results"][mapping_id(mapping)]
-    started = time.monotonic()
-    result = _read_changes(
-        mapping, keep, PROBE_TIMEOUT if timeout is None else timeout)
-    result.elapsed = time.monotonic() - started
-    return result
-
-
-def _read_changes(mapping, keep, timeout):
-    probe = probe_path()
-    if not probe:
-        return Result(False, _(
-            "the events probe {n} was not found (put it next to the scripts or "
-            "on the PATH)").format(n=PROBE_NAME))
-    if not os.path.isfile(probe) or not os.access(probe, os.X_OK):
-        return Result(False, _(
-            "the events probe {p} was not found or cannot be run").format(p=probe))
-    folder = remote_folder(mapping)
-    cmd = [probe, "events", "changes", "-j"]
-    if keep:
-        cmd.append("-k")
-    cmd.append(folder)
-    data_dir = events_dir(mapping)
-    try:
-        os.makedirs(data_dir, exist_ok=True)
-    except OSError as exc:
-        return Result(False, _("its data folder cannot be created: {e}").format(
-            e=exc))
-    env = dict(os.environ, PROTON_SYNC_EVENTS_DIR=data_dir)
-    try:
-        done = subprocess.run(
-            cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return Result(False, _("it did not answer within {s} seconds").format(
-            s=timeout))
-    except OSError as exc:
-        return Result(False, _("it could not be started: {e}").format(e=exc))
-    if done.returncode != 0:
-        said = ((done.stderr or "") + " " + (done.stdout or "")).strip()
-        said = " ".join(said.split())[:300]
-        if _NO_SESSION.search(said):
-            return Result(False, _(
-                "there is no signed-in session; run: {n} auth login").format(
-                    n=PROBE_NAME))
-        return Result(False, _("it failed (exit {c}): {s}").format(
-            c=done.returncode, s=said or _("no message")),
-            folder_missing=bool(_FOLDER_MISSING.search(said)))
-    return _parse(done.stdout)
-
-
-# ── One probe run for every two-way mapping of a pass ───────────────────────
-
-# Not able to read several folders at once: a probe built before `--shared`.
-_TOO_OLD_FOR_SHARED = re.compile(
-    r"Unknown option '-?s|Expected 1 arguments", re.I)
-
-_BATCH = {}     # the pass's shared probe run: see begin_pass
-
-
-def _folder_hash(folder):
-    return hashlib.sha1(folder.encode("utf-8")).hexdigest()
-
-
 def shared_dir(config_path):
-    """Data folder of the probe for the two-way mappings of one mappings file:
-    its records are per folder, and two files must never share one."""
+    """Data folder of the probe for one mappings file (the request of each
+    run is written there); two files never share one."""
     if appconfig is not None:
         base = appconfig.DATA_DIR
     else:
@@ -333,206 +135,72 @@ def shared_dir(config_path):
     return os.path.join(base, "events-shared", key)
 
 
-def _take_over(mapping, config_path):
-    """Hand the state of a mapping's own data folder (the layout before shared
-    runs) to the shared one, where the probe takes it over without listing the
-    folder again; then remove that old folder."""
-    old = events_dir(mapping)
-    state = os.path.join(old, STATE_FILE)
-    if not os.path.isfile(state):
-        return
-    legacy = os.path.join(shared_dir(config_path), "shared", "legacy")
+def _folder_mappings(config_path, given=()):
+    """(one-way, two-way) folder mappings of the mappings file, those of
+    ``given`` added: the stream is read for all of them, whatever the pass
+    runs, or a restricted pass would apply the events of the others without
+    what they mean for them (no signal, no waiting change)."""
+    one_way, two_way = [], []
+    seen = set()
     try:
-        os.makedirs(legacy, exist_ok=True)
-        os.replace(state, os.path.join(legacy, mapping_id(mapping) + ".json"))
-    except OSError:
-        return              # tried again on the next pass
-    shutil.rmtree(old, ignore_errors=True)
+        import proton_sync
+        found = (list(proton_sync.load_config(config_path)[0])
+                 + list(proton_sync.load_sync_mappings(config_path)))
+    except Exception:
+        found = []
+    for m in list(found) + list(given or ()):
+        if (not isinstance(m, dict) or m.get("type") != "folder"
+                or not m.get("source") or not m.get("dest_parent")):
+            continue
+        key = (os.path.normpath(m["source"]), remote_folder(m))
+        if key in seen:
+            continue
+        seen.add(key)
+        (two_way if m.get("direction") == "twoway" else one_way).append(m)
+    return one_way, two_way
 
 
-def _arguments_fit(cmd, env):
-    """True when the command line and the environment fit what the system
-    accepts for one program (each string costs its length, its final zero and
-    a pointer)."""
-    size = sum(len(a.encode("utf-8")) + 9 for a in cmd)
-    size += sum(len(k.encode("utf-8")) + len(v.encode("utf-8")) + 10
-                for k, v in env.items())
-    return size <= ARG_ROOM
-
-
-def _run_shared(folders, config_path, keep, timeout, check=()):
-    """One shared probe run on ``folders``: {folder: Result}. ``check``: more
-    folders whose place only is checked (``--check-only``), in the same run and
-    the same answer. A failure of the whole run gives every folder the same
-    failed Result."""
-    check = [c for c in dict.fromkeys(check) if c not in folders]
-
-    def all_failed(result):
-        return {f: result for f in list(folders) + check}
-
-    probe = probe_path()
-    if not probe:
-        return all_failed(Result(False, _(
-            "the events probe {n} was not found (put it next to the scripts or "
-            "on the PATH)").format(n=PROBE_NAME)))
-    cmd = [probe, "events", "changes", "-j", "-s"]
-    if keep:
-        cmd.append("-k")
-    for folder in check:
-        cmd.extend(["--check-only", folder])
-    cmd.extend(folders)                 # Proton paths, all starting with "/"
-    data_dir = shared_dir(config_path)
-    env = dict(os.environ, PROTON_SYNC_EVENTS_DIR=data_dir)
-    if not _arguments_fit(cmd, env):
-        return all_failed(Result(False, _(
-            "there are too many two-way mappings for one run of the probe "
-            "({n}); 500 always fit").format(n=len(folders))))
+def _exclusions(mapping, config_path):
+    """The test on one name for this mapping's exclusions (global ones of the
+    mappings file, then its own), as a pass applies them; None when they
+    cannot be read."""
     try:
-        os.makedirs(data_dir, exist_ok=True)
-    except OSError as exc:
-        return all_failed(Result(False, _(
-            "its data folder cannot be created: {e}").format(e=exc)))
-    started = time.monotonic()
+        import proton_sync
+        global_ex = proton_sync.load_config(config_path)[1]
+        effective = proton_sync.mapping_exclusions(mapping, global_ex)
+    except Exception:
+        return None
+    return lambda name: proton_sync._name_excluded(effective, name)
+
+
+def picture_complete(db, mapping, config_path):
+    """True when every folder of the mapping's Proton folder was read since
+    the event stream has been followed without a gap (excluded names apart:
+    a pass never lists them): its changes can then be trusted alone."""
+    folders, since = db.unverified_folders(
+        remote_folder(mapping), _exclusions(mapping, config_path))
+    return since is not None and not folders
+
+
+def has_state(mapping, config_path=None):
+    """True when the picture of the mapping's Proton folder is complete, so
+    its passes look at what changed only (the "ready" of a two-way mapping in
+    the editor and the real-time count)."""
+    if config_path is None:
+        return False
+    path = syncdb.database_path(config_path)
+    if not os.path.isfile(path):
+        return False
     try:
-        done = subprocess.run(
-            cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return all_failed(Result(False, _(
-            "it did not answer within {s} seconds").format(s=timeout),
-            elapsed=time.monotonic() - started))
-    except OSError as exc:
-        return all_failed(Result(False, _(
-            "it could not be started: {e}").format(e=exc)))
-    elapsed = time.monotonic() - started
-    if done.returncode != 0:
-        said = ((done.stderr or "") + " " + (done.stdout or "")).strip()
-        said = " ".join(said.split())[:300]
-        if check and _TOO_OLD_FOR_CHECK.search(said):
-            # A probe from before --check-only: the watched folders are read
-            # without the check, which is said to be impossible.
-            out = (_run_shared(folders, config_path, keep, timeout)
-                   if folders else {})
-            for folder in check:
-                out[folder] = Result(False, _(
-                    "the events probe is too old to check the Proton folders "
-                    "of the one-way mappings; build it again (see "
-                    "experimental/events-probe/README.md)"), elapsed=elapsed)
-            return out
-        if _TOO_OLD_FOR_SHARED.search(said):
-            reason = _("the events probe is too old to read several folders in "
-                       "one run; build it again (see "
-                       "experimental/events-probe/README.md)")
-        elif _NO_SESSION.search(said):
-            reason = _("there is no signed-in session; run: {n} auth "
-                       "login").format(n=PROBE_NAME)
-        else:
-            reason = _("it failed (exit {c}): {s}").format(
-                c=done.returncode, s=said or _("no message"))
-        return all_failed(Result(False, reason, elapsed=elapsed))
-    try:
-        data = json.loads(done.stdout)
-    except ValueError:
-        return all_failed(Result(False, _("the output is not valid JSON")))
-    answers = data.get("folders") if isinstance(data, dict) else None
-    if not isinstance(answers, list):
-        return all_failed(Result(False, _(
-            "the output has no valid \"folders\" list")))
-    by_folder = {}
-    for item in answers:
-        if isinstance(item, dict) and isinstance(item.get("folder"), str):
-            by_folder.setdefault(item["folder"], item)
-    out = {}
-    for folder in list(folders) + check:
-        item = by_folder.get(folder)
-        if item is None:
-            result = Result(False, _("the probe said nothing about this folder"))
-        elif isinstance(item.get("error"), str):
-            missing = item.get("missing")
-            missing = missing if missing in _MISSING else None
-            now_at = item.get("nowAt")
-            now_at = (now_at if isinstance(now_at, str) and now_at.startswith("/")
-                      else None)
-            result = Result(False, _("it could not read this folder: {e}").format(
-                e=item["error"]), folder_missing=bool(
-                    missing or _FOLDER_MISSING.search(item["error"])),
-                missing=missing, now_at=now_at if missing == "moved" else None)
-            result.check_only = folder in check
-        elif folder in check:
-            result = Result(True)
-            result.check_only = True
-            result.replaced = item.get("replaced") is True
-        elif item.get("pending") is True:
-            result = Result(False, _(
-                "its first walk by the events probe comes on a later pass (one "
-                "new folder is listed in full per pass)"), pending=True)
-        else:
-            result = _parse_folder(item)
-        result.elapsed = elapsed
-        out[folder] = result
-    return out
+        with syncdb.SyncDB(path) as db:
+            return picture_complete(db, mapping, config_path)
+    except Exception:
+        return False
 
 
-def begin_pass(mappings, config_path, dry_run=False):
-    """Ask the probe once, with ``--keep``, about every two-way mapping of the
-    pass; ``read_changes`` then gives each mapping its part. Nothing is asked
-    on a dry run, nor when the probe's session cannot be used (each mapping
-    then says why it pauses)."""
-    if _BATCH.get("prepared"):
-        return              # the real-time poll has already read the probe
-    _BATCH.clear()
-    if dry_run:
-        return
-    wanted = [m for m in mappings if m.get("type") != "file"]
-    if not wanted or session_gate() is not None:
-        return
-    batch = []
-    for m in wanted:
-        _take_over(m, config_path)
-        if not has_state(m, config_path):
-            failed = _first_failure(config_path, m)
-            if failed and time.time() - failed[0] < FIRST_WALK_RETRY:
-                continue            # it pauses until the retry time
-        batch.append(m)
-    if not batch:
-        return
-    folders = list(dict.fromkeys(remote_folder(m) for m in batch))
-    first_walk = any(not has_state(m, config_path) for m in batch)
-    found = _run_shared(folders, config_path, keep=True,
-                        timeout=FIRST_WALK_TIMEOUT if first_walk
-                        else PROBE_TIMEOUT)
-    _BATCH.update(
-        config_path=config_path, acks=[],
-        results={mapping_id(m): found[remote_folder(m)] for m in batch})
+# ── The event stream ─────────────────────────────────────────────────────────
 
-
-def check_destinations(mappings, config_path, dry_run=False):
-    """Ask the probe, in one run, whether the Proton folder of each one-way
-    folder mapping of ``mappings`` is still in place: there, out of the trash,
-    at its path. Returns (results, reason): {normalized source: Result} for the
-    folders checked, and the reason no check could be made (None when it was,
-    or when there was nothing to check). ``NOT_INSTALLED`` as the reason: no
-    probe at all, which is not a fault for one-way mappings.
-
-    The same run reads the event stream of their volumes and applies what it
-    says to the sync database (``stream_check``); not on a dry run, which
-    leaves the bookmarks where they are."""
-    wanted = [m for m in mappings
-              if m.get("type") == "folder" and m.get("source")
-              and m.get("dest_parent")]
-    if not wanted:
-        return {}, None
-    if not probe_path():
-        return {}, NOT_INSTALLED
-    blocked = session_gate()
-    if blocked is not None:
-        return {}, blocked
-    found = stream_check(wanted, config_path, apply=not dry_run)
-    results = {os.path.normpath(m["source"]): found[remote_folder(m)]
-               for m in wanted}
-    if not any(r.ok or r.missing for r in results.values()):
-        return results, next(iter(results.values())).reason
-    return results, None
+_PASS = {}      # the stream run of this pass, for the two-way mappings
 
 
 def _iso_seconds(value):
@@ -562,17 +230,29 @@ def _stream_node(node):
     }
 
 
-class _Changes:
-    """What the events of one run say about the one-way mappings: the changes
-    made on Proton by something else than the engine (kept as alerts) and the
-    Proton folders to list again so that the mapping is put right (the
-    mapping's own rules then apply: a file removed or modified there is sent
-    again, and in a mirror mapping a file added there goes to the trash)."""
 
-    def __init__(self, mappings):
+def _under(path, root):
+    return isinstance(path, str) and path.startswith(root.rstrip("/") + "/")
+
+
+class _Changes:
+    """What the events of one run mean for the mappings.
+
+    One-way mappings: the changes made on Proton by something else than the
+    engine (kept as alerts) and the Proton folders to list again so that the
+    mapping is put right (the mapping's own rules then apply: a file removed
+    or modified there is sent again, and in a mirror mapping a file added
+    there goes to the trash).
+
+    Two-way mappings: the changes their next pass applies (kept in the
+    database until a pass completes)."""
+
+    def __init__(self, mappings, twoway_mappings=()):
         # {remote root: mapping}, the longest root first.
         self.roots = sorted(((remote_folder(m), m) for m in mappings),
                             key=lambda rm: -len(rm[0]))
+        self.twoway_roots = sorted(
+            (remote_folder(m) for m in twoway_mappings), key=lambda r: -len(r))
         self.relist = {}            # remote folder -> (mapping, root, added?)
 
     def mapping_of(self, path):
@@ -581,9 +261,16 @@ class _Changes:
         if not isinstance(path, str):
             return None, None
         for root, mapping in self.roots:
-            if path.startswith(root.rstrip("/") + "/"):
+            if _under(path, root):
                 return root, mapping
         return None, None
+
+    def twoway_of(self, path):
+        """The root of the two-way mapping ``path`` is in, below it; None."""
+        for root in self.twoway_roots:
+            if _under(path, root):
+                return root
+        return None
 
     @staticmethod
     def local(mapping, root, path):
@@ -624,6 +311,25 @@ def _differs(node, entry):
     return isinstance(size, int) and size != entry.st_size
 
 
+def _content(before, now):
+    """How a file compares between what the base held and what the event
+    says: "same", "changed" or "revised" (a new version with the same
+    content). The SHA-1 decides when both sides have one. Without it, a size
+    or date difference means a change, and so does a new version: a backup
+    must not skip a version it cannot prove identical. (The rule the probe
+    applied when it kept a map of its own.)"""
+    new_revision = bool(before.get("revision_uid") and now.get("revision_uid")
+                        and before["revision_uid"] != now["revision_uid"])
+    if before.get("sha1") and now.get("sha1"):
+        if before["sha1"].lower() != now["sha1"].lower():
+            return "changed"
+        return "revised" if new_revision else "same"
+    if (before.get("claimed_size") != now.get("claimed_size")
+            or before.get("claimed_mtime") != now.get("claimed_mtime")):
+        return "changed"
+    return "changed" if new_revision else "same"
+
+
 def _alert(db, changes, root, mapping, path, kind, now, other=None):
     rel = path[len(root) + 1:]
     other_rel = other[len(root) + 1:] if other else None
@@ -633,11 +339,56 @@ def _alert(db, changes, root, mapping, path, kind, now, other=None):
         changes.ask(other, root, mapping)
 
 
+def _twoway_changes(db, changes, before, path, fields, now):
+    """The changes of the two-way mappings: what the item was (``before``,
+    its row; None when the base did not know it) and where it is now
+    (``path``, None when it is gone, trashed or out of every known folder),
+    kept for their next pass. Written before the event moves the picture of
+    Proton: an event read twice adds the same change twice, which a pass
+    applies once; one never applied would be lost."""
+    old = before["remote_path"] if before else None
+    old_root = changes.twoway_of(old) if old else None
+    new_root = changes.twoway_of(path) if path else None
+    kind = (fields or {}).get("type") or (before or {}).get("type")
+
+    def keep(root, change):
+        if fields and fields.get("type") == "file":
+            if fields.get("claimed_size") is not None:
+                change["size"] = fields["claimed_size"]
+            if fields.get("sha1"):
+                change["sha1"] = fields["sha1"]
+        db.add_twoway_change(root, change, now)
+
+    if old_root and old_root == new_root:
+        rel = path[len(new_root) + 1:]
+        if old != path:
+            keep(new_root, {"action": "moved", "type": kind, "path": rel,
+                            "from": old[len(old_root) + 1:]})
+        if kind == "file":
+            content = _content(before, fields)
+            if content == "changed":
+                keep(new_root, {"action": "modified", "type": kind,
+                                "path": rel})
+            elif content == "revised":
+                keep(new_root, {"action": "revised", "type": kind,
+                                "path": rel})
+        return
+    if old_root:
+        db.add_twoway_change(old_root, {
+            "action": "removed", "type": kind,
+            "path": old[len(old_root) + 1:]}, now)
+    if new_root:
+        keep(new_root, {"action": "created", "type": kind,
+                        "path": path[len(new_root) + 1:]})
+
+
 def _apply_event(db, event, now, roots=frozenset(), changes=None):
     """One event of the stream applied to what the database knows of Proton:
     an item created, changed, moved or renamed under a known folder is
     recorded at its place; trashed, deleted, gone, or moved out of every known
-    folder, it is forgotten with its subtree.
+    folder, it is forgotten with its subtree. A folder seen created is known
+    in full from then on (empty then; what comes into it comes by later
+    events), as if it had been listed.
 
     ``roots``: the ids of the mappings' own folders found by this same run,
     in place, in the trash or moved. An event about one of them is left
@@ -647,10 +398,11 @@ def _apply_event(db, event, now, roots=frozenset(), changes=None):
     authority on those; only a folder gone for good is forgotten.
 
     ``changes``: when given, what the event changed in a one-way mapping is
-    compared with the local folder, which is the reference of such a mapping;
-    a difference is a change made on Proton by something else than the
-    engine (its own trash, renames and moves are already in the base, and
-    what it sends is the local file itself)."""
+    compared with the local folder, which is the reference of such a mapping
+    (a difference is a change made on Proton by something else than the
+    engine: its own trash, renames and moves are already in the base, and
+    what it sends is the local file itself); what it changed in a two-way
+    mapping is kept for its next pass."""
     kind = event.get("type")
     uid = event.get("nodeUid")
     if not isinstance(uid, str) or not uid:
@@ -662,6 +414,7 @@ def _apply_event(db, event, now, roots=frozenset(), changes=None):
     def removed():
         if changes is None or before is None:
             return
+        _twoway_changes(db, changes, before, None, None, now)
         root, mapping = changes.mapping_of(before["remote_path"])
         if mapping and _local_entry(changes.local(
                 mapping, root, before["remote_path"])) is not None:
@@ -691,8 +444,12 @@ def _apply_event(db, event, now, roots=frozenset(), changes=None):
     path = parent["remote_path"].rstrip("/") + "/" + name
     fields = _stream_node(node)
     if changes is not None:
+        _twoway_changes(db, changes, before, path, fields, now)
         _compare(db, changes, before, path, fields, now)
     db.record_node(path, fields, now)
+    if (kind == "node_created" and before is None
+            and fields.get("type") == "folder"):
+        db.mark_listed(path, now)
 
 
 def _compare(db, changes, before, path, fields, now):
@@ -758,16 +515,19 @@ def _put_right(db, changes, now):
             pass
 
 
+
+
 def stream_check(mappings, config_path, apply=True, timeout=None):
-    """One run of the probe in "stream only" mode for the one-way folder
-    ``mappings``: {remote folder: Result}, the Result of the place check of
-    each (``check_only``; ``replaced`` when another folder than the one the
-    database knew is now at the path). With ``apply``, the events of their
-    volumes are applied to the sync database and the bookmarks moved after.
-    A probe built before the stream mode gets the place check only
-    (``--check-only``), as before."""
+    """One run of the probe in "stream only" mode: {remote folder: Result},
+    the place check of the Proton folder of each folder mapping of the
+    mappings file and of ``mappings`` (``replaced`` when another folder than
+    the one the database knew is now at the path). With ``apply``, the events
+    of their volumes are applied to the sync database, with what they mean
+    for each mapping (see ``_Changes``), and the bookmarks moved after. The
+    answer is kept for the two-way pass of the same run (``begin_pass``)."""
     timeout = PROBE_TIMEOUT if timeout is None else timeout
-    folders = list(dict.fromkeys(remote_folder(m) for m in mappings))
+    one_way, two_way = _folder_mappings(config_path, mappings)
+    folders = list(dict.fromkeys(remote_folder(m) for m in one_way + two_way))
 
     def all_failed(result):
         return {f: result for f in folders}
@@ -790,15 +550,19 @@ def stream_check(mappings, config_path, apply=True, timeout=None):
         print(_("   ⚠  Proton ids are no longer recorded for this pass ({e}); "
                 "the pass goes on.").format(e=exc))
     try:
-        return _stream_run(probe, db, folders, config_path, data_dir, apply,
-                           timeout, all_failed, mappings)
+        found = _stream_run(probe, db, folders, data_dir, apply, timeout,
+                            all_failed, one_way, two_way)
     finally:
         if db is not None:
             db.close()
+    if apply:
+        _PASS.clear()
+        _PASS.update(config_path=os.path.abspath(config_path), results=found)
+    return found
 
 
-def _stream_run(probe, db, folders, config_path, data_dir, apply, timeout,
-                all_failed, mappings=()):
+def _stream_run(probe, db, folders, data_dir, apply, timeout, all_failed,
+                one_way=(), two_way=()):
     known_roots = {}
     request = {"roots": [], "bookmarks": {}, "known": []}
     for folder in folders:
@@ -836,10 +600,10 @@ def _stream_run(probe, db, folders, config_path, data_dir, apply, timeout,
         said = ((done.stderr or "") + " " + (done.stdout or "")).strip()
         said = " ".join(said.split())[:300]
         if _TOO_OLD_FOR_STREAM.search(said):
-            # A probe from before the stream mode: the place only, as before.
-            return _run_shared([], config_path, keep=True, timeout=timeout,
-                               check=folders)
-        if _NO_SESSION.search(said):
+            reason = _("the events probe is too old to read the event stream; "
+                       "build it again (see experimental/events-probe/"
+                       "README.md)")
+        elif _NO_SESSION.search(said):
             reason = _("there is no signed-in session; run: {n} auth "
                        "login").format(n=PROBE_NAME)
         else:
@@ -895,11 +659,10 @@ def _stream_run(probe, db, folders, config_path, data_dir, apply, timeout,
                     db.set_root_scope(folder, item["scopeId"])
         else:
             result = Result(False, _("the probe said nothing about this folder"))
-        result.check_only = True
         result.elapsed = elapsed
         out[folder] = result
     if db is not None and apply:
-        changes = _Changes(mappings)
+        changes = _Changes(one_way, two_way)
         _apply_scopes(db, scopes, now, in_place, changes)
         _put_right(db, changes, now)
     return out
@@ -928,13 +691,15 @@ def _apply_scopes(db, scopes, now, roots=frozenset(), changes=None):
             if kind == "tree_refresh":
                 # Proton asks to read everything again: what was listed before
                 # now may have missed a change. Each folder becomes current
-                # again when it is next listed; nothing is read now.
+                # again when it is next listed; nothing is read now (a two-way
+                # mapping lists its whole Proton side on its next pass).
                 since = now
                 print("   ℹ  " + _("[events] Proton asked to read everything "
                                    "again on one volume: the picture of Proton "
-                                   "kept for the one-way mappings is complete "
-                                   "again folder by folder, as each one is "
-                                   "next listed."))
+                                   "is complete again folder by folder, as "
+                                   "each one is next listed; the two-way "
+                                   "mappings list their whole Proton side on "
+                                   "their next pass."))
                 continue
             if kind == "tree_remove":
                 removed = True
@@ -947,6 +712,35 @@ def _apply_scopes(db, scopes, now, roots=frozenset(), changes=None):
 
 
 NOT_INSTALLED = "not-installed"
+
+
+def check_destinations(mappings, config_path, dry_run=False):
+    """Ask the probe, in one run, whether the Proton folder of each one-way
+    folder mapping of ``mappings`` is still in place: there, out of the trash,
+    at its path. Returns (results, reason): {normalized source: Result} for the
+    folders checked, and the reason no check could be made (None when it was,
+    or when there was nothing to check). ``NOT_INSTALLED`` as the reason: no
+    probe at all, which is not a fault for one-way mappings.
+
+    The same run reads the event stream of the volumes and applies what it
+    says to the sync database (``stream_check``); not on a dry run, which
+    leaves the bookmarks where they are."""
+    wanted = [m for m in mappings
+              if m.get("type") == "folder" and m.get("source")
+              and m.get("dest_parent")]
+    if not wanted:
+        return {}, None
+    if not probe_path():
+        return {}, NOT_INSTALLED
+    blocked = session_gate()
+    if blocked is not None:
+        return {}, blocked
+    found = stream_check(wanted, config_path, apply=not dry_run)
+    results = {os.path.normpath(m["source"]): found[remote_folder(m)]
+               for m in wanted}
+    if not any(r.ok or r.missing for r in results.values()):
+        return results, next(iter(results.values())).reason
+    return results, None
 
 
 def describe_missing(source, remote, missing, now_at, refused):
@@ -986,33 +780,26 @@ def describe_missing(source, remote, missing, now_at, refused):
 
 
 def poll(config_path, sync_mappings, upload_mappings):
-    """The real-time poll (``--twoway-poll``): one read of the probe, with
-    ``--keep``, for every two-way mapping it already follows, and, in a run of
-    its own (``stream_check``), a check of the Proton folders of the one-way
-    folder mappings with the event stream of their volumes. Returns (sources, reason, checks): ``reason`` when
-    two-way sync is paused; else the sources of the two-way mappings to run
-    now, empty when nothing is new; ``checks``, {normalized source: Result} of
-    the one-way folder mappings checked (empty when none could be). The read is
-    kept for ``begin_pass``, so the pass that follows does not read the probe
-    again.
+    """The real-time poll (``--twoway-poll``): one run of the probe for every
+    folder mapping (``stream_check``): the place of their Proton folders, and
+    the event stream applied to the sync database. Returns (sources, reason,
+    checks): ``reason`` when two-way sync is paused; else the sources of the
+    two-way mappings to run now, those with changes waiting and a complete
+    picture of Proton (empty when nothing is new); ``checks``, {normalized
+    source: Result} of the one-way folder mappings checked (empty when none
+    could be). The run is kept for ``begin_pass``, so the pass that follows
+    does not read the probe again.
 
-    All the mappings it read run when one has something: the quiet ones look
-    at no local folder and no Proton folder, and are acknowledged with the
-    others, so that their bookmarks keep up. A mapping the probe has never
-    listed is left to the scheduled pass (no first walk every 30 s).
+    A two-way mapping whose picture of Proton is not complete is left to the
+    scheduled pass, which lists its whole Proton side (not every 30 s).
 
     Without a usable probe, nothing is checked and the one-way mappings say
     nothing: their passes run as before (only the two-way ones pause)."""
-    import twoway
-    _BATCH.clear()
+    _PASS.clear()
     runnable, _skipped = twoway.scope(sync_mappings, upload_mappings)
-    wanted = []
-    for m in runnable:
-        if m.get("type") == "file" or not os.path.exists(m.get("source") or ""):
-            continue
-        _take_over(m, config_path)
-        if has_state(m, config_path):
-            wanted.append(m)
+    wanted = [m for m in runnable
+              if m.get("type") != "file"
+              and os.path.exists(m.get("source") or "")]
     check = [m for m in upload_mappings or ()
              if isinstance(m, dict) and m.get("type") == "folder"
              and m.get("source") and m.get("dest_parent")]
@@ -1023,51 +810,65 @@ def poll(config_path, sync_mappings, upload_mappings):
     blocked = session_gate(quiet=True)
     if blocked is not None:
         return [], (blocked if wanted else None), {}
-    checks = {}
-    if check:
-        # The one-way mappings: place check and event stream, in their own run
-        # (stream only, no map). Their content is never read here.
-        streamed = stream_check(check, config_path)
-        checks = {os.path.normpath(m["source"]): streamed[remote_folder(m)]
-                  for m in check}
+    found = stream_check(check + wanted, config_path)
+    checks = {os.path.normpath(m["source"]): found[remote_folder(m)]
+              for m in check}
     if not wanted:
         return [], None, checks
-    folders = list(dict.fromkeys(remote_folder(m) for m in wanted))
-    found = _run_shared(folders, config_path, keep=True, timeout=PROBE_TIMEOUT)
-    results = {mapping_id(m): found[remote_folder(m)] for m in wanted}
-    if not any(r.ok or r.pending for r in results.values()):
-        return [], next(iter(results.values())).reason, checks
-    if not any(r.ok and (r.changes or r.caught_up) for r in results.values()):
+    places = [found[remote_folder(m)] for m in wanted]
+    if not any(r.ok or r.missing or r.folder_missing for r in places):
+        return [], places[0].reason, checks
+    ready = []
+    try:
+        with syncdb.SyncDB(syncdb.database_path(config_path)) as db:
+            waiting = db.twoway_waiting()
+            for m in wanted:
+                root = remote_folder(m)
+                if (found[root].ok and waiting.get(root)
+                        and picture_complete(db, m, config_path)
+                        and not db.get_meta(_flag_key(m))):
+                    ready.append(m["source"])
+    except Exception:
         return [], None, checks
-    _BATCH.update(config_path=config_path, acks=[], results=results,
-                  prepared=True)
-    return [m["source"] for m in wanted], None, checks
+    return ready, None, checks
+
+
+def begin_pass(mappings, config_path, dry_run=False):
+    """Make sure the event stream was read in this run, once for every
+    mapping (the real-time poll, or the one-way check of the pass, may have
+    read it already): the two-way mappings then take their changes from the
+    database. Nothing is read on a dry run, nor when the probe's session
+    cannot be used (each mapping then says why it pauses)."""
+    if dry_run:
+        return
+    wanted = [m for m in mappings if m.get("type") != "file"]
+    if not wanted:
+        return
+    if _PASS.get("config_path") == os.path.abspath(config_path):
+        return              # read in this run already
+    blocked = session_gate()
+    if blocked is not None:
+        _PASS.clear()
+        _PASS.update(config_path=os.path.abspath(config_path), reason=blocked)
+        return
+    stream_check(wanted, config_path)
+
+
+def _place(mapping):
+    """The place check of the mapping's Proton folder in this run's stream
+    read, or None when there was none."""
+    found = _PASS.get("results") or {}
+    return found.get(remote_folder(mapping))
 
 
 def abandon_pass():
-    """Forget the pass's shared run without moving any bookmark (the pass
-    stopped on an error): every mapping gets the same events next time."""
-    _BATCH.clear()
+    """Forget this run's stream read. Nothing is lost: the changes of a
+    mapping wait in the database until one of its passes completes."""
+    _PASS.clear()
 
 
 def end_pass():
-    """Move the probe's bookmarks for the mappings whose pass completed, and
-    apply to each what it reports beyond the first read. The others keep their
-    bookmark and get the same events on the next pass."""
-    acks = _BATCH.get("acks") or []
-    config_path = _BATCH.get("config_path")
-    _BATCH.clear()
-    if all(quiet for *_rest, quiet in acks):
-        return              # nothing read needs acknowledging
-    for mapping, _first, _run, _store, quiet in acks:
-        if quiet:
-            _flag(config_path, mapping, True)   # as for the others
-    folders = list(dict.fromkeys(remote_folder(a[0]) for a in acks))
-    found = _run_shared(folders, config_path, keep=False,
-                        timeout=PROBE_TIMEOUT)
-    for mapping, first, run, store, _quiet in acks:
-        _apply_second(mapping, config_path, first, found[remote_folder(mapping)],
-                      run, store)
+    _PASS.clear()
 
 
 # ── The probe's session ──────────────────────────────────────────────────────
@@ -1298,9 +1099,11 @@ def session_gate(quiet=False):
     return reason
 
 
+
+
 # ── The rescan flag ──────────────────────────────────────────────────────────
-# Set from the moment the probe's bookmark may move until what it reported has
-# been applied; while it stands, the next pass lists everything.
+# Set before a full listing of the Proton side, cleared once it completed: a
+# listing that stops halfway is not forgotten, the next pass lists everything.
 
 
 def _flag_key(mapping):
@@ -1341,10 +1144,6 @@ def _waiting_key(mapping):
     return "events_waiting:" + mapping_id(mapping)
 
 
-def _failed_key(mapping):
-    return "events_first_failed:" + mapping_id(mapping)
-
-
 def _held_folders(config_path, mapping):
     """The Proton folders (relative to the mapping root) where a deletion was
     waiting at the end of the last pass."""
@@ -1363,15 +1162,6 @@ def _store_held(config_path, mapping, folders):
               json.dumps(sorted(folders)))
     else:
         _meta(config_path, _waiting_key(mapping), drop=True)
-
-
-def _first_failure(config_path, mapping):
-    """(time, reason) of a first walk that failed, or None."""
-    try:
-        found = json.loads(_meta(config_path, _failed_key(mapping)) or "null")
-        return float(found["time"]), str(found["reason"])
-    except (ValueError, TypeError, KeyError):
-        return None
 
 
 def _say(text):
@@ -1394,13 +1184,29 @@ def _has_history(config_path, mapping):
         db.close()
 
 
+def _waiting_changes(config_path, mapping):
+    """(last seq, changes) kept for this mapping, and whether the picture of
+    its Proton folder is complete."""
+    with syncdb.SyncDB(syncdb.database_path(config_path)) as db:
+        upto, changes = db.twoway_changes(remote_folder(mapping))
+        return upto, changes, picture_complete(db, mapping, config_path)
+
+
+def _applied(config_path, mapping, upto):
+    """The changes kept up to ``upto`` were applied by a complete pass."""
+    if upto:
+        with syncdb.SyncDB(syncdb.database_path(config_path)) as db:
+            db.clear_twoway_changes(remote_folder(mapping), upto)
+
+
 def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                 verbose=False, allow_mass_delete=False, global_ex=None,
                 delete=False, full_check=False, local_dirs=None):
-    """Reconcile one two-way mapping, using the events probe to look only at
-    the folders that changed. Returns True when the pass completed, False when
-    it did not, and ``twoway.PAUSED`` when the probe could not be used and
-    nothing was done (never a full listing on its own)."""
+    """Reconcile one two-way mapping, looking only at the folders its changes
+    (kept from the event stream) point at. Returns True when the pass
+    completed, False when it did not, and ``twoway.PAUSED`` when the probe
+    could not be used and nothing was done (never a full listing on its
+    own)."""
     kw = dict(dry_run=dry_run, verbose=verbose,
               allow_mass_delete=allow_mass_delete, global_ex=global_ex,
               delete=delete)
@@ -1428,52 +1234,40 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                "to watch."))
         return run()
     if dry_run:
-        # The probe keeps its starting point and its bookmark in its data
-        # folder, so a dry run does not call it at all.
+        # A dry run moves no bookmark and applies no change: it does not read
+        # the event stream at all.
         _say(_("Listing the whole Proton side: a dry run does not use the "
                "events probe."))
         return run()
     held = _held_folders(config_path, mapping)
-    blocked = session_gate()
+    blocked = _PASS.get("reason")
+    if blocked is None:
+        place = _place(mapping)
+        if place is None:
+            blocked = session_gate() or _("the event stream was not read in "
+                                          "this pass")
+        elif not place.ok and not place.folder_missing:
+            blocked = place.reason
+    else:
+        place = None
     if blocked is not None and not full_check:
         _pause(_("the events probe could not be used: {r}. It is tried again on "
                  "the next pass.").format(r=blocked), mapping)
         return twoway.PAUSED
-    shared = mapping_id(mapping) in _BATCH.get("results", {})
-    first_walk = not (has_state(mapping, config_path) if shared
-                      else has_state(mapping))
-    if first_walk and not full_check:
-        failed = _first_failure(config_path, mapping)
-        if failed and time.time() - failed[0] < FIRST_WALK_RETRY:
-            _pause(_("the events probe's first walk failed ({r}). It is tried "
-                     "again after {t}.").format(
-                         r=failed[1], t=time.strftime(
-                             "%Y-%m-%d %H:%M", time.localtime(
-                                 failed[0] + FIRST_WALK_RETRY))), mapping)
-            return twoway.PAUSED
-    if blocked is not None:
-        # A full check was asked for: list everything, without the probe.
-        first = Result(False, blocked)
-    else:
-        first = read_changes(
-            mapping, keep=True,
-            timeout=FIRST_WALK_TIMEOUT if first_walk else PROBE_TIMEOUT)
     reason = None
-    if first.pending and not full_check:
-        _pause(first.reason + ".", mapping)
-        return twoway.PAUSED
-    if not first.ok and first.missing in ("trashed", "moved"):
+    if place is not None and not place.ok and place.missing in ("trashed",
+                                                                "moved"):
         # The probe found the mapping's own folder, in the trash or elsewhere.
         # Refused, as for a folder gone: nothing is listed through a path that
         # no longer leads to it, nor sent into the trash.
         source = mapping.get("source") or ""
         print("  ⚠  [folder-missing] " + describe_missing(
-            source, remote_folder(mapping), first.missing, first.now_at,
+            source, remote_folder(mapping), place.missing, place.now_at,
             _("Nothing was changed, here or on Proton.")))
         _meta(config_path, twoway.needs_reset_key(source), "1")
         twoway._ps._RUN.add("destinations_missing")
         return False
-    if not first.ok and first.folder_missing:
+    if place is not None and not place.ok and place.folder_missing:
         if not _has_history(config_path, mapping):
             # A new mapping whose Proton folder is not there yet: there is
             # nothing to list on that side, and the uploads of this pass
@@ -1482,44 +1276,33 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                    "so this pass creates it."))
         # Otherwise the mapping's own folder is gone from Proton. The listing
         # below finds it missing: the pass is refused and the mapping noted
-        # for a reset, which is the way out the line gives. Pausing here
-        # instead, every pass, said neither what happened nor what to do.
+        # for a reset, which is the way out the line gives.
         reason = ""
-    elif not first.ok:
-        if first_walk and first.elapsed > SLOW_FAILURE:
-            _meta(config_path, _failed_key(mapping), json.dumps(
-                {"time": time.time(), "reason": first.reason}))
-        if not full_check:
-            _pause(_("the events probe could not be used: {r}. It is tried "
-                     "again on the next pass.").format(r=first.reason),
-                   mapping)
-            return twoway.PAUSED
+    elif blocked is not None:
         _warn(_("The events probe could not be used: {r}. Listing the whole "
                 "Proton side, as a full check was asked for.").format(
-                    r=first.reason))
+                    r=blocked))
         reason = ""
-    else:
-        _meta(config_path, _failed_key(mapping), drop=True)
-        # The probe found the mapping's folder in place (brought back from the
-        # trash, say): a reset note of an earlier pass no longer holds, even
-        # when nothing of the folder is listed on this pass.
+    elif place is not None and place.ok:
+        # The folder is in place (brought back from the trash, say): a reset
+        # note of an earlier pass no longer holds, even when nothing of the
+        # folder is listed on this pass.
         source = mapping.get("source") or ""
         if _meta(config_path, twoway.needs_reset_key(source)) is not None:
             _meta(config_path, twoway.needs_reset_key(source), drop=True)
-    if reason is None and first.initialized:
-        reason = _("the probe has no starting point yet for this folder")
-    elif reason is None and any(_STATE_RESET.search(n) for n in first.notes):
-        reason = _("the probe reports that the watched folder was lost or "
-                   "must be read again: {n}").format(n=" ".join(first.notes))
-    elif reason is None and full_check:
+    upto, changes, complete_picture = _waiting_changes(config_path, mapping)
+    if reason is None and full_check:
         reason = _("a full check was asked for")
     elif reason is None and _flag(config_path, mapping):
-        reason = _("the previous pass did not finish applying the events")
+        reason = _("the previous listing of the whole Proton side did not "
+                   "finish")
     elif reason is None and not _has_history(config_path, mapping):
         reason = _("nothing is recorded yet for this folder")
+    elif reason is None and not complete_picture:
+        reason = _("the picture of its Proton folder is not complete (a "
+                   "folder not read since the event stream has been followed)")
     if reason is not None:
         if reason:
-            # The probe's notes end with a full stop of their own.
             _say(_("Listing the whole Proton side: {r}.").format(
                 r=reason.rstrip(". ")))
         # Set before the listing, cleared only once it completed: a listing
@@ -1530,25 +1313,17 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
         if not complete:
             return complete
         _flag(config_path, mapping, False)  # the listing saw everything
-        if first.ok and not first.initialized and (first.events_read > 0
-                                                   or first.caught_up):
-            _acknowledge(mapping, config_path, first, run, store)
-        elif shared and first.ok:
-            _join(mapping, first, run, store)
+        _applied(config_path, mapping, upto)
         return complete
-    complete = run(first.changes, first.events_read, held)
+    complete = run(changes, len(changes), held)
     store(complete)
-    if not complete:
-        return complete
-    if first.events_read > 0 or first.caught_up:
-        _acknowledge(mapping, config_path, first, run, store)
-    elif shared:
-        _join(mapping, first, run, store)
+    if complete:
+        _applied(config_path, mapping, upto)
     return complete
 
 
 def _pause(why, mapping):
-    print("  \u23f8 " + _("Two-way sync paused for {s}: {w}").format(
+    print("  ⏸ " + _("Two-way sync paused for {s}: {w}").format(
         s=mapping.get("source") or "", w=why))
     twoway._ps._RUN.add("twoway_paused")
 
@@ -1556,46 +1331,3 @@ def _pause(why, mapping):
 def _waiting():
     _say(_("A deletion is waiting for a pass that may apply it; its folder is "
            "looked at again on the next pass."))
-
-
-def _join(mapping, first, run, store):
-    """A mapping with nothing to acknowledge (no event, or its first listing):
-    it joins the second run only when that run takes place for others, so that
-    its bookmark keeps up with theirs. Alone, it costs no second run."""
-    _BATCH["acks"].append((mapping, first, run, store, True))
-
-
-def _acknowledge(mapping, config_path, first, run, store):
-    """Move the probe's bookmark after a complete pass and apply what it
-    reports beyond the first read. A failure or stop in between leaves the
-    rescan flag, so the next pass lists everything."""
-    _flag(config_path, mapping, True)
-    if mapping_id(mapping) in _BATCH.get("results", {}):
-        # Read with the others, once every mapping of the pass is done.
-        _BATCH["acks"].append((mapping, first, run, store, False))
-        return
-    _apply_second(mapping, config_path, first,
-                  read_changes(mapping, keep=False), run, store)
-
-
-def _apply_second(mapping, config_path, first, second, run, store):
-    """What the run that moved the bookmark says, for one mapping."""
-    if not second.ok:
-        _warn(_("The events could not be marked as read: {r}. The next pass "
-                "will list the whole Proton side.").format(r=second.reason))
-        return
-    if second.initialized:
-        _warn(_("The probe started over instead of marking the events as read. "
-                "The next pass will list the whole Proton side."))
-        return
-    extra = [c for c in second.changes if c not in first.changes]
-    if extra:
-        _say(_("{s}: {n} change(s) arrived while the pass ran; applying them."
-               ).format(s=mapping.get("source") or "", n=len(extra)))
-        done = run(extra, second.events_read)
-        store(done)
-        if not done:
-            _warn(_("The late changes were not all applied. The next pass will "
-                    "list the whole Proton side."))
-            return
-    _flag(config_path, mapping, False)

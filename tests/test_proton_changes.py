@@ -223,3 +223,24 @@ def test_a_folder_known_only_by_its_listing_leaves_the_count_when_gone(tmp_path)
         assert db.listed_at(DEST + "/gone") is None
         assert db.listed_at(DEST + "/gone/deeper") is None
         assert db.listed_at(DEST + "/kept") == 4.0
+
+
+def test_a_restricted_pass_still_signals_the_other_mappings(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """The stream is read for every mapping of the file, whatever the pass
+    runs (a check of one mapping, a priming restricted to it): a change in
+    another mapping is signalled all the same, and that mapping's own folder
+    is not forgotten when an event names it."""
+    src = local_tree({"Up/u.txt": (b"U", 1_000_000_000),
+                      "Other/o.txt": (b"O", 1_000_000_000)})
+    cfg = write_mappings([
+        {"type": "folder", "source": str(src / "Up"), "dest_parent": PARENT},
+        {"type": "folder", "source": str(src / "Other"),
+         "dest_parent": PARENT}])
+    _ready(engine, cfg)
+    other = PARENT + "/Other"
+    _put(fake_drive, other + "/extra.txt", b"EXTRA")
+    _run(engine, cfg, "--only-source", str(src / "Up"))
+    with _db(isolated_home, cfg) as db:
+        assert db.alert_counts() == {other: 1}
+        assert db.node_at(other) is not None

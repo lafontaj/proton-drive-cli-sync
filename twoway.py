@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.10.1"
+__version__ = "1.11.0"
 
 import os
 import posixpath
@@ -227,7 +227,8 @@ def run_pass(sync_mappings, upload_mappings, config_path, cache, global_ex,
                 if check_identity(config_path, m, dry_run=dry_run)]
     if total is None:
         total = first - 1 + len(runnable)
-    # One probe run for all of them, then one more for those that complete.
+    # The event stream, read once in this run for every mapping (see
+    # twoway_events.begin_pass): each mapping then takes its own changes.
     twoway_events.begin_pass(runnable, config_path, dry_run=dry_run)
     try:
         out = _run_each(runnable, first, total, config_path, cache, global_ex,
@@ -312,8 +313,8 @@ def _source_checked(mapping, guard_root, scoped, verbose=False):
     empty mount point. So the source type must be declared and, for NFS, the
     mount must be alive. When it is not, nothing is read or changed, the
     mapping counts as a missing source (the pass ends with failures) and one
-    line says why. ``scoped``: a pass started by events, which are then read
-    again on the next pass."""
+    line says why. ``scoped``: a pass started by the changes kept from the
+    event stream, which wait for the next pass."""
     source = mapping.get("source") or ""
     if mapping.get("source_kind") not in ("nfs", "local"):
         text = _("The source type (NFS or local) of {s} is not declared, so "
@@ -328,7 +329,7 @@ def _source_checked(mapping, guard_root, scoped, verbose=False):
         text = _("The mount check failed for {s}, so nothing was read or "
                  "changed: {r}").format(s=source, r=reason)
     if scoped:
-        text += " " + _("The events will be read again on the next pass.")
+        text += " " + _("The changes on Proton wait for the next pass.")
     print("  ⚠  " + text)
     _ps._RUN.add("sources_missing")
     return False
@@ -359,9 +360,8 @@ def _sync_changes(ctx, source, dest_parent, changes, events_read,
     ctx.wanted = wanted
     complete = _sync_dir(source, dest_parent, ctx)
     print("  ℹ  [events] " + _(
-        "{e} event(s) read, {c} change(s) in the folder, {n} folder(s) looked "
-        "at.").format(e=events_read if events_read is not None else "?",
-                      c=len(changes), n=ctx.looked))
+        "{c} change(s) on Proton, {n} folder(s) looked at.").format(
+            c=len(changes), n=ctx.looked))
     return complete
 
 

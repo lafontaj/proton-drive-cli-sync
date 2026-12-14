@@ -305,29 +305,19 @@ def test_without_a_probe_nothing_changes(
         in verbose.stdout
 
 
-def test_a_probe_too_old_to_check_says_so(
+def test_a_probe_without_the_stream_mode_says_it_is_too_old(
         probe, fake_drive, local_tree, write_mappings, engine, monkeypatch):
-    src, cfg = _setup(local_tree, write_mappings)
-    _first_pass(engine, cfg, fake_drive)
-    monkeypatch.setenv("FAKE_PROBE_NO_STREAM", "1")
-    monkeypatch.setenv("FAKE_PROBE_NO_CHECK", "1")
-    result = engine(cfg, full_check=False)
-    assert result.returncode == 0, result.stdout
-    assert "too old to check the Proton folders" in result.stdout
-
-
-def test_a_probe_without_the_stream_mode_still_checks_the_place(
-        probe, fake_drive, local_tree, write_mappings, engine, monkeypatch):
-    """A probe built before `events stream`: the place check of --check-only,
-    as in the first lot, and nothing else."""
+    """A probe built before `events stream` checks nothing any more: the
+    one-way mappings run unchecked, as without a probe, and the pass says
+    why."""
     src, cfg = _setup(local_tree, write_mappings)
     sent = _first_pass(engine, cfg, fake_drive)
     monkeypatch.setenv("FAKE_PROBE_NO_STREAM", "1")
-    _trash(fake_drive, DEST)
+    (src / "Up" / "new.txt").write_bytes(b"N")
     result = engine(cfg, full_check=False)
-    assert result.returncode == 5, result.stdout
-    assert "[destination-missing]" in result.stdout
-    assert len(fake_drive.uploads()) == sent
+    assert result.returncode == 0, result.stdout
+    assert "too old to read the event stream" in result.stdout
+    assert len(fake_drive.uploads()) == sent + 1
 
 
 def test_the_real_time_pass_refuses_a_marked_mapping(
