@@ -6625,3 +6625,25 @@ msgstr "Collegare la CLI di Proton Drive"
 
 msgid "CLI connected to Proton."
 msgstr "CLI connessa a Proton."
+
+#, python-brace-format
+msgid "Events probe {v} installed."
+msgstr "Sonda degli eventi {v} installata."
+
+msgid "The events probe was not installed."
+msgstr "La sonda degli eventi non è stata installata."
+
+#, python-brace-format
+msgid ""
+"It is signed in to another account ({u}): sign it in with the CLI's account, "
+"“🔑 Sign in to Proton” on the line of the probe."
+msgstr ""
+"È collegata a un altro account ({u}): falla accedere con l'account della "
+"CLI, «🔑 Accedi a Proton» sulla riga della sonda."
+
+#, python-brace-format
+msgid "It is already signed in to {u}."
+msgstr "È già collegata a {u}."
+
+msgid "To check:"
+msgstr "Per verificare:"

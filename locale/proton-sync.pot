@@ -5248,3 +5248,23 @@ msgstr ""
 
 msgid "CLI connected to Proton."
 msgstr ""
+
+#, python-brace-format
+msgid "Events probe {v} installed."
+msgstr ""
+
+msgid "The events probe was not installed."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"It is signed in to another account ({u}): sign it in with the CLI's account, "
+"“🔑 Sign in to Proton” on the line of the probe."
+msgstr ""
+
+#, python-brace-format
+msgid "It is already signed in to {u}."
+msgstr ""
+
+msgid "To check:"
+msgstr ""
