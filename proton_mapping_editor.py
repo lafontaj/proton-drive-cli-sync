@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.42.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.42.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -5087,22 +5087,53 @@ class MappingEditor(tk.Tk):
                 result = _TWE.install_probe(progress=progress)
             except Exception as exc:
                 result = (False, str(exc), None)
-            self._ui(lambda: finish(*result))
+            # Installée : sa session (gardée dans le trousseau, pas dans le
+            # fichier) dit s'il reste à la connecter. Dans le fil : la sonde
+            # répond en quelques secondes.
+            doc = None
+            if result[0]:
+                try:
+                    doc = _TWE.check_session(self._account_email, force=True)
+                except Exception:
+                    doc = None
+            self._ui(lambda: finish(*result, doc=doc))
 
-        def finish(ok, message, _path):
+        def finish(ok, message, _path, doc=None):
             self.probe_install_btn.config(state="normal")
-            self.status.set(message)
             if ok:
-                dlg_success(parent, message + "\n\n" + _(
-                    "Next, sign it in to your Proton account: “🔑 Sign in to "
-                    "Proton” on the line of the probe."),
-                    title=_("Install the events probe"))
+                # La barre d'état reste courte ; le chemin est dans la boîte.
+                self.status.set(_("Events probe {v} installed.").format(
+                    v=_TWE.PROBE_VERSION))
+                advice = self._probe_install_advice(doc)
+                dlg_success(parent, message + ("\n\n" + advice if advice
+                                               else ""),
+                            title=_("Install the events probe"))
             else:
+                self.status.set(_("The events probe was not installed."))
                 dlg_error(parent, message, title=_("Install the events probe"))
             self._refresh_probe_line(force=True)
             if on_done:
                 on_done(ok)
         threading.Thread(target=work, daemon=True).start()
+
+    def _probe_install_advice(self, doc):
+        """La phrase qui suit « installée » : déjà connectée, à connecter, ou
+        rien quand sa session n'a pas pu être lue (la ligne de la sonde dit
+        alors pourquoi)."""
+        if not isinstance(doc, dict):
+            return ""
+        if self._probe_needs_login(doc):
+            if doc.get("state") == "signed-in":
+                return _("It is signed in to another account ({u}): sign it "
+                         "in with the CLI's account, “🔑 Sign in to Proton” "
+                         "on the line of the probe.").format(
+                             u=doc.get("primary") or "")
+            return _("Next, sign it in to your Proton account: “🔑 Sign in to "
+                     "Proton” on the line of the probe.")
+        if doc.get("state") == "signed-in":
+            return _("It is already signed in to {u}.").format(
+                u=doc.get("primary") or "")
+        return ""
 
     def _sign_in_steps(self, probe_doc=None):
         """Les connexions à refaire, dans l'ordre : le CLI s'il est déconnecté,

@@ -137,7 +137,8 @@ def test_the_install_state_and_its_memory(tmp_path, monkeypatch):
 
 def test_the_engine_installs_it_on_request(tmp_path, engine, write_mappings):
     cfg = write_mappings([])
-    data = _binary()
+    # 10.5 MiB: eleven pieces of the 1 MiB read, the first one under 10 %.
+    data = _binary() + b"exit 0\n" + b"#" * (21 * 512 * 1024 - len(_binary()) - 7)
     folder = tmp_path / "release" / ("probe-v" + twoway_events.PROBE_VERSION)
     folder.mkdir(parents=True)
     (folder / twoway_events.PROBE_ASSET).write_bytes(data)
@@ -156,6 +157,10 @@ def test_the_engine_installs_it_on_request(tmp_path, engine, write_mappings):
     assert result.returncode == 0, result.stdout + result.stderr
     assert (target / "proton-sync-events").read_bytes() == data
     assert "auth login" in result.stdout
+    # One line for each ten crossed, from 10 % to 100 %, none other.
+    shown = [line.strip() for line in result.stdout.splitlines()
+             if line.strip().endswith("% downloaded")]
+    assert shown == ["%d %% downloaded" % p for p in range(10, 101, 10)]
 
 
 def test_a_pass_says_when_another_version_is_installed(
@@ -197,3 +202,35 @@ def test_the_release_workflow_reads_what_the_application_expects():
     assert "".join(parts.split('"')[1::2]) == twoway_events.PROBE_SHA256
     assert len(twoway_events.PROBE_SHA256) == 64
     assert ("ASSET: " + twoway_events.PROBE_ASSET) in workflow
+
+
+def test_the_engine_says_when_the_probe_is_already_signed_in(
+        tmp_path, engine, write_mappings):
+    """A probe replaced keeps its session (it is in the keyring, not in the
+    file): the engine says so instead of asking to sign it in."""
+    cfg = write_mappings([])
+    data = ("#!/bin/sh\n"
+            "if [ \"$1\" = auth ]; then echo '{\"signedIn\": true, "
+            "\"primaryEmail\": \"a@b\", \"emails\": [\"a@b\"]}'; exit 0; fi\n"
+            "echo 'Proton Drive CLI external-drive-proton_drive_cli_sync@%s'\n"
+            % twoway_events.PROBE_VERSION).encode()
+    folder = tmp_path / "release" / ("probe-v" + twoway_events.PROBE_VERSION)
+    folder.mkdir(parents=True)
+    (folder / twoway_events.PROBE_ASSET).write_bytes(data)
+    target = tmp_path / "bin"
+    os.environ["ENGINE_TEST_PATCH"] = (
+        "import twoway_events\n"
+        "twoway_events.PROBE_RELEASES = %r\n"
+        "twoway_events.PROBE_SHA256 = %r\n"
+        "twoway_events.probe_install_dir = lambda: %r\n"
+        "twoway_events.probe_path = lambda: %r\n") % (
+            (tmp_path / "release").as_uri(), hashlib.sha256(data).hexdigest(),
+            str(target), str(target / "proton-sync-events"))
+    try:
+        result = engine(cfg, "--install-probe", full_check=False)
+    finally:
+        del os.environ["ENGINE_TEST_PATCH"]
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "It is already signed in to a@b." in result.stdout
+    assert "auth login" not in result.stdout
+    assert "auth status" in result.stdout

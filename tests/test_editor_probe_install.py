@@ -68,3 +68,72 @@ def test_the_install_button_and_the_line(ed):
         assert _shown(host.probe_btn) and not _shown(host.probe_install_btn)
     finally:
         root.destroy()
+
+
+def test_after_installing_the_dialog_says_what_is_left_to_do(ed):
+    E = ed.MappingEditor
+    host = types.SimpleNamespace()
+    host._probe_needs_login = lambda doc: E._probe_needs_login(host, doc)
+    advice = lambda doc: E._probe_install_advice(host, doc)
+    # Already signed in to the CLI's account: nothing to do, and said.
+    assert "a@b" in advice({"state": "signed-in", "primary": "a@b",
+                            "same_account": True})
+    assert "Next" not in advice({"state": "signed-in", "primary": "a@b",
+                                 "same_account": True})
+    # Not signed in: sign it in.
+    assert advice({"state": "signed-out"}).startswith("Next, sign it in")
+    # Another account: named, and sign it in with the CLI's.
+    other = advice({"state": "signed-in", "primary": "x@y",
+                    "same_account": False})
+    assert "x@y" in other and "CLI" in other
+    # Its session could not be read: nothing (the probe line says why).
+    assert advice({"state": "error"}) == ""
+    assert advice(None) == ""
+
+
+def test_the_status_bar_stays_short(ed, monkeypatch):
+    import tkinter as tk
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        root.withdraw()
+        E, TWE = ed.MappingEditor, ed._TWE
+        host = _host(ed, root)
+        host.status = tk.StringVar(master=root)
+        host._ui = lambda fn: fn()
+        host._refresh_probe_line = lambda force=False: None
+        host._probe_install_advice = (
+            lambda doc: E._probe_install_advice(host, doc))
+        shown = {}
+        monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: True)
+        monkeypatch.setattr(ed, "dlg_success",
+                            lambda parent, msg, **k: shown.update(ok=msg))
+        monkeypatch.setattr(ed, "dlg_error",
+                            lambda parent, msg, **k: shown.update(err=msg))
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        monkeypatch.setattr(ed.threading, "Thread", Now)
+        monkeypatch.setattr(TWE, "check_session", lambda account, force=False: {
+            "state": "signed-in", "primary": "a@b", "same_account": True})
+        long_path = "/home/someone/a/long/folder/proton-sync-events"
+        monkeypatch.setattr(TWE, "install_probe", lambda progress=None: (
+            True, "Events probe %s installed: %s" % (TWE.PROBE_VERSION,
+                                                     long_path), long_path))
+        E.on_install_probe(host)
+        assert host.status.get() == "Events probe %s installed." % (
+            TWE.PROBE_VERSION)
+        assert long_path in shown["ok"] and "already signed in" in shown["ok"]
+        monkeypatch.setattr(TWE, "install_probe", lambda progress=None: (
+            False, "could not be downloaded from https://x/y: 404", None))
+        E.on_install_probe(host)
+        assert host.status.get() == "The events probe was not installed."
+        assert "404" in shown["err"]
+    finally:
+        root.destroy()

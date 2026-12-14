@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.34.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.34.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -4451,25 +4451,38 @@ def main():
     # l'interface. Le seul téléchargement du moteur, et seulement sur demande.
     if args.install_probe:
         import twoway_events
-        shown = {"pct": -1}
+        shown = {"tens": 0}
 
         def progress(done, total):
+            # Une ligne à chaque dizaine franchie : 10 %, 20 % … 100 %.
             if total:
-                pct = int(done * 100 / total)
-                if pct >= shown["pct"] + 10 or pct == 100:
-                    shown["pct"] = pct
-                    print("   " + _("{p} % downloaded").format(p=pct), flush=True)
+                tens = int(done * 100 / total) // 10
+                if tens > shown["tens"]:
+                    shown["tens"] = tens
+                    print("   " + _("{p} % downloaded").format(p=tens * 10),
+                          flush=True)
         print(_("Downloading the events probe {v} from {u}").format(
             v=twoway_events.PROBE_VERSION, u=twoway_events.probe_download_url()),
             flush=True)
         ok, message, path = twoway_events.install_probe(progress=progress)
         print(("✓ " if ok else "❌ ") + message)
         if ok:
-            print(_("Next step, to connect it to your Proton account (a browser "
-                    "window opens):"))
-            print("   " + path + " auth login")
-            print(_("Then, to check:"))
-            print("   " + path + " auth status")
+            # Sa session est dans le trousseau, pas dans le fichier : une sonde
+            # remplacée reste souvent connectée. Le compte n'est pas comparé à
+            # celui du CLI (il faudrait interroger le CLI) : le passage suivant
+            # le fait, et met le deux sens en pause s'il diffère.
+            auth = twoway_events.probe_auth_status()
+            if auth.state == twoway_events.SIGNED_IN:
+                print(_("It is already signed in to {u}.").format(
+                    u=auth.primary or ""))
+                print(_("To check:"))
+                print("   " + path + " auth status")
+            else:
+                print(_("Next step, to connect it to your Proton account (a "
+                        "browser window opens):"))
+                print("   " + path + " auth login")
+                print(_("Then, to check:"))
+                print("   " + path + " auth status")
         sys.exit(0 if ok else 1)
 
     # Normalisation des extensions : réglage PERSISTANT (config.py / GUI), avec
