@@ -4383,14 +4383,6 @@ msgstr ""
 msgid "The mount check failed for {s}, so nothing was read or changed: {r}"
 msgstr ""
 
-msgid "The events will be read again on the next pass."
-msgstr ""
-
-#, python-brace-format
-msgid ""
-"{e} event(s) read, {c} change(s) in the folder, {n} folder(s) looked at."
-msgstr ""
-
 #, python-brace-format
 msgid ""
 "{old}: renamed to {a} here and to {b} on Proton. Both names are kept and "
@@ -4541,35 +4533,10 @@ msgstr ""
 msgid "the output is not valid JSON"
 msgstr ""
 
-msgid "the output is not a JSON object"
-msgstr ""
-
-msgid "the output has no valid \"initialized\" field"
-msgstr ""
-
-msgid "the output has no valid \"eventsRead\" field"
-msgstr ""
-
-msgid "the output has no valid \"changes\" list"
-msgstr ""
-
-msgid "the output holds a change that is not valid"
-msgstr ""
-
-msgid "the output names a path outside the watched folder"
-msgstr ""
-
-msgid "the output names a move without a valid old path"
-msgstr ""
-
 #, python-brace-format
 msgid ""
 "the events probe {n} was not found (put it next to the scripts or on the "
 "PATH)"
-msgstr ""
-
-#, python-brace-format
-msgid "the events probe {p} was not found or cannot be run"
 msgstr ""
 
 #, python-brace-format
@@ -4595,30 +4562,11 @@ msgstr ""
 msgid "no message"
 msgstr ""
 
-#, python-brace-format
-msgid ""
-"there are too many two-way mappings for one run of the probe ({n}); 500 "
-"always fit"
-msgstr ""
-
-msgid ""
-"the events probe is too old to read several folders in one run; build it "
-"again (see experimental/events-probe/README.md)"
-msgstr ""
-
-msgid "the output has no valid \"folders\" list"
-msgstr ""
-
 msgid "the probe said nothing about this folder"
 msgstr ""
 
 #, python-brace-format
 msgid "it could not read this folder: {e}"
-msgstr ""
-
-msgid ""
-"its first walk by the events probe comes on a later pass (one new folder is "
-"listed in full per pass)"
 msgstr ""
 
 #, python-brace-format
@@ -4676,11 +4624,6 @@ msgid ""
 "the events probe could not be used: {r}. It is tried again on the next pass."
 msgstr ""
 
-#, python-brace-format
-msgid ""
-"the events probe's first walk failed ({r}). It is tried again after {t}."
-msgstr ""
-
 msgid ""
 "Listing the Proton side: its folder does not exist yet, so this pass creates "
 "it."
@@ -4692,18 +4635,7 @@ msgid ""
 "full check was asked for."
 msgstr ""
 
-msgid "the probe has no starting point yet for this folder"
-msgstr ""
-
-#, python-brace-format
-msgid ""
-"the probe reports that the watched folder was lost or must be read again: {n}"
-msgstr ""
-
 msgid "a full check was asked for"
-msgstr ""
-
-msgid "the previous pass did not finish applying the events"
 msgstr ""
 
 msgid "nothing is recorded yet for this folder"
@@ -4720,26 +4652,6 @@ msgstr ""
 msgid ""
 "A deletion is waiting for a pass that may apply it; its folder is looked at "
 "again on the next pass."
-msgstr ""
-
-#, python-brace-format
-msgid ""
-"The events could not be marked as read: {r}. The next pass will list the "
-"whole Proton side."
-msgstr ""
-
-msgid ""
-"The probe started over instead of marking the events as read. The next pass "
-"will list the whole Proton side."
-msgstr ""
-
-#, python-brace-format
-msgid "{s}: {n} change(s) arrived while the pass ran; applying them."
-msgstr ""
-
-msgid ""
-"The late changes were not all applied. The next pass will list the whole "
-"Proton side."
 msgstr ""
 
 msgid ""
@@ -4987,11 +4899,6 @@ msgid ""
 msgstr ""
 
 msgid ""
-"the events probe is too old to check the Proton folders of the one-way "
-"mappings; build it again (see experimental/events-probe/README.md)"
-msgstr ""
-
-msgid ""
 "To recreate it where it was, from the files here: select the mapping in the "
 "editor and press “♻ Reset mapping”."
 msgstr ""
@@ -5064,12 +4971,6 @@ msgstr ""
 msgid ""
 "   ⚠  Proton ids are no longer recorded for this pass ({e}); the pass goes "
 "on."
-msgstr ""
-
-msgid ""
-"[events] Proton asked to read everything again on one volume: the picture of "
-"Proton kept for the one-way mappings is complete again folder by folder, as "
-"each one is next listed."
 msgstr ""
 
 msgid "the output has no valid \"roots\" and \"scopes\" lists"
@@ -5179,4 +5080,33 @@ msgid "🔎 Changes on Proton…"
 msgstr ""
 
 msgid "Tracking"
+msgstr ""
+
+msgid "The changes on Proton wait for the next pass."
+msgstr ""
+
+msgid ""
+"[events] Proton asked to read everything again on one volume: the picture of "
+"Proton is complete again folder by folder, as each one is next listed; the "
+"two-way mappings list their whole Proton side on their next pass."
+msgstr ""
+
+msgid "the event stream was not read in this pass"
+msgstr ""
+
+msgid ""
+"the events probe is too old to read the event stream; build it again (see "
+"experimental/events-probe/README.md)"
+msgstr ""
+
+msgid ""
+"the picture of its Proton folder is not complete (a folder not read since "
+"the event stream has been followed)"
+msgstr ""
+
+msgid "the previous listing of the whole Proton side did not finish"
+msgstr ""
+
+#, python-brace-format
+msgid "{c} change(s) on Proton, {n} folder(s) looked at."
 msgstr ""

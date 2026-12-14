@@ -5465,16 +5465,6 @@ msgstr ""
 "La vérification du montage a échoué pour {s} : rien n'a été lu ni modifié : "
 "{r}"
 
-msgid "The events will be read again on the next pass."
-msgstr "Les événements seront relus au prochain passage."
-
-#, python-brace-format
-msgid ""
-"{e} event(s) read, {c} change(s) in the folder, {n} folder(s) looked at."
-msgstr ""
-"{e} événement(s) lu(s), {c} changement(s) dans le dossier, {n} dossier(s) "
-"examiné(s)."
-
 #, python-brace-format
 msgid ""
 "{old}: renamed to {a} here and to {b} on Proton. Both names are kept and "
@@ -5653,27 +5643,6 @@ msgstr "document ou feuille de calcul Proton laissé tel quel : {p}"
 msgid "the output is not valid JSON"
 msgstr "la sortie n'est pas du JSON valide"
 
-msgid "the output is not a JSON object"
-msgstr "la sortie n'est pas un objet JSON"
-
-msgid "the output has no valid \"initialized\" field"
-msgstr "la sortie n'a pas de champ « initialized » valide"
-
-msgid "the output has no valid \"eventsRead\" field"
-msgstr "la sortie n'a pas de champ « eventsRead » valide"
-
-msgid "the output has no valid \"changes\" list"
-msgstr "la sortie n'a pas de liste « changes » valide"
-
-msgid "the output holds a change that is not valid"
-msgstr "la sortie contient un changement non valide"
-
-msgid "the output names a path outside the watched folder"
-msgstr "la sortie nomme un chemin hors du dossier surveillé"
-
-msgid "the output names a move without a valid old path"
-msgstr "la sortie nomme un déplacement sans ancien chemin valide"
-
 #, python-brace-format
 msgid ""
 "the events probe {n} was not found (put it next to the scripts or on the "
@@ -5681,10 +5650,6 @@ msgid ""
 msgstr ""
 "la sonde des événements {n} est introuvable (placez-la à côté des scripts ou "
 "dans le PATH)"
-
-#, python-brace-format
-msgid "the events probe {p} was not found or cannot be run"
-msgstr "la sonde des événements {p} est introuvable ou ne peut pas être lancée"
 
 #, python-brace-format
 msgid "its data folder cannot be created: {e}"
@@ -5709,37 +5674,12 @@ msgstr "elle a échoué (code {c}) : {s}"
 msgid "no message"
 msgstr "aucun message"
 
-#, python-brace-format
-msgid ""
-"there are too many two-way mappings for one run of the probe ({n}); 500 "
-"always fit"
-msgstr ""
-"il y a trop de mappings bidirectionnels pour un seul appel de la sonde "
-"({n}) ; 500 passent toujours"
-
-msgid ""
-"the events probe is too old to read several folders in one run; build it "
-"again (see experimental/events-probe/README.md)"
-msgstr ""
-"la sonde des événements est trop ancienne pour lire plusieurs dossiers en un "
-"appel ; reconstruisez-la (voir experimental/events-probe/README.md)"
-
-msgid "the output has no valid \"folders\" list"
-msgstr "la sortie n'a pas de liste « folders » valide"
-
 msgid "the probe said nothing about this folder"
 msgstr "la sonde n'a rien dit de ce dossier"
 
 #, python-brace-format
 msgid "it could not read this folder: {e}"
 msgstr "elle n'a pas pu lire ce dossier : {e}"
-
-msgid ""
-"its first walk by the events probe comes on a later pass (one new folder is "
-"listed in full per pass)"
-msgstr ""
-"son premier parcours par la sonde des événements viendra à un passage "
-"suivant (un seul dossier neuf est parcouru en entier par passage)"
 
 #, python-brace-format
 msgid ""
@@ -5808,13 +5748,6 @@ msgstr ""
 "la sonde des événements n'a pas pu être utilisée : {r}. Nouvel essai au "
 "prochain passage."
 
-#, python-brace-format
-msgid ""
-"the events probe's first walk failed ({r}). It is tried again after {t}."
-msgstr ""
-"le premier parcours de la sonde des événements a échoué ({r}). Nouvel essai "
-"après {t}."
-
 msgid ""
 "Listing the Proton side: its folder does not exist yet, so this pass creates "
 "it."
@@ -5830,20 +5763,8 @@ msgstr ""
 "La sonde des événements n'a pas pu être utilisée : {r}. Lecture de tout le "
 "côté Proton, puisqu'une vérification complète a été demandée."
 
-msgid "the probe has no starting point yet for this folder"
-msgstr "la sonde n'a pas encore de point de départ pour ce dossier"
-
-#, python-brace-format
-msgid ""
-"the probe reports that the watched folder was lost or must be read again: {n}"
-msgstr ""
-"la sonde signale que le dossier surveillé a été perdu ou doit être relu : {n}"
-
 msgid "a full check was asked for"
 msgstr "une vérification complète a été demandée"
-
-msgid "the previous pass did not finish applying the events"
-msgstr "le passage précédent n'a pas fini d'appliquer les événements"
 
 msgid "nothing is recorded yet for this folder"
 msgstr "rien n'est encore enregistré pour ce dossier"
@@ -5862,32 +5783,6 @@ msgid ""
 msgstr ""
 "Une suppression attend un passage qui pourra l'appliquer ; son dossier sera "
 "réexaminé au prochain passage."
-
-#, python-brace-format
-msgid ""
-"The events could not be marked as read: {r}. The next pass will list the "
-"whole Proton side."
-msgstr ""
-"Les événements n'ont pas pu être marqués comme lus : {r}. Le prochain "
-"passage lira tout le côté Proton."
-
-msgid ""
-"The probe started over instead of marking the events as read. The next pass "
-"will list the whole Proton side."
-msgstr ""
-"La sonde est repartie de zéro au lieu de marquer les événements comme lus. "
-"Le prochain passage lira tout le côté Proton."
-
-#, python-brace-format
-msgid "{s}: {n} change(s) arrived while the pass ran; applying them."
-msgstr "{s} : {n} changement(s) arrivé(s) pendant le passage ; application."
-
-msgid ""
-"The late changes were not all applied. The next pass will list the whole "
-"Proton side."
-msgstr ""
-"Les changements tardifs n'ont pas tous été appliqués. Le prochain passage "
-"lira tout le côté Proton."
 
 msgid ""
 "Propagate deletions (--delete)\n"
@@ -6267,14 +6162,6 @@ msgstr ""
 "mappings ne sont pas vérifiés"
 
 msgid ""
-"the events probe is too old to check the Proton folders of the one-way "
-"mappings; build it again (see experimental/events-probe/README.md)"
-msgstr ""
-"la sonde des événements est trop ancienne pour vérifier les dossiers Proton "
-"des mappings à sens unique ; reconstruisez-la (voir experimental/events-"
-"probe/README.md)"
-
-msgid ""
 "To recreate it where it was, from the files here: select the mapping in the "
 "editor and press “♻ Reset mapping”."
 msgstr ""
@@ -6369,15 +6256,6 @@ msgid ""
 msgstr ""
 "   ⚠  Les identifiants Proton ne sont plus inscrits pour ce passage ({e}) ; "
 "le passage continue."
-
-msgid ""
-"[events] Proton asked to read everything again on one volume: the picture of "
-"Proton kept for the one-way mappings is complete again folder by folder, as "
-"each one is next listed."
-msgstr ""
-"[events] Proton a demandé de tout relire sur un volume : l'image de Proton "
-"gardée pour les mappings à sens unique redevient complète dossier par "
-"dossier, à mesure que chacun est de nouveau listé."
 
 msgid "the output has no valid \"roots\" and \"scopes\" lists"
 msgstr "la sortie n'a pas de listes « roots » et « scopes » valides"
@@ -6510,3 +6388,40 @@ msgstr "🔎 Changements sur Proton…"
 
 msgid "Tracking"
 msgstr "Suivi"
+
+msgid "The changes on Proton wait for the next pass."
+msgstr "Les changements sur Proton attendent le passage suivant."
+
+msgid ""
+"[events] Proton asked to read everything again on one volume: the picture of "
+"Proton is complete again folder by folder, as each one is next listed; the "
+"two-way mappings list their whole Proton side on their next pass."
+msgstr ""
+"[events] Proton a demandé de tout relire sur un volume : l'image de Proton "
+"redevient complète dossier par dossier, à mesure que chacun est relu ; les "
+"mappings bidirectionnels relisent tout leur côté Proton à leur prochain "
+"passage."
+
+msgid "the event stream was not read in this pass"
+msgstr "le flux d'événements n'a pas été lu dans ce passage"
+
+msgid ""
+"the events probe is too old to read the event stream; build it again (see "
+"experimental/events-probe/README.md)"
+msgstr ""
+"la sonde des événements est trop ancienne pour lire le flux d'événements ; "
+"recompilez-la (voir experimental/events-probe/README.md)"
+
+msgid ""
+"the picture of its Proton folder is not complete (a folder not read since "
+"the event stream has been followed)"
+msgstr ""
+"l'image de son dossier Proton n'est pas complète (un dossier non relu depuis "
+"que le flux d'événements est suivi)"
+
+msgid "the previous listing of the whole Proton side did not finish"
+msgstr "la lecture précédente de tout le côté Proton ne s'est pas terminée"
+
+#, python-brace-format
+msgid "{c} change(s) on Proton, {n} folder(s) looked at."
+msgstr "{c} changement(s) sur Proton, {n} dossier(s) examiné(s)."

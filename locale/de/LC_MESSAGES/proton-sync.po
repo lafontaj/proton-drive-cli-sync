@@ -5511,15 +5511,6 @@ msgstr ""
 "Die Mount-Prüfung für {s} ist fehlgeschlagen, daher wurde nichts gelesen "
 "oder geändert: {r}"
 
-msgid "The events will be read again on the next pass."
-msgstr "Die Ereignisse werden beim nächsten Durchlauf erneut gelesen."
-
-#, python-brace-format
-msgid ""
-"{e} event(s) read, {c} change(s) in the folder, {n} folder(s) looked at."
-msgstr ""
-"{e} Ereignis(se) gelesen, {c} Änderung(en) im Ordner, {n} Ordner geprüft."
-
 #, python-brace-format
 msgid ""
 "{old}: renamed to {a} here and to {b} on Proton. Both names are kept and "
@@ -5706,27 +5697,6 @@ msgstr "Proton-Dokument oder -Tabelle unverändert gelassen: {p}"
 msgid "the output is not valid JSON"
 msgstr "die Ausgabe ist kein gültiges JSON"
 
-msgid "the output is not a JSON object"
-msgstr "die Ausgabe ist kein JSON-Objekt"
-
-msgid "the output has no valid \"initialized\" field"
-msgstr "die Ausgabe hat kein gültiges Feld „initialized“"
-
-msgid "the output has no valid \"eventsRead\" field"
-msgstr "die Ausgabe hat kein gültiges Feld „eventsRead“"
-
-msgid "the output has no valid \"changes\" list"
-msgstr "die Ausgabe hat keine gültige Liste „changes“"
-
-msgid "the output holds a change that is not valid"
-msgstr "die Ausgabe enthält eine ungültige Änderung"
-
-msgid "the output names a path outside the watched folder"
-msgstr "die Ausgabe nennt einen Pfad außerhalb des überwachten Ordners"
-
-msgid "the output names a move without a valid old path"
-msgstr "die Ausgabe nennt eine Verschiebung ohne gültigen alten Pfad"
-
 #, python-brace-format
 msgid ""
 "the events probe {n} was not found (put it next to the scripts or on the "
@@ -5734,11 +5704,6 @@ msgid ""
 msgstr ""
 "die Ereignissonde {n} wurde nicht gefunden (legen Sie sie neben die Skripte "
 "oder in den PATH)"
-
-#, python-brace-format
-msgid "the events probe {p} was not found or cannot be run"
-msgstr ""
-"die Ereignissonde {p} wurde nicht gefunden oder kann nicht gestartet werden"
 
 #, python-brace-format
 msgid "its data folder cannot be created: {e}"
@@ -5763,37 +5728,12 @@ msgstr "sie ist fehlgeschlagen (Code {c}): {s}"
 msgid "no message"
 msgstr "keine Meldung"
 
-#, python-brace-format
-msgid ""
-"there are too many two-way mappings for one run of the probe ({n}); 500 "
-"always fit"
-msgstr ""
-"es gibt zu viele Zwei-Wege-Zuordnungen für einen Aufruf der Sonde ({n}); 500 "
-"passen immer"
-
-msgid ""
-"the events probe is too old to read several folders in one run; build it "
-"again (see experimental/events-probe/README.md)"
-msgstr ""
-"die Ereignissonde ist zu alt, um mehrere Ordner in einem Aufruf zu lesen; "
-"erstellen Sie sie neu (siehe experimental/events-probe/README.md)"
-
-msgid "the output has no valid \"folders\" list"
-msgstr "die Ausgabe hat keine gültige Liste „folders“"
-
 msgid "the probe said nothing about this folder"
 msgstr "die Sonde hat zu diesem Ordner nichts gemeldet"
 
 #, python-brace-format
 msgid "it could not read this folder: {e}"
 msgstr "sie konnte diesen Ordner nicht lesen: {e}"
-
-msgid ""
-"its first walk by the events probe comes on a later pass (one new folder is "
-"listed in full per pass)"
-msgstr ""
-"ihr erster vollständiger Durchgang durch die Ereignissonde kommt in einem "
-"späteren Durchlauf (pro Durchlauf wird ein neuer Ordner vollständig gelesen)"
 
 #, python-brace-format
 msgid ""
@@ -5865,13 +5805,6 @@ msgstr ""
 "die Ereignissonde konnte nicht verwendet werden: {r}. Neuer Versuch beim "
 "nächsten Durchlauf."
 
-#, python-brace-format
-msgid ""
-"the events probe's first walk failed ({r}). It is tried again after {t}."
-msgstr ""
-"der erste vollständige Durchgang der Ereignissonde ist fehlgeschlagen ({r}). "
-"Neuer Versuch nach {t}."
-
 msgid ""
 "Listing the Proton side: its folder does not exist yet, so this pass creates "
 "it."
@@ -5887,21 +5820,8 @@ msgstr ""
 "Die Ereignissonde konnte nicht verwendet werden: {r}. Die gesamte Proton-"
 "Seite wird aufgelistet, da eine vollständige Prüfung angefordert wurde."
 
-msgid "the probe has no starting point yet for this folder"
-msgstr "die Sonde hat für diesen Ordner noch keinen Ausgangspunkt"
-
-#, python-brace-format
-msgid ""
-"the probe reports that the watched folder was lost or must be read again: {n}"
-msgstr ""
-"die Sonde meldet, dass der überwachte Ordner verloren ist oder neu gelesen "
-"werden muss: {n}"
-
 msgid "a full check was asked for"
 msgstr "eine vollständige Prüfung wurde angefordert"
-
-msgid "the previous pass did not finish applying the events"
-msgstr "der vorherige Durchlauf hat die Ereignisse nicht fertig angewendet"
 
 msgid "nothing is recorded yet for this folder"
 msgstr "für diesen Ordner ist noch nichts gespeichert"
@@ -5920,33 +5840,6 @@ msgid ""
 msgstr ""
 "Eine Löschung wartet auf einen Durchlauf, der sie anwenden darf; ihr Ordner "
 "wird beim nächsten Durchlauf erneut geprüft."
-
-#, python-brace-format
-msgid ""
-"The events could not be marked as read: {r}. The next pass will list the "
-"whole Proton side."
-msgstr ""
-"Die Ereignisse konnten nicht als gelesen markiert werden: {r}. Der nächste "
-"Durchlauf listet die gesamte Proton-Seite auf."
-
-msgid ""
-"The probe started over instead of marking the events as read. The next pass "
-"will list the whole Proton side."
-msgstr ""
-"Die Sonde hat neu begonnen, statt die Ereignisse als gelesen zu markieren. "
-"Der nächste Durchlauf listet die gesamte Proton-Seite auf."
-
-#, python-brace-format
-msgid "{s}: {n} change(s) arrived while the pass ran; applying them."
-msgstr ""
-"{s}: {n} Änderung(en) während des Durchlaufs eingetroffen; werden angewendet."
-
-msgid ""
-"The late changes were not all applied. The next pass will list the whole "
-"Proton side."
-msgstr ""
-"Die späten Änderungen wurden nicht alle angewendet. Der nächste Durchlauf "
-"listet die gesamte Proton-Seite auf."
 
 msgid ""
 "Propagate deletions (--delete)\n"
@@ -6328,13 +6221,6 @@ msgstr ""
 "werden nicht geprüft"
 
 msgid ""
-"the events probe is too old to check the Proton folders of the one-way "
-"mappings; build it again (see experimental/events-probe/README.md)"
-msgstr ""
-"die Ereignissonde ist zu alt, um die Proton-Ordner der Einweg-Zuordnungen zu "
-"prüfen; erstellen Sie sie neu (siehe experimental/events-probe/README.md)"
-
-msgid ""
 "To recreate it where it was, from the files here: select the mapping in the "
 "editor and press “♻ Reset mapping”."
 msgstr ""
@@ -6432,15 +6318,6 @@ msgid ""
 msgstr ""
 "   ⚠  Proton-IDs werden für diesen Durchlauf nicht mehr gespeichert ({e}); "
 "der Durchlauf läuft weiter."
-
-msgid ""
-"[events] Proton asked to read everything again on one volume: the picture of "
-"Proton kept for the one-way mappings is complete again folder by folder, as "
-"each one is next listed."
-msgstr ""
-"[events] Proton hat verlangt, auf einem Volume alles neu zu lesen: Das für "
-"die Einweg-Zuordnungen gespeicherte Abbild von Proton wird Ordner für Ordner "
-"wieder vollständig, sobald jeder erneut aufgelistet wird."
 
 msgid "the output has no valid \"roots\" and \"scopes\" lists"
 msgstr "die Ausgabe enthält keine gültigen Listen „roots“ und „scopes“"
@@ -6573,3 +6450,40 @@ msgstr "🔎 Änderungen auf Proton…"
 
 msgid "Tracking"
 msgstr "Verfolgung"
+
+msgid "The changes on Proton wait for the next pass."
+msgstr "Die Änderungen auf Proton warten auf den nächsten Durchlauf."
+
+msgid ""
+"[events] Proton asked to read everything again on one volume: the picture of "
+"Proton is complete again folder by folder, as each one is next listed; the "
+"two-way mappings list their whole Proton side on their next pass."
+msgstr ""
+"[events] Proton hat verlangt, auf einem Volume alles neu zu lesen: Das Bild "
+"von Proton wird Ordner für Ordner wieder vollständig, sobald jeder erneut "
+"gelesen wird; die Zwei-Wege-Zuordnungen lesen beim nächsten Durchlauf ihre "
+"ganze Proton-Seite."
+
+msgid "the event stream was not read in this pass"
+msgstr "der Ereignisstrom wurde in diesem Durchlauf nicht gelesen"
+
+msgid ""
+"the events probe is too old to read the event stream; build it again (see "
+"experimental/events-probe/README.md)"
+msgstr ""
+"die Ereignissonde ist zu alt, um den Ereignisstrom zu lesen; bauen Sie sie "
+"neu (siehe experimental/events-probe/README.md)"
+
+msgid ""
+"the picture of its Proton folder is not complete (a folder not read since "
+"the event stream has been followed)"
+msgstr ""
+"das Bild seines Proton-Ordners ist nicht vollständig (ein Ordner wurde nicht "
+"erneut gelesen, seit der Ereignisstrom verfolgt wird)"
+
+msgid "the previous listing of the whole Proton side did not finish"
+msgstr "das vorherige Lesen der ganzen Proton-Seite wurde nicht abgeschlossen"
+
+#, python-brace-format
+msgid "{c} change(s) on Proton, {n} folder(s) looked at."
+msgstr "{c} Änderung(en) auf Proton, {n} Ordner angesehen."
