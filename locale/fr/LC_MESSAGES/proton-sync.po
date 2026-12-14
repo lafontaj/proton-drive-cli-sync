@@ -6381,3 +6381,132 @@ msgstr ""
 
 msgid "the output has no valid \"roots\" and \"scopes\" lists"
 msgstr "la sortie n'a pas de listes « roots » et « scopes » valides"
+
+msgid "Added on Proton"
+msgstr "Ajouté sur Proton"
+
+msgid "Changes on Proton"
+msgstr "Changements sur Proton"
+
+msgid "Check the mapping"
+msgstr "Vérifier le mapping"
+
+msgid "Clear the signal"
+msgstr "Effacer le signal"
+
+msgid ""
+"Every folder of this mapping is verified: what is shown above is complete."
+msgstr ""
+"Tous les dossiers de ce mapping sont vérifiés : ce qui est affiché plus haut "
+"est complet."
+
+msgid "Folders not verified"
+msgstr "Dossiers non vérifiés"
+
+#, python-brace-format
+msgid "Mapping: {name}  →  {remote}"
+msgstr "Mapping : {name}  →  {remote}"
+
+msgid "Modified on Proton"
+msgstr "Modifié sur Proton"
+
+msgid "No change made elsewhere."
+msgstr "Aucun changement fait ailleurs."
+
+msgid "Path in the mapping"
+msgstr "Chemin dans le mapping"
+
+msgid "Removed from Proton (trash, deleted or moved out)"
+msgstr "Retiré de Proton (corbeille, supprimé ou déplacé hors du mapping)"
+
+msgid "Renamed on Proton"
+msgstr "Renommé sur Proton"
+
+msgid "Select one one-way folder mapping first."
+msgstr "Sélectionnez d'abord un seul mapping de dossier à sens unique."
+
+msgid "Signal cleared."
+msgstr "Signal effacé."
+
+msgid "Start the check"
+msgstr "Lancer la vérification"
+
+msgid ""
+"The event stream is not followed for this mapping (events probe not "
+"installed or not signed in): changes made elsewhere cannot be seen."
+msgstr ""
+"Le flux d'événements n'est pas suivi pour ce mapping (sonde des événements "
+"non installée ou non connectée) : les changements faits ailleurs ne peuvent "
+"pas être vus."
+
+#, python-brace-format
+msgid "The signal could not be cleared: {e}"
+msgstr "Le signal n'a pas pu être effacé : {e}"
+
+msgid ""
+"These changes were made on Proton by something else than this application "
+"(the website, another device…). The next pass puts Proton back in line with "
+"the files here: what was removed or modified there is sent again; what was "
+"added there goes to the trash only in a mirror mapping."
+msgstr ""
+"Ces changements ont été faits sur Proton par autre chose que cette "
+"application (le site, un autre appareil…). Le passage suivant remet Proton "
+"d'accord avec les fichiers d'ici : ce qui y a été retiré ou modifié est "
+"renvoyé ; ce qui y a été ajouté part à la corbeille seulement dans un "
+"mapping miroir."
+
+#, python-brace-format
+msgid ""
+"This is a REAL pass, not a test: every folder of this mapping is read again "
+"on Proton, as for priming, and the mapping's own settings apply (a mirror "
+"mapping reconciles its destination). It can take a while on a large folder.\n"
+"\n"
+"  • {name}\n"
+"\n"
+"Start the check?"
+msgstr ""
+"Ceci est un passage RÉEL, pas un test : chaque dossier de ce mapping est "
+"relu sur Proton, comme pour l'amorçage, et les réglages propres au mapping "
+"s'appliquent (un mapping miroir réconcilie sa destination). Cela peut être "
+"long sur un gros dossier.\n"
+"\n"
+"  • {name}\n"
+"\n"
+"Lancer la vérification ?"
+
+msgid "What happened"
+msgstr "Ce qui s'est passé"
+
+msgid "When"
+msgstr "Quand"
+
+#, python-brace-format
+msgid ""
+"{n} change(s) made on Proton by something else than this application — “🔎 "
+"Changes on Proton…” shows them."
+msgstr ""
+"{n} changement(s) fait(s) sur Proton par autre chose que cette application — "
+"« 🔎 Changements sur Proton… » les montre."
+
+#, python-brace-format
+msgid ""
+"{n} folder(s) of this mapping were not read again since the event stream has "
+"been followed ({date}): a change made there before then may have been "
+"missed. A pass that reads everything again checks them."
+msgstr ""
+"{n} dossier(s) de ce mapping n'ont pas été relus depuis que le flux "
+"d'événements est suivi ({date}) : un changement fait là avant ce moment a pu "
+"passer inaperçu. Un passage qui relit tout les vérifie."
+
+#, python-brace-format
+msgid "{old}  →  {new}"
+msgstr "{old}  →  {new}"
+
+msgid "🔍 Check these folders"
+msgstr "🔍 Vérifier ces dossiers"
+
+msgid "🔎 Changes on Proton…"
+msgstr "🔎 Changements sur Proton…"
+
+msgid "Tracking"
+msgstr "Suivi"

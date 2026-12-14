@@ -5074,3 +5074,109 @@ msgstr ""
 
 msgid "the output has no valid \"roots\" and \"scopes\" lists"
 msgstr ""
+
+msgid "Added on Proton"
+msgstr ""
+
+msgid "Changes on Proton"
+msgstr ""
+
+msgid "Check the mapping"
+msgstr ""
+
+msgid "Clear the signal"
+msgstr ""
+
+msgid ""
+"Every folder of this mapping is verified: what is shown above is complete."
+msgstr ""
+
+msgid "Folders not verified"
+msgstr ""
+
+#, python-brace-format
+msgid "Mapping: {name}  →  {remote}"
+msgstr ""
+
+msgid "Modified on Proton"
+msgstr ""
+
+msgid "No change made elsewhere."
+msgstr ""
+
+msgid "Path in the mapping"
+msgstr ""
+
+msgid "Removed from Proton (trash, deleted or moved out)"
+msgstr ""
+
+msgid "Renamed on Proton"
+msgstr ""
+
+msgid "Select one one-way folder mapping first."
+msgstr ""
+
+msgid "Signal cleared."
+msgstr ""
+
+msgid "Start the check"
+msgstr ""
+
+msgid ""
+"The event stream is not followed for this mapping (events probe not "
+"installed or not signed in): changes made elsewhere cannot be seen."
+msgstr ""
+
+#, python-brace-format
+msgid "The signal could not be cleared: {e}"
+msgstr ""
+
+msgid ""
+"These changes were made on Proton by something else than this application "
+"(the website, another device…). The next pass puts Proton back in line with "
+"the files here: what was removed or modified there is sent again; what was "
+"added there goes to the trash only in a mirror mapping."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"This is a REAL pass, not a test: every folder of this mapping is read again "
+"on Proton, as for priming, and the mapping's own settings apply (a mirror "
+"mapping reconciles its destination). It can take a while on a large folder.\n"
+"\n"
+"  • {name}\n"
+"\n"
+"Start the check?"
+msgstr ""
+
+msgid "What happened"
+msgstr ""
+
+msgid "When"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{n} change(s) made on Proton by something else than this application — “🔎 "
+"Changes on Proton…” shows them."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{n} folder(s) of this mapping were not read again since the event stream has "
+"been followed ({date}): a change made there before then may have been "
+"missed. A pass that reads everything again checks them."
+msgstr ""
+
+#, python-brace-format
+msgid "{old}  →  {new}"
+msgstr ""
+
+msgid "🔍 Check these folders"
+msgstr ""
+
+msgid "🔎 Changes on Proton…"
+msgstr ""
+
+msgid "Tracking"
+msgstr ""

@@ -6412,3 +6412,132 @@ msgstr ""
 
 msgid "the output has no valid \"roots\" and \"scopes\" lists"
 msgstr "l'output non ha liste «roots» e «scopes» valide"
+
+msgid "Added on Proton"
+msgstr "Aggiunto su Proton"
+
+msgid "Changes on Proton"
+msgstr "Modifiche su Proton"
+
+msgid "Check the mapping"
+msgstr "Verificare la mappatura"
+
+msgid "Clear the signal"
+msgstr "Cancellare la segnalazione"
+
+msgid ""
+"Every folder of this mapping is verified: what is shown above is complete."
+msgstr ""
+"Tutte le cartelle di questa mappatura sono verificate: ciò che è mostrato "
+"sopra è completo."
+
+msgid "Folders not verified"
+msgstr "Cartelle non verificate"
+
+#, python-brace-format
+msgid "Mapping: {name}  →  {remote}"
+msgstr "Mappatura: {name}  →  {remote}"
+
+msgid "Modified on Proton"
+msgstr "Modificato su Proton"
+
+msgid "No change made elsewhere."
+msgstr "Nessuna modifica fatta altrove."
+
+msgid "Path in the mapping"
+msgstr "Percorso nella mappatura"
+
+msgid "Removed from Proton (trash, deleted or moved out)"
+msgstr "Rimosso da Proton (cestino, eliminato o spostato fuori)"
+
+msgid "Renamed on Proton"
+msgstr "Rinominato su Proton"
+
+msgid "Select one one-way folder mapping first."
+msgstr "Selezionare prima una sola mappatura di cartella a senso unico."
+
+msgid "Signal cleared."
+msgstr "Segnalazione cancellata."
+
+msgid "Start the check"
+msgstr "Avviare la verifica"
+
+msgid ""
+"The event stream is not followed for this mapping (events probe not "
+"installed or not signed in): changes made elsewhere cannot be seen."
+msgstr ""
+"Il flusso degli eventi non è seguito per questa mappatura (sonda degli "
+"eventi non installata o non connessa): le modifiche fatte altrove non si "
+"possono vedere."
+
+#, python-brace-format
+msgid "The signal could not be cleared: {e}"
+msgstr "Non è stato possibile cancellare la segnalazione: {e}"
+
+msgid ""
+"These changes were made on Proton by something else than this application "
+"(the website, another device…). The next pass puts Proton back in line with "
+"the files here: what was removed or modified there is sent again; what was "
+"added there goes to the trash only in a mirror mapping."
+msgstr ""
+"Queste modifiche sono state fatte su Proton da qualcosa di diverso da questa "
+"applicazione (il sito, un altro dispositivo…). Il passaggio successivo "
+"rimette Proton d'accordo con i file di qui: ciò che vi è stato rimosso o "
+"modificato viene inviato di nuovo; ciò che vi è stato aggiunto va nel "
+"cestino solo in una mappatura a specchio."
+
+#, python-brace-format
+msgid ""
+"This is a REAL pass, not a test: every folder of this mapping is read again "
+"on Proton, as for priming, and the mapping's own settings apply (a mirror "
+"mapping reconciles its destination). It can take a while on a large folder.\n"
+"\n"
+"  • {name}\n"
+"\n"
+"Start the check?"
+msgstr ""
+"Questo è un passaggio REALE, non un test: ogni cartella di questa mappatura "
+"viene riletta su Proton, come per l'innesco, e si applicano le impostazioni "
+"proprie della mappatura (una mappatura a specchio riconcilia la sua "
+"destinazione). Su una cartella grande può richiedere tempo.\n"
+"\n"
+"  • {name}\n"
+"\n"
+"Avviare la verifica?"
+
+msgid "What happened"
+msgstr "Cosa è successo"
+
+msgid "When"
+msgstr "Quando"
+
+#, python-brace-format
+msgid ""
+"{n} change(s) made on Proton by something else than this application — “🔎 "
+"Changes on Proton…” shows them."
+msgstr ""
+"{n} modifica/e fatta/e su Proton da qualcosa di diverso da questa "
+"applicazione — «🔎 Modifiche su Proton…» le mostra."
+
+#, python-brace-format
+msgid ""
+"{n} folder(s) of this mapping were not read again since the event stream has "
+"been followed ({date}): a change made there before then may have been "
+"missed. A pass that reads everything again checks them."
+msgstr ""
+"{n} cartella/e di questa mappatura non sono state rilette da quando il "
+"flusso degli eventi è seguito ({date}): una modifica fatta lì prima può "
+"essere sfuggita. Un passaggio che rilegge tutto le verifica."
+
+#, python-brace-format
+msgid "{old}  →  {new}"
+msgstr "{old}  →  {new}"
+
+msgid "🔍 Check these folders"
+msgstr "🔍 Verificare queste cartelle"
+
+msgid "🔎 Changes on Proton…"
+msgstr "🔎 Modifiche su Proton…"
+
+msgid "Tracking"
+msgstr "Monitoraggio"
