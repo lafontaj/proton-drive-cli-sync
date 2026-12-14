@@ -9,17 +9,17 @@
  *     caller and goes back to it (the caller records it only once it has
  *     applied the events, so an interrupted run loses nothing);
  *   - reads each volume's stream FIRST, so that the SDK's cache is current
- *     before any node is looked up (same order as the shared mode);
+ *     before any node is looked up;
  *   - then checks where each mapping's root folder is (there, in the trash,
- *     moved, gone), exactly as `--check-only` does;
+ *     moved, gone);
  *   - reports every event about an item the caller knows (or below one),
  *     decrypting that one item only; the others are only counted.
  *
  * Read-only: nothing is written to Drive.
  */
 
-import { EVENT, type ProbeEvent, type ProbeNode } from './changesLogic';
-import { type Missing, resolveWatched, type SharedSdk } from './sharedLogic';
+import { EVENT, type ProbeEvent, type ProbeNode } from './probeTypes';
+import { type Missing, resolveWatched, type SharedSdk } from './placeLogic';
 
 export type StreamInput = {
     /** The mapping roots to check, with the id the caller last saw there. */

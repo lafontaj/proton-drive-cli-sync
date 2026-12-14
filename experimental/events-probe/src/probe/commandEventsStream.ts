@@ -4,7 +4,7 @@ import path from 'node:path';
 import { ValidationError } from '@protontech/drive-sdk';
 
 import { type ActionArgs, type Command, type Options, sanitizeTerminalText } from '../cli';
-import { adaptSharedSdk, acquireLock, LOCK_FILE, releaseLock } from './commandEventsChanges';
+import { adaptSharedSdk, acquireLock, LOCK_FILE, releaseLock } from './sdkAdapter';
 import { runStream, type StreamInput } from './streamLogic';
 
 export class CommandEventsStream implements Command {

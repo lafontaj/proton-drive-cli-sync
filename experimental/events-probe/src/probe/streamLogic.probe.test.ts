@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { EVENT, type ProbeEvent, type ProbeNode } from './changesLogic';
-import { type SharedNode, type SharedSdk, splitPathSegments } from './sharedLogic';
+import { EVENT, type ProbeEvent, type ProbeNode } from './probeTypes';
+import { type SharedNode, type SharedSdk, splitPathSegments } from './placeLogic';
 import { runStream, type StreamInput } from './streamLogic';
 
 /**
  * In-memory Drive with two volumes: "vol" ("My files": folders A, B, C) and
- * "vol2" (another section: folder D, under /devices). Same as the one of
- * sharedLogic.probe.test.ts, with a few helpers for the stream mode.
+ * "vol2" (another section: folder D, under /devices), with a few helpers for
+ * the stream mode.
  */
 class FakeDrive implements SharedSdk {
     nodes = new Map<string, ProbeNode & { scope: string }>();
@@ -263,7 +263,6 @@ describe('events stream', () => {
             nodeByPath: drive.nodeByPath.bind(drive),
             myFilesRootUid: drive.myFilesRootUid.bind(drive),
             getHierarchy: drive.getHierarchy.bind(drive),
-            listChildren: drive.listChildren.bind(drive),
             async *iterateEvents(scope: string, last?: string): AsyncIterable<ProbeEvent> {
                 if (last) {
                     yield* drive.iterateEvents(scope, last);
@@ -288,6 +287,65 @@ describe('events stream', () => {
             ['vol', false],
             ['vol2', true],
         ]);
+    });
+});
+
+describe('place of a root folder', () => {
+    /** "My files" with P/W: W is the root folder, P its parent. */
+    function nested(): FakeDrive {
+        const d = new FakeDrive();
+        d.add({ uid: 'p-1', parentUid: 'root', name: 'P', type: 'folder' });
+        d.add({ uid: 'w-1', parentUid: 'p-1', name: 'W', type: 'folder' });
+        return d;
+    }
+    const W = '/my-files/P/W';
+    const at = (d: FakeDrive) => input({ roots: [{ path: W, uid: 'w-1' }], bookmarks: { vol: bookmark(d) } });
+
+    test('a parent in the trash is seen, though no event touched the folder', async () => {
+        const d = nested();
+        const req = at(d);
+        d.nodes.get('p-1')!.trashed = true;
+        d.emit(EVENT.NodeUpdated, 'p-1');
+        const out = await runStream(d, req);
+        expect(out.roots[0]!).toMatchObject({ missing: 'trashed', uid: 'w-1' });
+    });
+
+    test('a parent renamed: moved, with where it is now', async () => {
+        const d = nested();
+        d.nodes.get('p-1')!.name = 'Q';
+        const out = await runStream(d, at(d));
+        expect(out.roots[0]!).toMatchObject({ missing: 'moved', nowAt: '/my-files/Q/W' });
+    });
+
+    test('moved out of My files: moved, no place given', async () => {
+        const d = nested();
+        d.nodes.get('p-1')!.parentUid = 'root2';
+        const out = await runStream(d, at(d));
+        expect(out.roots[0]!).toMatchObject({ missing: 'moved' });
+        expect((out.roots[0]! as { nowAt?: string }).nowAt).toBeUndefined();
+    });
+
+    test('another folder created at the path after a move is followed instead', async () => {
+        const d = nested();
+        d.nodes.get('p-1')!.name = 'Q';
+        d.add({ uid: 'p-2', parentUid: 'root', name: 'P', type: 'folder' });
+        d.add({ uid: 'w-3', parentUid: 'p-2', name: 'W', type: 'folder' });
+        const out = await runStream(d, at(d));
+        expect(out.roots[0]!).toMatchObject({ path: W, uid: 'w-3' });
+    });
+
+    test('gone for good: said so', async () => {
+        const d = nested();
+        d.nodes.delete('w-1');
+        const out = await runStream(d, at(d));
+        expect(out.roots[0]!).toMatchObject({ missing: 'gone' });
+    });
+
+    test('a name holding a slash is not taken for a move', async () => {
+        const d = new FakeDrive();
+        d.add({ uid: 's-1', parentUid: 'root', name: 'a/b', type: 'folder' });
+        const out = await runStream(d, input({ roots: [{ path: '/my-files/a\\/b', uid: 's-1' }] }));
+        expect(out.roots[0]!).toMatchObject({ uid: 's-1' });
     });
 });
 
