@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.32.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.33.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -1796,6 +1796,42 @@ def _nodes_move(old_path, new_path):
 
 def _nodes_mark_complete(remote_root):
     _nodes_call("nodes_mark_complete", remote_root, time.time())
+
+
+def _relist_take(mapping, cache, under=None):
+    """Les dossiers Proton du mapping que le flux d'événements a vus changer
+    ailleurs que par le moteur (twoway_events) : leur entrée de cache est
+    retirée, pour que ce passage les liste au lieu de les sauter, et que les
+    règles du mapping les remettent d'aplomb. ``under`` : un dossier local
+    (passage du temps réel), seuls ceux qui sont dessous. Renvoie les chemins
+    Proton à effacer de la demande une fois le passage réussi."""
+    db = _nodes_db()
+    if db is None or cache is None:
+        return []
+    source = mapping.get("source") or ""
+    root = (mapping.get("dest_parent") or "").rstrip("/") + "/" + \
+        os.path.basename(os.path.normpath(source))
+    try:
+        paths = db.relist_under(root)
+    except Exception as exc:
+        _nodes_failed(exc)
+        return []
+    taken = []
+    for path in paths:
+        local = (source if path == root else
+                 os.path.join(source, *path[len(root) + 1:].split("/")))
+        local = os.path.normpath(local)
+        if under and not (local == os.path.normpath(under) or local.startswith(
+                os.path.normpath(under) + os.sep)):
+            continue
+        cache.invalidate(local)
+        taken.append(path)
+    return taken
+
+
+def _relist_done(paths):
+    if paths:
+        _nodes_call("clear_relist", paths)
 
 
 class RemoteListing(dict):
@@ -4803,6 +4839,8 @@ def main():
         _print_arrival_holds([target], arrival_held, args.delete)
         eff_ex = mapping_exclusions(target, global_ex)
         _RUN.mappings_total = 1
+        _relisted = ([] if args.dry_run
+                     else _relist_take(target, cache, under=args.subpath))
         result = sync_subpath(target, args.subpath, dry_run=args.dry_run,
                      verbose=args.verbose, verify_hash=args.verify_hash,
                      cache=cache, ignore_cache=args.ignore_cache, exclusions=eff_ex,
@@ -4818,6 +4856,7 @@ def main():
             _finish_pass(3, "subpath", args.dry_run, completed=False)
         if result == "ok" and not _RUN.has_failures():
             _RUN.mappings_complete = 1
+            _relist_done(_relisted)
         # « failed » sort en 5 même si aucun compteur n'a bougé. Introuvable
         # et exclu renvoient None : ce n'est pas un échec.
         exit_code = 5 if (result == "failed" or _RUN.has_failures()) else 0
@@ -4946,6 +4985,7 @@ def main():
         if m["type"] == "folder":
             _nodes_sent_before = _RUN.files_uploaded
             _NODES["created"] = False
+            _relisted = [] if args.dry_run else _relist_take(m, cache)
             # sync_folder_guarded applique le garde-fou de montage avant toute
             # suppression. Le mode de suppression (corbeille/définitif) est celui
             # déclaré dans le mapping ('delete_mode') — il fait foi.
@@ -4959,6 +4999,7 @@ def main():
                                 allow_mass_delete=allow_mass)
             if complete:
                 _RUN.add("mappings_complete")
+                _relist_done(_relisted)
                 if not args.dry_run and (args.verify_hash or args.ignore_cache or _fresh):
                     cache.mark_sha1_verified(m["source"], time.time())
                     # Même condition : chaque dossier du mapping a été listé

@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.2"
 
 import os
 import sqlite3
@@ -95,6 +95,18 @@ CREATE TABLE IF NOT EXISTS proton_listings (
     remote_path TEXT PRIMARY KEY,
     listed_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS proton_alerts (
+    root TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    other TEXT,
+    seen_at REAL NOT NULL,
+    PRIMARY KEY (root, rel_path, kind)
+);
+CREATE TABLE IF NOT EXISTS proton_relist (
+    remote_path TEXT PRIMARY KEY,
+    asked_at REAL NOT NULL
+);
 """
 
 _NODE_COLUMNS = (
@@ -118,6 +130,11 @@ NODES_COMPLETE_PREFIX = "proton_nodes_complete:"
 # change; one listed after it cannot).
 STREAM_BOOKMARK_PREFIX = "stream_bookmark:"
 STREAM_SINCE_PREFIX = "stream_since:"
+# The volume of each mapping's Proton folder (its remote root follows).
+ROOT_SCOPE_PREFIX = "root_scope:"
+# What was changed on Proton by something else than the engine (see
+# SyncDB.add_alert): an item added, modified, removed or renamed.
+ALERT_KINDS = ("added", "modified", "removed", "renamed")
 
 
 def _remote_base(remote_path):
@@ -447,6 +464,22 @@ class SyncDB:
                 child = listed.get(name)
                 if child is None or _optional_text(child.get("uid")) != uid:
                     self._nodes_forget(path)
+            # A sub-folder known only by the date it was read (never recorded
+            # as a node: created and read empty by an earlier pass, before its
+            # content was sent) is gone too when the listing no longer has it.
+            # Its date and those below it are forgotten, or it would stay
+            # "not verified" for ever.
+            where, args = self._nodes_where_under(parent)
+            for (path,) in self._conn.execute(
+                    "SELECT remote_path FROM proton_listings WHERE " + where,
+                    args).fetchall():
+                if path == parent:
+                    continue
+                name = path[len(parent):].lstrip("/").split("/", 1)[0]
+                if name not in listed:
+                    self._conn.execute(
+                        "DELETE FROM proton_listings WHERE remote_path = ?",
+                        (path,))
             for name, child in listed.items():
                 self._node_put(_remote_child(parent, name), child, seen_at)
             if seen_at is not None:
@@ -569,6 +602,102 @@ class SyncDB:
         except BaseException:
             self._conn.rollback()
             raise
+
+    # ── Changes made on Proton by something else than the engine ───────────
+
+    def add_alert(self, root, rel_path, kind, other=None, seen_at=None):
+        """One change seen on Proton in the mapping rooted at ``root``: kind
+        is one of ALERT_KINDS; ``other`` the old path of a renamed item. The
+        same item and kind seen again only update the time."""
+        if kind not in ALERT_KINDS:
+            raise ValueError("unknown alert kind: %r" % (kind,))
+        self._conn.execute(
+            "INSERT INTO proton_alerts (root, rel_path, kind, other, seen_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(root, rel_path, kind) DO UPDATE "
+            "SET other = excluded.other, seen_at = excluded.seen_at",
+            (_remote_base(root), rel_path, kind, _optional_text(other),
+             float(seen_at if seen_at is not None else 0.0)))
+        self._conn.commit()
+
+    def alerts(self, root):
+        """The changes of one mapping, oldest first: dicts with rel_path,
+        kind, other and seen_at."""
+        found = self._conn.execute(
+            "SELECT rel_path, kind, other, seen_at FROM proton_alerts "
+            "WHERE root = ? ORDER BY seen_at, rel_path",
+            (_remote_base(root),)).fetchall()
+        return [dict(zip(("rel_path", "kind", "other", "seen_at"), r))
+                for r in found]
+
+    def alert_counts(self):
+        """{remote root: number of changes} of every mapping that has some."""
+        return dict(self._conn.execute(
+            "SELECT root, COUNT(*) FROM proton_alerts GROUP BY root").fetchall())
+
+    def clear_alerts(self, root):
+        """The user has seen them: the mapping's signal is cleared."""
+        self._conn.execute("DELETE FROM proton_alerts WHERE root = ?",
+                           (_remote_base(root),))
+        self._conn.commit()
+
+    # ── Folders to list again (changed on Proton) ──────────────────────────
+
+    def ask_relist(self, remote_path, when):
+        self._conn.execute(
+            "INSERT INTO proton_relist (remote_path, asked_at) VALUES (?, ?) "
+            "ON CONFLICT(remote_path) DO NOTHING",
+            (_remote_base(remote_path), float(when)))
+        self._conn.commit()
+
+    def relist_under(self, root):
+        """The folders at or below ``root`` to list again, as asked."""
+        base = _remote_base(root)
+        prefix = base + "/"
+        return [r[0] for r in self._conn.execute(
+            "SELECT remote_path FROM proton_relist WHERE remote_path = ? OR "
+            "substr(remote_path, 1, ?) = ? ORDER BY remote_path",
+            (base, len(prefix), prefix)).fetchall()]
+
+    def clear_relist(self, paths):
+        for path in paths:
+            self._conn.execute("DELETE FROM proton_relist WHERE remote_path = ?",
+                               (_remote_base(path),))
+        self._conn.commit()
+
+    # ── Which folders can be trusted ───────────────────────────────────────
+
+    def set_root_scope(self, root, scope_id):
+        self.set_meta(ROOT_SCOPE_PREFIX + _remote_base(root), scope_id)
+
+    def unverified_folders(self, root):
+        """The Proton folders of the mapping rooted at ``root`` whose picture
+        may have missed a change: never listed in full, or listed before the
+        event stream of their volume was followed without a gap. Returns
+        (folders, since): ``since`` the time the stream has been followed from
+        (None when it is not followed: then every folder is unverified)."""
+        base = _remote_base(root)
+        scope = self.get_meta(ROOT_SCOPE_PREFIX + base)
+        since = self.stream_since(scope) if scope else None
+        where, args = self._nodes_where_under(base)
+        # Two queries whatever the size of the mapping: the editor asks this
+        # for every row of its list, from its window, every half minute.
+        listed = dict(self._conn.execute(
+            "SELECT remote_path, listed_at FROM proton_listings WHERE " + where,
+            args).fetchall())
+        folders = {path for (path,) in self._conn.execute(
+            "SELECT remote_path FROM proton_nodes WHERE type = 'folder' AND "
+            + where, args).fetchall()}
+        # A folder may be known only by the date it was read: an earlier pass
+        # created it and read it empty, then sent its content, which returns
+        # no id. It belongs to the mapping all the same.
+        folders.update(listed)
+        folders.discard(base)
+        out = []
+        for path in [base] + sorted(folders):
+            when = listed.get(path)
+            if since is None or when is None or when < since:
+                out.append(path)
+        return out, since
 
     def forget_nodes(self, remote_path):
         """Forget ``remote_path`` and everything below it (it was trashed)."""

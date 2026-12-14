@@ -1,0 +1,225 @@
+"""Changes made on Proton by something else than the engine (one-way mappings).
+
+The events of the stream are compared with the local folder, which is the
+reference of a one-way mapping: an item added, modified, removed or renamed on
+Proton is kept as an alert for the editor, and its folder is listed again so
+that the mapping's own rules put it right (a file removed or modified there is
+sent again; in a mirror mapping, a file added there goes to the trash). The
+engine's own sends, trash and renames raise nothing. These tests drive the
+engine with the fake CLI and the fake probe (tests/fakes/).
+"""
+
+import glob
+import json
+import os
+
+import syncdb
+import remote_state
+
+from test_destination_check import (  # noqa: F401  (pytest fixture)
+    DEST, PARENT, _delete, _move, _mutate, _setup, probe)
+
+
+def _db(isolated_home, cfg):
+    return syncdb.SyncDB(syncdb.database_path(
+        str(cfg), str(isolated_home / ".proton-drive-sync")))
+
+
+def _put(fake_drive, path, data, mtime=1_100_000_000):
+    _mutate(fake_drive, lambda s: remote_state.store_file(s, path, data, mtime))
+
+
+def _run(engine, cfg, *args):
+    result = engine(cfg, *args, full_check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
+
+
+def _ready(engine, cfg):
+    """A mapping sent, its stream started, and every item listed after it."""
+    _run(engine, cfg)
+    _run(engine, cfg)
+    _run(engine, cfg, "--ignore-cache")
+
+
+def _alerts(isolated_home, cfg):
+    with _db(isolated_home, cfg) as db:
+        return [(a["kind"], a["rel_path"], a["other"]) for a in db.alerts(DEST)]
+
+
+def _markers(isolated_home):
+    out = []
+    for path in glob.glob(str(isolated_home / ".proton-drive-sync" / "queue" / "*")):
+        if not path.endswith(".tmp"):
+            with open(path, encoding="utf-8") as handle:
+                out.append(json.load(handle))
+    return out
+
+
+def test_a_file_added_on_proton_is_signalled_and_left_alone_when_additive(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/extra.txt", b"EXTRA")
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == [("added", "extra.txt", None)]
+    assert {"path": str(src / "Up"), "delete": False} in _markers(isolated_home)
+    _run(engine, cfg)
+    assert fake_drive.content(DEST + "/extra.txt") == b"EXTRA"   # not deleted
+    with _db(isolated_home, cfg) as db:
+        assert db.relist_under(DEST) == []                        # done
+
+
+def test_a_file_added_on_proton_goes_to_the_trash_in_a_mirror_mapping(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    src = local_tree({"Up/u.txt": (b"U", 1_000_000_000)})
+    cfg = write_mappings([{"type": "folder", "source": str(src / "Up"),
+                           "dest_parent": PARENT, "allow_delete": True,
+                           "delete_mode": "trash", "source_kind": "local"}])
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete", "--ignore-cache")
+    _put(fake_drive, DEST + "/intruder.txt", b"I")
+    _run(engine, cfg, "--delete")                 # the stream sees it
+    _run(engine, cfg, "--delete")                 # the folder is listed again
+    assert fake_drive.trashed(DEST + "/intruder.txt")
+    assert ("added", "intruder.txt", None) in _alerts(isolated_home, cfg)
+
+
+def test_a_file_removed_on_proton_is_signalled_and_sent_again(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _delete(fake_drive, DEST + "/u.txt")
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == [("removed", "u.txt", None)]
+    _run(engine, cfg)
+    assert fake_drive.content(DEST + "/u.txt") == b"U"
+
+
+def test_a_file_modified_on_proton_is_signalled_and_put_back(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/u.txt", b"CHANGED ELSEWHERE", mtime=1_200_000_000)
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == [("modified", "u.txt", None)]
+    _run(engine, cfg)
+    assert fake_drive.content(DEST + "/u.txt") == b"U"
+
+
+def test_a_file_renamed_on_proton_is_signalled_and_sent_again(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _move(fake_drive, DEST + "/u.txt", DEST + "/u-renamed.txt")
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == [("renamed", "u-renamed.txt", "u.txt")]
+    _run(engine, cfg)
+    assert fake_drive.content(DEST + "/u.txt") == b"U"
+
+
+def test_the_engines_own_work_raises_nothing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    src = local_tree({"Up/u.txt": (b"U", 1_000_000_000),
+                      "Up/gone.txt": (b"G", 1_000_000_000)})
+    cfg = write_mappings([{"type": "folder", "source": str(src / "Up"),
+                           "dest_parent": PARENT, "allow_delete": True,
+                           "delete_mode": "trash", "source_kind": "local"}])
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete", "--ignore-cache")
+    (src / "Up" / "new.txt").write_bytes(b"NEW")          # a send
+    os.remove(src / "Up" / "gone.txt")                    # a trash by the engine
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete")
+    assert fake_drive.trashed(DEST + "/gone.txt")
+    assert _alerts(isolated_home, cfg) == []
+
+
+def test_a_local_file_newer_than_proton_is_a_send_to_come(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """An older date on Proton with another size: the local file changed after
+    the send, nothing was done elsewhere."""
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/u.txt", b"OLDER AND LONGER", mtime=900_000_000)
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == []
+
+
+def test_changes_outside_the_mapping_raise_nothing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, PARENT + "/beside.txt", b"B")
+    _put(fake_drive, "/my-files/Elsewhere/x.txt", b"X")
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == []
+
+
+def test_a_dry_run_raises_nothing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/extra.txt", b"EXTRA")
+    _run(engine, cfg, "--dry-run")
+    assert _alerts(isolated_home, cfg) == []
+    _run(engine, cfg)
+    assert _alerts(isolated_home, cfg) == [("added", "extra.txt", None)]
+
+
+def test_the_poll_raises_alerts_too(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/sub/tick.txt", b"T")
+    _run(engine, cfg, "--twoway-poll")
+    assert _alerts(isolated_home, cfg) == [("added", "sub/tick.txt", None)]
+
+
+def test_clearing_the_signal(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/extra.txt", b"EXTRA")
+    _run(engine, cfg)
+    with _db(isolated_home, cfg) as db:
+        assert db.alert_counts() == {DEST: 1}
+        db.clear_alerts(DEST)
+        assert db.alert_counts() == {}
+
+
+def test_folders_listed_before_the_stream_are_unverified(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    _src, cfg = _setup(local_tree, write_mappings)
+    _run(engine, cfg)
+    _run(engine, cfg)                 # the stream starts here
+    with _db(isolated_home, cfg) as db:
+        folders, since = db.unverified_folders(DEST)
+        # The sub-folder counts too, although the base knows it only by the
+        # date it was read: the first pass created it and read it empty, then
+        # sent its file, which returns no id (seen in production).
+        assert since is not None and sorted(folders) == [DEST, DEST + "/sub"]
+    _run(engine, cfg, "--ignore-cache")
+    with _db(isolated_home, cfg) as db:
+        assert db.unverified_folders(DEST)[0] == []
+
+
+def test_a_folder_known_only_by_its_listing_leaves_the_count_when_gone(tmp_path):
+    """A sub-folder the base knows only by the date it was read is forgotten
+    when its parent is listed again without it; otherwise it would stay
+    "not verified" for ever, whatever pass reads the mapping again."""
+    with syncdb.SyncDB(str(tmp_path / "t.sync.sqlite")) as db:
+        db.record_listing(DEST, [], seen_at=1.0)
+        db.record_listing(DEST + "/gone", [], seen_at=2.0)
+        db.record_listing(DEST + "/gone/deeper", [], seen_at=3.0)
+        db.record_listing(DEST + "/kept", [], seen_at=4.0)
+        assert sorted(db.unverified_folders(DEST)[0]) == [
+            DEST, DEST + "/gone", DEST + "/gone/deeper", DEST + "/kept"]
+        db.record_listing(DEST, [{"name": "kept", "uid": "k1", "type": "folder"}],
+                          seen_at=5.0)
+        assert sorted(db.unverified_folders(DEST)[0]) == [DEST, DEST + "/kept"]
+        assert db.listed_at(DEST + "/gone") is None
+        assert db.listed_at(DEST + "/gone/deeper") is None
+        assert db.listed_at(DEST + "/kept") == 4.0

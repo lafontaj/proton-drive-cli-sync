@@ -38,7 +38,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "1.7.1"
+__version__ = "1.8.0"
 
 import hashlib
 import json
@@ -562,7 +562,78 @@ def _stream_node(node):
     }
 
 
-def _apply_event(db, event, now, roots=frozenset()):
+class _Changes:
+    """What the events of one run say about the one-way mappings: the changes
+    made on Proton by something else than the engine (kept as alerts) and the
+    Proton folders to list again so that the mapping is put right (the
+    mapping's own rules then apply: a file removed or modified there is sent
+    again, and in a mirror mapping a file added there goes to the trash)."""
+
+    def __init__(self, mappings):
+        # {remote root: mapping}, the longest root first.
+        self.roots = sorted(((remote_folder(m), m) for m in mappings),
+                            key=lambda rm: -len(rm[0]))
+        self.relist = {}            # remote folder -> (mapping, root, added?)
+
+    def mapping_of(self, path):
+        """(root, mapping) of the one-way mapping ``path`` is in, below its
+        root; (None, None) when it is in none."""
+        if not isinstance(path, str):
+            return None, None
+        for root, mapping in self.roots:
+            if path.startswith(root.rstrip("/") + "/"):
+                return root, mapping
+        return None, None
+
+    @staticmethod
+    def local(mapping, root, path):
+        return os.path.join(mapping["source"], *path[len(root) + 1:].split("/"))
+
+    def ask(self, path, root, mapping, added=False):
+        folder = posixpath.dirname(path)
+        known = self.relist.get(folder)
+        self.relist[folder] = (mapping, root, added or bool(known and known[2]))
+
+
+def _local_entry(local_path):
+    """os.stat of a local item, read through a listing of its folder: on an
+    NFS mount, a stat alone can answer from a stale cache. None when absent."""
+    folder, name = os.path.split(local_path)
+    try:
+        if name not in os.listdir(folder):
+            return None
+        return os.stat(local_path)
+    except OSError:
+        return None
+
+
+def _differs(node, entry):
+    """True when the Proton file ``node`` is not the local file ``entry``:
+    another size, or a date later than the local one (the date Proton keeps is
+    the local date at the send, to the millisecond). A local file newer than
+    Proton is a send still to come, not a change made elsewhere."""
+    size = node.get("claimed_size")
+    mtime = node.get("claimed_mtime")
+    local_ms = entry.st_mtime_ns // 1_000_000
+    proton_ms = (round(mtime * 1000) if isinstance(mtime, (int, float))
+                 else None)
+    if proton_ms is not None and proton_ms > local_ms:
+        return True                         # newer on Proton
+    if proton_ms is not None and proton_ms < local_ms:
+        return False                        # a send still to come
+    return isinstance(size, int) and size != entry.st_size
+
+
+def _alert(db, changes, root, mapping, path, kind, now, other=None):
+    rel = path[len(root) + 1:]
+    other_rel = other[len(root) + 1:] if other else None
+    db.add_alert(root, rel, kind, other_rel, now)
+    changes.ask(path, root, mapping, added=(kind == "added"))
+    if other:
+        changes.ask(other, root, mapping)
+
+
+def _apply_event(db, event, now, roots=frozenset(), changes=None):
     """One event of the stream applied to what the database knows of Proton:
     an item created, changed, moved or renamed under a known folder is
     recorded at its place; trashed, deleted, gone, or moved out of every known
@@ -573,14 +644,32 @@ def _apply_event(db, event, now, roots=frozenset()):
     alone: its parent is above the mapping, so the base never knows it, and
     the event would make it forget the whole mapping (found in production: a
     folder trashed, then restored). The place check of the run is the
-    authority on those; only a folder gone for good is forgotten."""
+    authority on those; only a folder gone for good is forgotten.
+
+    ``changes``: when given, what the event changed in a one-way mapping is
+    compared with the local folder, which is the reference of such a mapping;
+    a difference is a change made on Proton by something else than the
+    engine (its own trash, renames and moves are already in the base, and
+    what it sends is the local file itself)."""
     kind = event.get("type")
     uid = event.get("nodeUid")
     if not isinstance(uid, str) or not uid:
         return
     if uid in roots:
         return
+    before = db.node(uid)
+
+    def removed():
+        if changes is None or before is None:
+            return
+        root, mapping = changes.mapping_of(before["remote_path"])
+        if mapping and _local_entry(changes.local(
+                mapping, root, before["remote_path"])) is not None:
+            _alert(db, changes, root, mapping, before["remote_path"],
+                   "removed", now)
+
     if kind == "node_deleted" or event.get("gone") is True:
+        removed()
         db.forget_uid(uid)
         return
     if kind not in _EVENT_TYPES_ON_NODES:
@@ -591,14 +680,82 @@ def _apply_event(db, event, now, roots=frozenset()):
     name = node.get("name")
     if (node.get("trashed") is True or not isinstance(name, str) or not name
             or "/" in name):
+        removed()
         db.forget_uid(uid)
         return
     parent = db.node(node.get("parentUid")) if node.get("parentUid") else None
     if parent is None or parent.get("type") != "folder":
-        db.forget_uid(uid)          # outside every folder the base knows
+        removed()                   # moved out of every folder the base knows
+        db.forget_uid(uid)
         return
     path = parent["remote_path"].rstrip("/") + "/" + name
-    db.record_node(path, _stream_node(node), now)
+    fields = _stream_node(node)
+    if changes is not None:
+        _compare(db, changes, before, path, fields, now)
+    db.record_node(path, fields, now)
+
+
+def _compare(db, changes, before, path, fields, now):
+    """The alerts of one item now at ``path`` (``before``: its row before)."""
+    root, mapping = changes.mapping_of(path)
+    here = (_local_entry(changes.local(mapping, root, path))
+            if mapping else None)
+    old = before["remote_path"] if before else None
+    if old and old != path:
+        old_root, old_mapping = changes.mapping_of(old)
+        old_here = (_local_entry(changes.local(old_mapping, old_root, old))
+                    if old_mapping else None)
+        if old_mapping and old_here is not None:
+            if mapping is old_mapping and here is None:
+                _alert(db, changes, root, mapping, path, "renamed", now,
+                       other=old)
+                return
+            _alert(db, changes, old_root, old_mapping, old, "removed", now)
+        if mapping and here is None:
+            _alert(db, changes, root, mapping, path, "added", now)
+        return
+    if not mapping:
+        return
+    if here is None:
+        _alert(db, changes, root, mapping, path, "added", now)
+    elif fields.get("type") == "file" and _differs(fields, here):
+        _alert(db, changes, root, mapping, path, "modified", now)
+
+
+def _put_right(db, changes, now):
+    """Ask that the folders touched on Proton be listed again: at the next
+    pass (the base keeps the request), and at once by the real-time consumer
+    when it runs (a marker in its queue, as for a local change). A folder
+    where something was added goes with the deletions on when the scheduled
+    passes have them: a mirror mapping then sends it to the trash, under the
+    usual guards; a mapping without deletions never deletes anything."""
+    if not changes.relist:
+        return
+    try:
+        import local_watcher
+        queue = (appconfig.QUEUE_DIR if appconfig is not None
+                 else os.path.expanduser("~/.proton-drive-sync/queue"))
+    except Exception:
+        local_watcher = None
+    try:
+        import schedule_manager
+        deletions = bool(schedule_manager.read_service_delete())
+    except Exception:
+        deletions = False
+    for folder, (mapping, root, added) in sorted(changes.relist.items()):
+        db.ask_relist(folder, now)
+        if local_watcher is None:
+            continue
+        local = (mapping["source"] if folder == root
+                 else changes.local(mapping, root, folder))
+        if not os.path.isdir(local):
+            continue
+        try:
+            local_watcher.write_marker(
+                queue, local, bool(added and deletions
+                                   and mapping.get("allow_delete")))
+        except OSError:
+            pass
 
 
 def stream_check(mappings, config_path, apply=True, timeout=None):
@@ -634,14 +791,14 @@ def stream_check(mappings, config_path, apply=True, timeout=None):
                 "the pass goes on.").format(e=exc))
     try:
         return _stream_run(probe, db, folders, config_path, data_dir, apply,
-                           timeout, all_failed)
+                           timeout, all_failed, mappings)
     finally:
         if db is not None:
             db.close()
 
 
 def _stream_run(probe, db, folders, config_path, data_dir, apply, timeout,
-                all_failed):
+                all_failed, mappings=()):
     known_roots = {}
     request = {"roots": [], "bookmarks": {}, "known": []}
     for folder in folders:
@@ -734,17 +891,21 @@ def _stream_run(probe, db, folders, config_path, data_dir, apply, timeout,
             in_place.add(item["uid"])
             if db is not None and apply:
                 db.record_node(folder, {"uid": item["uid"], "type": "folder"}, now)
+                if isinstance(item.get("scopeId"), str) and item["scopeId"]:
+                    db.set_root_scope(folder, item["scopeId"])
         else:
             result = Result(False, _("the probe said nothing about this folder"))
         result.check_only = True
         result.elapsed = elapsed
         out[folder] = result
     if db is not None and apply:
-        _apply_scopes(db, scopes, now, in_place)
+        changes = _Changes(mappings)
+        _apply_scopes(db, scopes, now, in_place, changes)
+        _put_right(db, changes, now)
     return out
 
 
-def _apply_scopes(db, scopes, now, roots=frozenset()):
+def _apply_scopes(db, scopes, now, roots=frozenset(), changes=None):
     """The events of each volume, then its new bookmark, in that order: a run
     stopped in between reads the same events again next time."""
     for scope in scopes:
@@ -778,7 +939,7 @@ def _apply_scopes(db, scopes, now, roots=frozenset()):
             if kind == "tree_remove":
                 removed = True
                 continue
-            _apply_event(db, event, now, roots)
+            _apply_event(db, event, now, roots, changes)
         if removed:
             db.drop_stream(scope_id)
         elif isinstance(last, str) and last:
