@@ -3557,17 +3557,6 @@ msgid ""
 msgstr ""
 
 msgid ""
-"1. The Proton Drive CLI, which does the actual transfers.\n"
-"2. Signing in to your Proton account.\n"
-"3. Local only, or with a NAS.\n"
-"4–6. For a NAS: the shared folder, the data folders, and the watcher that "
-"runs on the NAS.\n"
-"7. The nightly pass and real time.\n"
-"At the end, the system is running and only waits for the folders you want to "
-"back up."
-msgstr ""
-
-msgid ""
 "You can close the assistant at any time and come back later with the “Setup "
 "assistant…” button. Everything it sets stays editable in “⚙ Configuration…”."
 msgstr ""
@@ -3607,8 +3596,10 @@ msgid ""
 msgstr ""
 
 msgid ""
-"A browser window opens for you to sign in to Proton. Your password and 2FA "
-"stay in the browser — this application never sees them."
+"The Proton Drive CLI, which does the transfers, connects to your account: a "
+"browser window opens. Your password and 2FA stay in the browser — this "
+"application never sees them. The events probe connects on its own, at the "
+"next step."
 msgstr ""
 
 msgid "Sign in…"
@@ -5109,4 +5100,151 @@ msgstr ""
 
 #, python-brace-format
 msgid "{c} change(s) on Proton, {n} folder(s) looked at."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"   ⚠  Events probe {v} installed, this version expects {e}: install it with "
+"--install-probe (or from the editor)."
+msgstr ""
+
+msgid ""
+"1. The Proton Drive CLI, which does the actual transfers.\n"
+"2. Connecting the CLI to your Proton account.\n"
+"3. The events probe, which tells what changed on Proton (recommended).\n"
+"4. Local only, or with a NAS.\n"
+"5–7. For a NAS: the shared folder, the data folders, and the watcher that "
+"runs on the NAS.\n"
+"8. The nightly pass and real time.\n"
+"At the end, the system is running and only waits for the folders you want to "
+"back up."
+msgstr ""
+
+msgid "Checking the events probe…"
+msgstr ""
+
+msgid "Download"
+msgstr ""
+
+#, python-brace-format
+msgid "Downloading the events probe {v} from {u}"
+msgstr ""
+
+msgid "Downloading the events probe…"
+msgstr ""
+
+#, python-brace-format
+msgid "Downloading the events probe… {p} %"
+msgstr ""
+
+#, python-brace-format
+msgid "Events probe {v} installed: {p}"
+msgstr ""
+
+#, python-brace-format
+msgid "Events probe {v}, connected to {u}."
+msgstr ""
+
+msgid "Install the events probe"
+msgstr ""
+
+msgid "Installed, not signed in yet. Press “Sign in…”."
+msgstr ""
+
+msgid ""
+"It is downloaded from the release of this project on GitHub (about 90 MB) "
+"and checked against the fingerprint this version expects. It signs in on its "
+"own, with the same Proton account: a browser window opens again."
+msgstr ""
+
+msgid ""
+"Next step, to connect it to your Proton account (a browser window opens):"
+msgstr ""
+
+msgid ""
+"Next, sign it in to your Proton account: “🔑 Sign in to Proton” on the line "
+"of the probe."
+msgstr ""
+
+msgid "Not installed. Press “⬇ Install the events probe”."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Signed in to another account ({u}): sign it out, then in again with the "
+"account of the CLI."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The downloaded events probe says it is version {v}, {e} was expected; "
+"nothing was replaced."
+msgstr ""
+
+msgid ""
+"The downloaded file is not the expected events probe (its SHA-256 "
+"fingerprint differs); nothing was replaced."
+msgstr ""
+
+#, python-brace-format
+msgid "The events probe could not be downloaded from {u}: {e}"
+msgstr ""
+
+#, python-brace-format
+msgid "The events probe could not be put in place: {e}"
+msgstr ""
+
+msgid "The events probe module is missing."
+msgstr ""
+
+msgid ""
+"The events probe reads what changes on Proton. Two-way folders need it; for "
+"the folders that are only sent, it checks that their Proton folder is still "
+"there and signals what was changed on Proton by something else than this "
+"application. Without it, sending works as before."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The events probe {v} is downloaded from the release of this project on "
+"GitHub (about 90 MB), checked against the fingerprint this version of the "
+"application expects, and put next to the scripts. The probe that was there, "
+"if any, is kept beside it.\n"
+"\n"
+"{u}\n"
+"\n"
+"Download it now?"
+msgstr ""
+
+msgid "Then, to check:"
+msgstr ""
+
+msgid ""
+"This folder is not on the PATH: add it, or the engine will not find the "
+"probe."
+msgstr ""
+
+msgid "Use the events probe (recommended)"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Version {v} installed, {e} expected. Press “⬇ Install the events probe”."
+msgstr ""
+
+#, python-brace-format
+msgid "{p} % downloaded"
+msgstr ""
+
+msgid "⬇ Install the events probe"
+msgstr ""
+
+#, python-brace-format
+msgid "🔑 Events probe: version {v} installed, {e} expected"
+msgstr ""
+
+msgid "Connect the Proton Drive CLI"
+msgstr ""
+
+msgid "CLI connected to Proton."
 msgstr ""

@@ -4435,25 +4435,6 @@ msgstr ""
 "für Schritt ein. Jeder Schritt wird geprüft, bevor es weitergeht."
 
 msgid ""
-"1. The Proton Drive CLI, which does the actual transfers.\n"
-"2. Signing in to your Proton account.\n"
-"3. Local only, or with a NAS.\n"
-"4–6. For a NAS: the shared folder, the data folders, and the watcher that "
-"runs on the NAS.\n"
-"7. The nightly pass and real time.\n"
-"At the end, the system is running and only waits for the folders you want to "
-"back up."
-msgstr ""
-"1. Die Proton Drive CLI, die die eigentlichen Übertragungen ausführt.\n"
-"2. Die Anmeldung bei Ihrem Proton-Konto.\n"
-"3. Nur lokal oder mit einem NAS.\n"
-"4–6. Mit einem NAS: der gemeinsame Ordner, die Datenordner und der Watcher, "
-"der auf dem NAS läuft.\n"
-"7. Der nächtliche Durchlauf und die Echtzeit.\n"
-"Am Ende läuft das System und wartet nur noch auf die Ordner, die Sie sichern "
-"möchten."
-
-msgid ""
 "You can close the assistant at any time and come back later with the “Setup "
 "assistant…” button. Everything it sets stays editable in “⚙ Configuration…”."
 msgstr ""
@@ -4503,12 +4484,15 @@ msgstr ""
 "funktioniert, auf eigenes Risiko."
 
 msgid ""
-"A browser window opens for you to sign in to Proton. Your password and 2FA "
-"stay in the browser — this application never sees them."
+"The Proton Drive CLI, which does the transfers, connects to your account: a "
+"browser window opens. Your password and 2FA stay in the browser — this "
+"application never sees them. The events probe connects on its own, at the "
+"next step."
 msgstr ""
-"Ein Browserfenster öffnet sich, damit Sie sich bei Proton anmelden. Ihr "
-"Passwort und die Zwei-Faktor-Authentifizierung bleiben im Browser — diese "
-"Anwendung sieht sie nie."
+"Die Proton Drive CLI, die die Übertragungen ausführt, verbindet sich mit "
+"Ihrem Konto: Ein Browserfenster öffnet sich. Ihr Passwort und die Zwei-"
+"Faktor-Authentifizierung bleiben im Browser — diese Anwendung sieht sie nie. "
+"Die Ereignissonde verbindet sich selbst, im nächsten Schritt."
 
 msgid "Sign in…"
 msgstr "Anmelden…"
@@ -6487,3 +6471,192 @@ msgstr "das vorherige Lesen der ganzen Proton-Seite wurde nicht abgeschlossen"
 #, python-brace-format
 msgid "{c} change(s) on Proton, {n} folder(s) looked at."
 msgstr "{c} Änderung(en) auf Proton, {n} Ordner angesehen."
+
+#, python-brace-format
+msgid ""
+"   ⚠  Events probe {v} installed, this version expects {e}: install it with "
+"--install-probe (or from the editor)."
+msgstr ""
+"   ⚠  Ereignissonde {v} installiert, diese Version erwartet {e}: "
+"installieren Sie sie mit --install-probe (oder im Editor)."
+
+msgid ""
+"1. The Proton Drive CLI, which does the actual transfers.\n"
+"2. Connecting the CLI to your Proton account.\n"
+"3. The events probe, which tells what changed on Proton (recommended).\n"
+"4. Local only, or with a NAS.\n"
+"5–7. For a NAS: the shared folder, the data folders, and the watcher that "
+"runs on the NAS.\n"
+"8. The nightly pass and real time.\n"
+"At the end, the system is running and only waits for the folders you want to "
+"back up."
+msgstr ""
+"1. Die Proton Drive CLI, die die eigentlichen Übertragungen ausführt.\n"
+"2. Die Verbindung der CLI mit Ihrem Proton-Konto.\n"
+"3. Die Ereignissonde, die meldet, was sich auf Proton geändert hat "
+"(empfohlen).\n"
+"4. Nur lokal oder mit einem NAS.\n"
+"5–7. Mit einem NAS: der gemeinsame Ordner, die Datenordner und der Watcher, "
+"der auf dem NAS läuft.\n"
+"8. Der nächtliche Durchlauf und die Echtzeit.\n"
+"Am Ende läuft das System und wartet nur noch auf die Ordner, die Sie sichern "
+"möchten."
+
+msgid "Checking the events probe…"
+msgstr "Ereignissonde wird geprüft…"
+
+msgid "Download"
+msgstr "Herunterladen"
+
+#, python-brace-format
+msgid "Downloading the events probe {v} from {u}"
+msgstr "Ereignissonde {v} wird heruntergeladen von {u}"
+
+msgid "Downloading the events probe…"
+msgstr "Ereignissonde wird heruntergeladen…"
+
+#, python-brace-format
+msgid "Downloading the events probe… {p} %"
+msgstr "Ereignissonde wird heruntergeladen… {p} %"
+
+#, python-brace-format
+msgid "Events probe {v} installed: {p}"
+msgstr "Ereignissonde {v} installiert: {p}"
+
+#, python-brace-format
+msgid "Events probe {v}, connected to {u}."
+msgstr "Ereignissonde {v}, verbunden mit {u}."
+
+msgid "Install the events probe"
+msgstr "Ereignissonde installieren"
+
+msgid "Installed, not signed in yet. Press “Sign in…”."
+msgstr "Installiert, noch nicht angemeldet. Klicken Sie auf „Anmelden…“."
+
+msgid ""
+"It is downloaded from the release of this project on GitHub (about 90 MB) "
+"and checked against the fingerprint this version expects. It signs in on its "
+"own, with the same Proton account: a browser window opens again."
+msgstr ""
+"Sie wird aus dem Release dieses Projekts auf GitHub heruntergeladen (etwa 90 "
+"MB) und anhand des Fingerabdrucks geprüft, den diese Version erwartet. Sie "
+"meldet sich selbst an, mit demselben Proton-Konto: Ein Browserfenster öffnet "
+"sich erneut."
+
+msgid ""
+"Next step, to connect it to your Proton account (a browser window opens):"
+msgstr ""
+"Nächster Schritt, um sie mit Ihrem Proton-Konto zu verbinden (ein "
+"Browserfenster öffnet sich):"
+
+msgid ""
+"Next, sign it in to your Proton account: “🔑 Sign in to Proton” on the line "
+"of the probe."
+msgstr ""
+"Melden Sie sie danach bei Ihrem Proton-Konto an: „🔑 Bei Proton anmelden“ in "
+"der Zeile der Sonde."
+
+msgid "Not installed. Press “⬇ Install the events probe”."
+msgstr "Nicht installiert. Klicken Sie auf „⬇ Ereignissonde installieren“."
+
+#, python-brace-format
+msgid ""
+"Signed in to another account ({u}): sign it out, then in again with the "
+"account of the CLI."
+msgstr ""
+"Bei einem anderen Konto angemeldet ({u}): melden Sie sie ab und dann mit dem "
+"Konto der CLI wieder an."
+
+#, python-brace-format
+msgid ""
+"The downloaded events probe says it is version {v}, {e} was expected; "
+"nothing was replaced."
+msgstr ""
+"Die heruntergeladene Ereignissonde meldet Version {v}, erwartet wurde {e}; "
+"nichts wurde ersetzt."
+
+msgid ""
+"The downloaded file is not the expected events probe (its SHA-256 "
+"fingerprint differs); nothing was replaced."
+msgstr ""
+"Die heruntergeladene Datei ist nicht die erwartete Ereignissonde (ihr "
+"SHA-256-Fingerabdruck weicht ab); nichts wurde ersetzt."
+
+#, python-brace-format
+msgid "The events probe could not be downloaded from {u}: {e}"
+msgstr "Die Ereignissonde konnte nicht von {u} heruntergeladen werden: {e}"
+
+#, python-brace-format
+msgid "The events probe could not be put in place: {e}"
+msgstr "Die Ereignissonde konnte nicht eingerichtet werden: {e}"
+
+msgid "The events probe module is missing."
+msgstr "Das Modul der Ereignissonde fehlt."
+
+msgid ""
+"The events probe reads what changes on Proton. Two-way folders need it; for "
+"the folders that are only sent, it checks that their Proton folder is still "
+"there and signals what was changed on Proton by something else than this "
+"application. Without it, sending works as before."
+msgstr ""
+"Die Ereignissonde liest, was sich auf Proton ändert. Zwei-Wege-Ordner "
+"brauchen sie; für Ordner, die nur gesendet werden, prüft sie, ob ihr Proton-"
+"Ordner noch da ist, und meldet, was auf Proton von etwas anderem als dieser "
+"Anwendung geändert wurde. Ohne sie funktioniert das Senden wie bisher."
+
+#, python-brace-format
+msgid ""
+"The events probe {v} is downloaded from the release of this project on "
+"GitHub (about 90 MB), checked against the fingerprint this version of the "
+"application expects, and put next to the scripts. The probe that was there, "
+"if any, is kept beside it.\n"
+"\n"
+"{u}\n"
+"\n"
+"Download it now?"
+msgstr ""
+"Die Ereignissonde {v} wird aus dem Release dieses Projekts auf GitHub "
+"heruntergeladen (etwa 90 MB), anhand des Fingerabdrucks geprüft, den diese "
+"Version der Anwendung erwartet, und neben die Skripte gelegt. Eine dort "
+"vorhandene Sonde wird daneben aufbewahrt.\n"
+"\n"
+"{u}\n"
+"\n"
+"Jetzt herunterladen?"
+
+msgid "Then, to check:"
+msgstr "Dann, zur Prüfung:"
+
+msgid ""
+"This folder is not on the PATH: add it, or the engine will not find the "
+"probe."
+msgstr ""
+"Dieser Ordner ist nicht im PATH: Fügen Sie ihn hinzu, sonst findet die "
+"Engine die Sonde nicht."
+
+msgid "Use the events probe (recommended)"
+msgstr "Ereignissonde verwenden (empfohlen)"
+
+#, python-brace-format
+msgid ""
+"Version {v} installed, {e} expected. Press “⬇ Install the events probe”."
+msgstr ""
+"Version {v} installiert, {e} erwartet. Klicken Sie auf „⬇ Ereignissonde "
+"installieren“."
+
+#, python-brace-format
+msgid "{p} % downloaded"
+msgstr "{p} % heruntergeladen"
+
+msgid "⬇ Install the events probe"
+msgstr "⬇ Ereignissonde installieren"
+
+#, python-brace-format
+msgid "🔑 Events probe: version {v} installed, {e} expected"
+msgstr "🔑 Ereignissonde: Version {v} installiert, {e} erwartet"
+
+msgid "Connect the Proton Drive CLI"
+msgstr "Die Proton Drive CLI verbinden"
+
+msgid "CLI connected to Proton."
+msgstr "CLI mit Proton verbunden."

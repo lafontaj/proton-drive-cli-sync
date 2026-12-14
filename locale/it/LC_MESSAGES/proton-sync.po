@@ -4408,25 +4408,6 @@ msgstr ""
 "passo dopo passo. Ogni passaggio viene verificato prima di andare avanti."
 
 msgid ""
-"1. The Proton Drive CLI, which does the actual transfers.\n"
-"2. Signing in to your Proton account.\n"
-"3. Local only, or with a NAS.\n"
-"4–6. For a NAS: the shared folder, the data folders, and the watcher that "
-"runs on the NAS.\n"
-"7. The nightly pass and real time.\n"
-"At the end, the system is running and only waits for the folders you want to "
-"back up."
-msgstr ""
-"1. La CLI di Proton Drive, che esegue i trasferimenti.\n"
-"2. L'accesso al tuo account Proton.\n"
-"3. Solo locale, o con un NAS.\n"
-"4–6. Con un NAS: la cartella condivisa, le cartelle di dati e l'osservatore "
-"che gira sul NAS.\n"
-"7. Il passaggio notturno e il tempo reale.\n"
-"Alla fine il sistema è in funzione e aspetta solo le cartelle di cui vuoi "
-"fare il backup."
-
-msgid ""
 "You can close the assistant at any time and come back later with the “Setup "
 "assistant…” button. Everything it sets stays editable in “⚙ Configuration…”."
 msgstr ""
@@ -4477,12 +4458,15 @@ msgstr ""
 "funziona, a tuo rischio."
 
 msgid ""
-"A browser window opens for you to sign in to Proton. Your password and 2FA "
-"stay in the browser — this application never sees them."
+"The Proton Drive CLI, which does the transfers, connects to your account: a "
+"browser window opens. Your password and 2FA stay in the browser — this "
+"application never sees them. The events probe connects on its own, at the "
+"next step."
 msgstr ""
-"Si apre una finestra del browser per accedere a Proton. La password e "
-"l'autenticazione a due fattori restano nel browser — questa applicazione non "
-"le vede mai."
+"La CLI di Proton Drive, che esegue i trasferimenti, si collega al tuo "
+"account: si apre una finestra del browser. La password e l'autenticazione a "
+"due fattori restano nel browser — questa applicazione non le vede mai. La "
+"sonda degli eventi si collega per conto suo, al passo successivo."
 
 msgid "Sign in…"
 msgstr "Accedi…"
@@ -6453,3 +6437,191 @@ msgstr "la lettura precedente di tutto il lato Proton non è terminata"
 #, python-brace-format
 msgid "{c} change(s) on Proton, {n} folder(s) looked at."
 msgstr "{c} modifica/e su Proton, {n} cartella/e esaminata/e."
+
+#, python-brace-format
+msgid ""
+"   ⚠  Events probe {v} installed, this version expects {e}: install it with "
+"--install-probe (or from the editor)."
+msgstr ""
+"   ⚠  Sonda degli eventi {v} installata, questa versione si aspetta {e}: "
+"installala con --install-probe (o dall'editor)."
+
+msgid ""
+"1. The Proton Drive CLI, which does the actual transfers.\n"
+"2. Connecting the CLI to your Proton account.\n"
+"3. The events probe, which tells what changed on Proton (recommended).\n"
+"4. Local only, or with a NAS.\n"
+"5–7. For a NAS: the shared folder, the data folders, and the watcher that "
+"runs on the NAS.\n"
+"8. The nightly pass and real time.\n"
+"At the end, the system is running and only waits for the folders you want to "
+"back up."
+msgstr ""
+"1. La CLI di Proton Drive, che esegue i trasferimenti.\n"
+"2. Il collegamento della CLI al tuo account Proton.\n"
+"3. La sonda degli eventi, che dice cosa è cambiato su Proton (consigliata).\n"
+"4. Solo locale, o con un NAS.\n"
+"5–7. Con un NAS: la cartella condivisa, le cartelle di dati e l'osservatore "
+"che gira sul NAS.\n"
+"8. Il passaggio notturno e il tempo reale.\n"
+"Alla fine il sistema è in funzione e aspetta solo le cartelle di cui vuoi "
+"fare il backup."
+
+msgid "Checking the events probe…"
+msgstr "Verifica della sonda degli eventi…"
+
+msgid "Download"
+msgstr "Scarica"
+
+#, python-brace-format
+msgid "Downloading the events probe {v} from {u}"
+msgstr "Download della sonda degli eventi {v} da {u}"
+
+msgid "Downloading the events probe…"
+msgstr "Download della sonda degli eventi…"
+
+#, python-brace-format
+msgid "Downloading the events probe… {p} %"
+msgstr "Download della sonda degli eventi… {p} %"
+
+#, python-brace-format
+msgid "Events probe {v} installed: {p}"
+msgstr "Sonda degli eventi {v} installata: {p}"
+
+#, python-brace-format
+msgid "Events probe {v}, connected to {u}."
+msgstr "Sonda degli eventi {v}, connessa a {u}."
+
+msgid "Install the events probe"
+msgstr "Installare la sonda degli eventi"
+
+msgid "Installed, not signed in yet. Press “Sign in…”."
+msgstr "Installata, non ancora connessa. Premi «Accedi…»."
+
+msgid ""
+"It is downloaded from the release of this project on GitHub (about 90 MB) "
+"and checked against the fingerprint this version expects. It signs in on its "
+"own, with the same Proton account: a browser window opens again."
+msgstr ""
+"Viene scaricata dalla release di questo progetto su GitHub (circa 90 MB) e "
+"verificata con l'impronta che questa versione si aspetta. Accede per conto "
+"suo, con lo stesso account Proton: si apre di nuovo una finestra del browser."
+
+msgid ""
+"Next step, to connect it to your Proton account (a browser window opens):"
+msgstr ""
+"Passo successivo, per collegarla al tuo account Proton (si apre una finestra "
+"del browser):"
+
+msgid ""
+"Next, sign it in to your Proton account: “🔑 Sign in to Proton” on the line "
+"of the probe."
+msgstr ""
+"Poi falla accedere al tuo account Proton: «🔑 Accedi a Proton» sulla riga "
+"della sonda."
+
+msgid "Not installed. Press “⬇ Install the events probe”."
+msgstr "Non installata. Premi «⬇ Installa la sonda degli eventi»."
+
+#, python-brace-format
+msgid ""
+"Signed in to another account ({u}): sign it out, then in again with the "
+"account of the CLI."
+msgstr ""
+"Connessa a un altro account ({u}): disconnettila, poi riconnettila con "
+"l'account della CLI."
+
+#, python-brace-format
+msgid ""
+"The downloaded events probe says it is version {v}, {e} was expected; "
+"nothing was replaced."
+msgstr ""
+"La sonda scaricata dice di essere la versione {v}, era attesa la {e}; non è "
+"stato sostituito nulla."
+
+msgid ""
+"The downloaded file is not the expected events probe (its SHA-256 "
+"fingerprint differs); nothing was replaced."
+msgstr ""
+"Il file scaricato non è la sonda attesa (la sua impronta SHA-256 è diversa); "
+"non è stato sostituito nulla."
+
+#, python-brace-format
+msgid "The events probe could not be downloaded from {u}: {e}"
+msgstr "Non è stato possibile scaricare la sonda degli eventi da {u}: {e}"
+
+#, python-brace-format
+msgid "The events probe could not be put in place: {e}"
+msgstr "Non è stato possibile mettere in posizione la sonda degli eventi: {e}"
+
+msgid "The events probe module is missing."
+msgstr "Manca il modulo della sonda degli eventi."
+
+msgid ""
+"The events probe reads what changes on Proton. Two-way folders need it; for "
+"the folders that are only sent, it checks that their Proton folder is still "
+"there and signals what was changed on Proton by something else than this "
+"application. Without it, sending works as before."
+msgstr ""
+"La sonda degli eventi legge ciò che cambia su Proton. Le cartelle "
+"bidirezionali ne hanno bisogno; per le cartelle solo inviate, verifica che "
+"la loro cartella Proton sia ancora lì e segnala ciò che è stato cambiato su "
+"Proton da qualcosa di diverso da questa applicazione. Senza di essa, l'invio "
+"funziona come prima."
+
+#, python-brace-format
+msgid ""
+"The events probe {v} is downloaded from the release of this project on "
+"GitHub (about 90 MB), checked against the fingerprint this version of the "
+"application expects, and put next to the scripts. The probe that was there, "
+"if any, is kept beside it.\n"
+"\n"
+"{u}\n"
+"\n"
+"Download it now?"
+msgstr ""
+"La sonda degli eventi {v} viene scaricata dalla release di questo progetto "
+"su GitHub (circa 90 MB), verificata con l'impronta che questa versione "
+"dell'applicazione si aspetta e messa accanto agli script. La sonda che "
+"c'era, se c'era, viene conservata accanto.\n"
+"\n"
+"{u}\n"
+"\n"
+"Scaricarla ora?"
+
+msgid "Then, to check:"
+msgstr "Poi, per verificare:"
+
+msgid ""
+"This folder is not on the PATH: add it, or the engine will not find the "
+"probe."
+msgstr ""
+"Questa cartella non è nel PATH: aggiungila, altrimenti il motore non troverà "
+"la sonda."
+
+msgid "Use the events probe (recommended)"
+msgstr "Usare la sonda degli eventi (consigliato)"
+
+#, python-brace-format
+msgid ""
+"Version {v} installed, {e} expected. Press “⬇ Install the events probe”."
+msgstr ""
+"Versione {v} installata, attesa la {e}. Premi «⬇ Installa la sonda degli "
+"eventi»."
+
+#, python-brace-format
+msgid "{p} % downloaded"
+msgstr "{p} % scaricato"
+
+msgid "⬇ Install the events probe"
+msgstr "⬇ Installa la sonda degli eventi"
+
+#, python-brace-format
+msgid "🔑 Events probe: version {v} installed, {e} expected"
+msgstr "🔑 Sonda degli eventi: versione {v} installata, attesa la {e}"
+
+msgid "Connect the Proton Drive CLI"
+msgstr "Collegare la CLI di Proton Drive"
+
+msgid "CLI connected to Proton."
+msgstr "CLI connessa a Proton."
