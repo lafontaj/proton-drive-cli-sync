@@ -4,6 +4,7 @@ experimental/events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
 
     fake_probe.py events stream -j --input <file.json>
     fake_probe.py auth status -j
+    fake_probe.py --version
 
 Like the real probe, it has no other command any more (the per-folder map of
 `events changes` is gone: the engine follows the event stream itself).
@@ -40,6 +41,8 @@ Test controls, all in the environment:
   FAKE_PROBE_FAULT    "<fault>[:<run number>]" with fault one of fail,
                       nosession, hang; without a number, every run
   FAKE_PROBE_NO_STREAM  set: behave like a probe older than `events stream`
+  FAKE_PROBE_VERSION  the version `--version` gives (default: 0.7.0-alpha,
+                      the one the application expects)
   FAKE_PROBE_STREAM_REFRESH  set: every stream read answers a tree_refresh
   FAKE_PROBE_SCRIPT   JSON file {"<run number>": [{"op": "write", "path":
                       "/my-files/x", "text": "..."}, {"op": "trash", "path":
@@ -47,7 +50,7 @@ Test controls, all in the environment:
                       the fake Drive just before that run
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 import base64
 import hashlib
@@ -340,6 +343,11 @@ def _place(state, folder, known_uid):
 
 
 def main(argv):
+    if argv[:1] == ["--version"]:
+        print("Proton Drive CLI external-drive-proton_drive_cli_sync@"
+              + os.environ.get("FAKE_PROBE_VERSION", "0.7.0-alpha"))
+        print("Proton Drive SDK js@cli-v0.9.0")
+        return 0
     if argv[:2] == ["auth", "status"]:
         return _auth_status(argv)
     if argv[:2] == ["events", "stream"]:

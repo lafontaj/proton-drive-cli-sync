@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.33.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.34.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -4398,6 +4398,15 @@ def main():
              "passages voués à l'échec code 1 quand un lancement manuel/planifié "
              "tient le verrou.",
     )
+    parser.add_argument(
+        "--install-probe", action="store_true",
+        help="Télécharge la sonde d'événements (proton-sync-events) attendue "
+             "par cette version, depuis la release du projet sur GitHub, en "
+             "vérifie l'empreinte SHA-256 et la version, puis la place à côté "
+             "des scripts (ou dans ~/.local/bin si ce dossier n'est pas "
+             "accessible en écriture). Ne synchronise rien. Ensuite : "
+             "proton-sync-events auth login.",
+    )
     args = parser.parse_args()
     # True : garde-fou coupé partout ; sinon les dossiers distants autorisés.
     allow_mass = (True if args.allow_mass_delete
@@ -4436,6 +4445,32 @@ def main():
             fcntl.flock(probe_fp, fcntl.LOCK_UN)   # libre : on relâche tout de suite
             probe_fp.close()
             sys.exit(0)
+
+    # Installation de la sonde (--install-probe) : le même geste que le bouton
+    # de l'éditeur et l'étape de l'assistant, pour qui n'ouvre jamais
+    # l'interface. Le seul téléchargement du moteur, et seulement sur demande.
+    if args.install_probe:
+        import twoway_events
+        shown = {"pct": -1}
+
+        def progress(done, total):
+            if total:
+                pct = int(done * 100 / total)
+                if pct >= shown["pct"] + 10 or pct == 100:
+                    shown["pct"] = pct
+                    print("   " + _("{p} % downloaded").format(p=pct), flush=True)
+        print(_("Downloading the events probe {v} from {u}").format(
+            v=twoway_events.PROBE_VERSION, u=twoway_events.probe_download_url()),
+            flush=True)
+        ok, message, path = twoway_events.install_probe(progress=progress)
+        print(("✓ " if ok else "❌ ") + message)
+        if ok:
+            print(_("Next step, to connect it to your Proton account (a browser "
+                    "window opens):"))
+            print("   " + path + " auth login")
+            print(_("Then, to check:"))
+            print("   " + path + " auth status")
+        sys.exit(0 if ok else 1)
 
     # Normalisation des extensions : réglage PERSISTANT (config.py / GUI), avec
     # --no-rename-ext comme surcharge ponctuelle qui force TOUJOURS l'arrêt pour
@@ -4694,6 +4729,18 @@ def main():
     elif _ver_status == "unknown":
         print(_("   ⚠  Could not determine the Proton CLI version (tested: {t})."
                 ).format(t=CLI_TESTED_VERSION))
+    # La sonde d'événements, même règle : une ligne si une autre version que
+    # celle attendue est installée, et le passage continue. Absente ou
+    # illisible : rien ici (la ligne de la sonde le dit, quand elle sert).
+    try:
+        import twoway_events as _twe
+        _pstate, _pver = _twe.probe_install_state()
+        if _pstate == _twe.PROBE_OTHER:
+            print(_("   ⚠  Events probe {v} installed, this version expects {e}: "
+                    "install it with --install-probe (or from the editor)."
+                    ).format(v=_pver, e=_twe.PROBE_VERSION))
+    except Exception:
+        pass
     # Mappings demandant les révisions alors que le CLI ne sait pas les créer.
     # UNE SEULE ligne pour tout le passage : la cause est unique (la version du
     # CLI), pas le mapping — la répéter à chaque dossier noierait le journal.

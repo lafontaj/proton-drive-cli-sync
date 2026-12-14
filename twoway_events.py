@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 import hashlib
 import json
@@ -869,6 +869,188 @@ def abandon_pass():
 
 def end_pass():
     _PASS.clear()
+
+
+
+# ── Installing the probe ─────────────────────────────────────────────────────
+# The probe is built by GitHub Actions from the sources of this repository and
+# attached to a release of its own (tag probe-v<version>). The application
+# expects one version and one binary: both are written here, and the workflow
+# refuses to publish a build whose SHA-256 is not this one, so a release that
+# was tampered with never passes. Nothing is downloaded but on a gesture of
+# the user (the editor's button, the setup assistant, or --install-probe):
+# the engine itself never downloads anything.
+
+PROBE_VERSION = "0.7.0-alpha"
+PROBE_SHA256 = ("ea18877d0496417ed8f0e00825ed8e34"
+                "43106162eaa9fa5841ab73b86b044082")
+PROBE_ASSET = "proton-sync-events-linux-x64"
+PROBE_RELEASES = ("https://github.com/lafontaj/proton-drive-cli-sync/"
+                  "releases/download")
+PROBE_VERSION_FILE = "probe-version.json"
+_VERSION_LINE = re.compile(r"proton_drive_cli_sync@([0-9][\w.\-]*)")
+
+PROBE_OK = "ok"             # the expected version is installed
+PROBE_MISSING = "missing"   # no probe at all
+PROBE_OTHER = "other"       # another version is installed
+PROBE_UNKNOWN = "unknown"   # its version could not be read
+
+
+def probe_download_url():
+    return "%s/probe-v%s/%s" % (PROBE_RELEASES, PROBE_VERSION, PROBE_ASSET)
+
+
+def probe_install_dir():
+    """Where the probe is installed: next to the scripts, the first place the
+    engine looks, like the CLI; when that folder cannot be written to (an
+    application installed by a package, read-only), ~/.local/bin, the
+    folder of one user's programs, which the engine finds through the PATH."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if os.access(here, os.W_OK):
+        return here
+    return os.path.expanduser("~/.local/bin")
+
+
+def _data_dir():
+    if appconfig is not None:
+        return appconfig.DATA_DIR
+    return os.path.expanduser("~/.proton-drive-sync")
+
+
+def _read_version(path, timeout=30):
+    """The version a probe binary gives (`--version`), or None."""
+    try:
+        done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = _VERSION_LINE.search((done.stdout or "") + " " + (done.stderr or ""))
+    return found.group(1) if found else None
+
+
+def installed_probe_version(path=None):
+    """The version of the installed probe, or None. Kept on disk with what it
+    describes (path, date, size), so that a new process does not run the
+    binary again for nothing; a failure is never kept."""
+    path = path or probe_path()
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = {"path": os.path.abspath(path), "mtime": st.st_mtime_ns,
+           "size": st.st_size}
+    memo = os.path.join(_data_dir(), PROBE_VERSION_FILE)
+    try:
+        with open(memo, "r", encoding="utf-8") as handle:
+            saved = json.load(handle)
+        if isinstance(saved, dict) and saved.get("key") == key \
+                and isinstance(saved.get("version"), str):
+            return saved["version"]
+    except (OSError, ValueError):
+        pass
+    version = _read_version(path)
+    if version:
+        try:
+            os.makedirs(os.path.dirname(memo), exist_ok=True)
+            tmp = memo + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({"key": key, "version": version}, handle)
+            os.replace(tmp, memo)
+        except OSError:
+            pass
+    return version
+
+
+def probe_install_state():
+    """(state, installed version): PROBE_OK, PROBE_MISSING, PROBE_OTHER or
+    PROBE_UNKNOWN."""
+    path = probe_path()
+    if not path:
+        return PROBE_MISSING, None
+    version = installed_probe_version(path)
+    if version is None:
+        return PROBE_UNKNOWN, None
+    return (PROBE_OK if version == PROBE_VERSION else PROBE_OTHER), version
+
+
+def install_probe(progress=None, url=None, target_dir=None, opener=None):
+    """Download the probe this version of the application expects, check its
+    SHA-256 and its version, and put it next to the scripts; the one that was
+    there stays beside it (``proton-sync-events.previous``). Returns
+    (ok, message, path). ``progress(done, total)`` is called while it
+    downloads (total None when unknown). Nothing is replaced unless every
+    check passed."""
+    import urllib.request
+    url = url or probe_download_url()
+    target_dir = target_dir or probe_install_dir()
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+    except OSError as exc:
+        return False, _("The events probe could not be put in place: "
+                        "{e}").format(e=exc), None
+    target = os.path.join(target_dir, PROBE_NAME)
+    part = os.path.join(target_dir, "." + PROBE_NAME + ".download")
+    opener = opener or (lambda u: urllib.request.urlopen(u, timeout=60))
+    digest = hashlib.sha256()
+    try:
+        with opener(url) as answer, open(part, "wb") as out:
+            try:
+                total = int(answer.headers.get("Content-Length") or 0) or None
+            except (AttributeError, ValueError, TypeError):
+                total = None
+            done = 0
+            while True:
+                chunk = answer.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                digest.update(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+    except Exception as exc:
+        _remove(part)
+        return False, _("The events probe could not be downloaded from {u}: "
+                        "{e}").format(u=url, e=exc), None
+    if digest.hexdigest() != PROBE_SHA256:
+        _remove(part)
+        return False, _("The downloaded file is not the expected events probe "
+                        "(its SHA-256 fingerprint differs); nothing was "
+                        "replaced."), None
+    os.chmod(part, 0o755)
+    version = _read_version(part)
+    if version != PROBE_VERSION:
+        _remove(part)
+        return False, _("The downloaded events probe says it is version {v}, "
+                        "{e} was expected; nothing was replaced.").format(
+                            v=version or "?", e=PROBE_VERSION), None
+    try:
+        if os.path.exists(target):
+            # Renamed, not overwritten: a binary in use cannot be written to
+            # ("Text file busy"), and the old one stays for a way back.
+            os.replace(target, target + ".previous")
+        os.replace(part, target)
+    except OSError as exc:
+        _remove(part)
+        return False, _("The events probe could not be put in place: "
+                        "{e}").format(e=exc), None
+    message = _("Events probe {v} installed: {p}").format(
+        v=PROBE_VERSION, p=target)
+    if probe_path() != target:
+        # ~/.local/bin, not on the PATH of this session: the engine would not
+        # find it.
+        message += " " + _("This folder is not on the PATH: add it, or the "
+                           "engine will not find the probe.")
+    return True, message, target
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 # ── The probe's session ──────────────────────────────────────────────────────

@@ -1,0 +1,121 @@
+name: Events probe release
+
+# Builds the events probe (experimental/events-probe) exactly as its README
+# says, and publishes it on the release of the tag, with its SHA-256 and the
+# licence of the Proton code it is built from. Started by pushing a tag
+# probe-v<version>; the version must be the one the application expects
+# (PROBE_VERSION in twoway_events.py), and the binary must have the SHA-256 it
+# expects (PROBE_SHA256): otherwise nothing is published. The build is
+# reproducible (same sources, same Bun, same dependencies: the same bytes), so
+# that fingerprint, written in the code before the tag, is what proves the
+# release was not altered.
+
+on:
+  push:
+    tags: ["probe-v*"]
+
+permissions:
+  contents: write
+
+env:
+  SDK_TAG: cli/v0.9.0
+  SDK_COMMIT: df581d96a1eae92afdf088e684f5244fab6da75d
+  BUN_VERSION: 1.4.2
+  ASSET: proton-sync-events-linux-x64
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version and the fingerprint the application expects
+        id: expect
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import re
+          text = open("twoway_events.py", encoding="utf-8").read()
+          version = re.search(r'^PROBE_VERSION = "([^"]+)"', text, re.M).group(1)
+          parts = re.search(r'^PROBE_SHA256 = \(([^)]*)\)', text, re.M).group(1)
+          print("version=" + version)
+          print("sha256=" + "".join(parts.split('"')[1::2]))
+          PY
+
+      - name: The tag names that version
+        run: |
+          test "$GITHUB_REF_NAME" = "probe-v${{ steps.expect.outputs.version }}" || {
+            echo "::error::tag $GITHUB_REF_NAME, but the application expects probe-v${{ steps.expect.outputs.version }}"
+            exit 1
+          }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Bun ${{ env.BUN_VERSION }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bun" "bun@$BUN_VERSION"
+          echo "$RUNNER_TEMP/bun/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: The SDK at the CLI version
+        run: |
+          git clone --branch "$SDK_TAG" --depth 1 https://github.com/ProtonDriveApps/sdk.git "$RUNNER_TEMP/sdk"
+          test "$(git -C "$RUNNER_TEMP/sdk" rev-parse HEAD)" = "$SDK_COMMIT" || {
+            echo "::error::the tag $SDK_TAG no longer points at $SDK_COMMIT"
+            exit 1
+          }
+
+      - name: The probe in the CLI sources
+        run: |
+          cli="$RUNNER_TEMP/sdk/cli"
+          cp experimental/events-probe/src/proton-sync-events.ts "$cli/src/"
+          mkdir -p "$cli/src/probe"
+          cp experimental/events-probe/src/probe/*.ts "$cli/src/probe/"
+          cp experimental/events-probe/src/credentials/constants.ts "$cli/src/credentials/constants.ts"
+          sed -i 's#https://pkg.protontech.ch/npm/npm-public/#https://registry.npmjs.org/#g' "$cli/bun.lock"
+
+      - name: Dependencies
+        working-directory: ${{ runner.temp }}/sdk
+        run: |
+          (cd cli && bun install)
+          (cd incubating/account/js && bun install)
+          (cd client/js && bun install)
+
+      - name: Tests of the probe
+        working-directory: ${{ runner.temp }}/sdk/cli
+        run: bun test ./src/probe/
+
+      - name: Build
+        working-directory: ${{ runner.temp }}/sdk/cli
+        run: |
+          bun build --compile --bytecode --target=bun-linux-x64-baseline --format=esm --minify --sourcemap=none \
+            --define "APP_VERSION=\"external-drive-proton_drive_cli_sync@${{ steps.expect.outputs.version }}\"" \
+            --define 'SDK_VERSION="js@cli-v0.9.0"' --define 'SENTRY_DSN=undefined' \
+            src/proton-sync-events.ts --outfile=release-probe/proton-sync-events
+
+      - name: The fingerprint the application expects
+        working-directory: ${{ runner.temp }}/sdk/cli
+        run: |
+          got="$(sha256sum release-probe/proton-sync-events | cut -d' ' -f1)"
+          echo "built:    $got"
+          echo "expected: ${{ steps.expect.outputs.sha256 }}"
+          test "$got" = "${{ steps.expect.outputs.sha256 }}" || {
+            echo "::error::the binary built here is not the one the application expects; nothing is published"
+            exit 1
+          }
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp "$RUNNER_TEMP/sdk/cli/release-probe/proton-sync-events" "dist/$ASSET"
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+          cp experimental/events-probe/LICENSE.md dist/LICENSE-proton-sync-events.md
+          version="${{ steps.expect.outputs.version }}"
+          pre=""
+          case "$version" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* $pre \
+            --title "Events probe $version" \
+            --notes "The events probe (proton-sync-events) $version, built by this workflow from the sources of this repository and of the Proton Drive SDK ($SDK_TAG). Install it with the editor's button, the setup assistant, or \`python3 proton_sync.py --install-probe\`; see experimental/events-probe/README.md. This is a third-party program, not officially supported by Proton."
