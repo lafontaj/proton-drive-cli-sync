@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.40.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.41.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -2868,11 +2868,28 @@ class MappingEditor(tk.Tk):
                         continue
                     root = mapping_remote_root(m)
                     if root and root not in out:
-                        folders, since = db.unverified_folders(root)
+                        folders, since = db.unverified_folders(
+                            root, self._excluded_test(m))
                         out[root] = None if since is None else len(folders)
         except Exception:
             return {}
         return out
+
+    def _excluded_test(self, mapping):
+        """Le test d'exclusion d'un nom pour ce mapping (globales + propres),
+        celui du moteur : un dossier exclu n'est jamais relu par un passage,
+        il ne compte donc pas parmi les dossiers à vérifier. None si les
+        exclusions ne peuvent être calculées."""
+        if _PS_EXCL is None or _ENGINE is None:
+            return None
+        try:
+            g = _PS_EXCL(self.global_exclusions.get("names"),
+                         self.global_exclusions.get("patterns"))
+            ex = mapping.get("exclusions") or {}
+            eff = g.merged_with(_PS_EXCL(ex.get("names"), ex.get("patterns")))
+            return lambda name: _ENGINE._name_excluded(eff, name)
+        except Exception:
+            return None
 
     @staticmethod
     def _watch_symbol(mapping, states):
@@ -2911,7 +2928,8 @@ class MappingEditor(tk.Tk):
             dlg_info(self, _("Select one one-way folder mapping first."),
                      title=_("Changes on Proton"))
             return
-        ProtonChangesDialog(self, mapping, self._sync_db_path())
+        ProtonChangesDialog(self, mapping, self._sync_db_path(),
+                            self._excluded_test(mapping))
 
     def on_verify_mapping(self, source):
         """Relit tout le dossier Proton d'un mapping (passage réel, comme
@@ -7368,12 +7386,13 @@ class ProtonChangesDialog(tk.Toplevel):
         "renamed": lambda: _("Renamed on Proton"),
     }
 
-    def __init__(self, parent, mapping, db_path):
+    def __init__(self, parent, mapping, db_path, excluded=None):
         super().__init__(parent)
         self.withdraw()
         self.parent = parent
         self.mapping = mapping
         self.db_path = db_path
+        self.excluded = excluded
         self.root_path = mapping_remote_root(mapping)
         self.title(_("Changes on Proton"))
         self.transient(parent)
@@ -7388,7 +7407,8 @@ class ProtonChangesDialog(tk.Toplevel):
             return [], [], None
         try:
             with _SDB.SyncDB(self.db_path) as db:
-                folders, since = db.unverified_folders(self.root_path)
+                folders, since = db.unverified_folders(self.root_path,
+                                                       self.excluded)
                 return db.alerts(self.root_path), folders, since
         except Exception:
             return [], [], None

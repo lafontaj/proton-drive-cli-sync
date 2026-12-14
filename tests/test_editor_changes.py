@@ -159,6 +159,7 @@ def test_the_tracking_states_come_from_the_database(ed, tmp_path, monkeypatch):
         db.set_root_scope(other, "vol")
         db.record_listing(other, [], seen_at=6.0)         # after it
     host = _editor_host(ed, cfg)
+    host._excluded_test = lambda mapping: None
     host.mappings = [_m(), _m(source="/h/Other"), _m(source="/h/Two",
                                                     direction="twoway")]
     states = ed.MappingEditor._watch_states(host)
@@ -166,3 +167,23 @@ def test_the_tracking_states_come_from_the_database(ed, tmp_path, monkeypatch):
     host.mappings = [_m(source="/h/None")]                # not followed
     assert ed.MappingEditor._watch_states(host) == {
         "/my-files/Backups/None": None}
+
+
+def test_an_excluded_folder_is_never_waited_for(ed, tmp_path, monkeypatch):
+    """A folder whose name is excluded is never read by a pass: it does not
+    count among the folders to verify (it would stay ⏳ for ever)."""
+    monkeypatch.setattr("config.DATA_DIR", str(tmp_path / "data"), raising=False)
+    cfg = tmp_path / "mappings-x.json"
+    up = "/my-files/Backups/Up"
+    with syncdb.SyncDB(syncdb.database_path(str(cfg))) as db:
+        db.save_stream("vol", "e1", since=5.0)
+        db.set_root_scope(up, "vol")
+        db.record_listing(up, [{"name": "node_modules", "uid": "n1",
+                                "type": "folder"}], seen_at=6.0)
+    host = _editor_host(ed, cfg)
+    host.global_exclusions = {"names": ["node_modules"], "patterns": []}
+    host._excluded_test = lambda m: ed.MappingEditor._excluded_test(host, m)
+    host.mappings = [_m()]
+    assert ed.MappingEditor._watch_states(host) == {up: 0}
+    host.global_exclusions = {"names": [], "patterns": []}
+    assert ed.MappingEditor._watch_states(host) == {up: 1}
