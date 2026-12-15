@@ -721,12 +721,6 @@ msgstr ""
 msgid "Watch capacity OK (~{t} folders / limit {l})."
 msgstr "Capacité watches OK (~{t} dossiers / limite {l})."
 
-msgid "Proton Drive sync (NAS -> Proton, one-way)"
-msgstr "Synchro Proton Drive (NAS -> Proton, sens unique)"
-
-msgid "Triggers the Proton Drive sync once a day"
-msgstr "Déclenche la synchro Proton Drive une fois par jour"
-
 msgid "✅ success"
 msgstr "✅ succès"
 
@@ -3997,10 +3991,6 @@ msgstr "Amorçage terminé avec des échecs (code 5)"
 msgid "Finished with failures (code 5)."
 msgstr "Terminé avec des échecs (code 5)."
 
-msgid "Scheduled service updated so a failed pass is not restarted."
-msgstr ""
-"Service planifié mis à jour pour qu'un passage en échec ne soit pas relancé."
-
 #, python-brace-format
 msgid "Scheduled service update failed: {e}"
 msgstr "Échec de la mise à jour du service planifié : {e}"
@@ -6575,13 +6565,6 @@ msgstr ""
 msgid "Then, to check:"
 msgstr "Puis, pour vérifier :"
 
-msgid ""
-"This folder is not on the PATH: add it, or the engine will not find the "
-"probe."
-msgstr ""
-"Ce dossier n'est pas dans le PATH : ajoutez-le, sinon le moteur ne trouvera "
-"pas la sonde."
-
 msgid "Use the events probe (recommended)"
 msgstr "Utiliser la sonde des événements (recommandé)"
 
@@ -6700,3 +6683,19 @@ msgid ""
 msgstr ""
 "Leur contenu n'a pas été vérifié : ce qu'ils contiennent sur Proton et qui "
 "manque ici part aussi à la corbeille."
+
+msgid "Proton Drive sync — scheduled full pass"
+msgstr "Synchro Proton Drive — passage complet planifié"
+
+msgid "Scheduled service rewritten for this version of the application."
+msgstr "Service planifié réécrit pour cette version de l'application."
+
+msgid ""
+"This folder is not on the PATH: the application finds the probe there, but "
+"to run it yourself in a terminal, type its full path."
+msgstr ""
+"Ce dossier n'est pas dans le PATH : l'application y trouve la sonde, mais "
+"pour la lancer vous-même dans un terminal, tapez son chemin complet."
+
+msgid "Triggers the scheduled Proton Drive sync"
+msgstr "Déclenche la synchro Proton Drive planifiée"

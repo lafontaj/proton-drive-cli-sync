@@ -739,12 +739,6 @@ msgstr ""
 msgid "Watch capacity OK (~{t} folders / limit {l})."
 msgstr "Überwachungskapazität OK (~{t} Ordner / Grenze {l})."
 
-msgid "Proton Drive sync (NAS -> Proton, one-way)"
-msgstr "Proton Drive Synchronisierung (NAS -> Proton, einseitig)"
-
-msgid "Triggers the Proton Drive sync once a day"
-msgstr "Löst die Proton Drive Synchronisierung einmal täglich aus"
-
 msgid "✅ success"
 msgstr "✅ Erfolg"
 
@@ -4032,11 +4026,6 @@ msgstr "Vorbereitung mit Fehlern beendet (Code 5)"
 msgid "Finished with failures (code 5)."
 msgstr "Mit Fehlern beendet (Code 5)."
 
-msgid "Scheduled service updated so a failed pass is not restarted."
-msgstr ""
-"Geplanter Dienst aktualisiert, damit ein fehlgeschlagener Durchlauf nicht "
-"neu gestartet wird."
-
 #, python-brace-format
 msgid "Scheduled service update failed: {e}"
 msgstr "Aktualisierung des geplanten Dienstes fehlgeschlagen: {e}"
@@ -6632,13 +6621,6 @@ msgstr ""
 msgid "Then, to check:"
 msgstr "Dann, zur Prüfung:"
 
-msgid ""
-"This folder is not on the PATH: add it, or the engine will not find the "
-"probe."
-msgstr ""
-"Dieser Ordner ist nicht im PATH: Fügen Sie ihn hinzu, sonst findet die "
-"Engine die Sonde nicht."
-
 msgid "Use the events probe (recommended)"
 msgstr "Ereignissonde verwenden (empfohlen)"
 
@@ -6761,3 +6743,20 @@ msgstr ""
 #, python-brace-format
 msgid "… and {n} more"
 msgstr "… und {n} weitere"
+
+msgid "Proton Drive sync — scheduled full pass"
+msgstr "Proton Drive Synchronisierung — geplanter vollständiger Durchlauf"
+
+msgid "Scheduled service rewritten for this version of the application."
+msgstr "Geplanter Dienst für diese Version der Anwendung neu geschrieben."
+
+msgid ""
+"This folder is not on the PATH: the application finds the probe there, but "
+"to run it yourself in a terminal, type its full path."
+msgstr ""
+"Dieser Ordner ist nicht im PATH: Die Anwendung findet die Sonde dort, aber "
+"um sie selbst in einem Terminal zu starten, geben Sie ihren vollständigen "
+"Pfad ein."
+
+msgid "Triggers the scheduled Proton Drive sync"
+msgstr "Löst die geplante Proton Drive Synchronisierung aus"

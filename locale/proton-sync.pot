@@ -650,12 +650,6 @@ msgstr ""
 msgid "Watch capacity OK (~{t} folders / limit {l})."
 msgstr ""
 
-msgid "Proton Drive sync (NAS -> Proton, one-way)"
-msgstr ""
-
-msgid "Triggers the Proton Drive sync once a day"
-msgstr ""
-
 msgid "✅ success"
 msgstr ""
 
@@ -3254,9 +3248,6 @@ msgstr ""
 msgid "Finished with failures (code 5)."
 msgstr ""
 
-msgid "Scheduled service updated so a failed pass is not restarted."
-msgstr ""
-
 #, python-brace-format
 msgid "Scheduled service update failed: {e}"
 msgstr ""
@@ -5219,11 +5210,6 @@ msgstr ""
 msgid "Then, to check:"
 msgstr ""
 
-msgid ""
-"This folder is not on the PATH: add it, or the engine will not find the "
-"probe."
-msgstr ""
-
 msgid "Use the events probe (recommended)"
 msgstr ""
 
@@ -5326,4 +5312,18 @@ msgstr ""
 
 #, python-brace-format
 msgid "… and {n} more"
+msgstr ""
+
+msgid "Proton Drive sync — scheduled full pass"
+msgstr ""
+
+msgid "Scheduled service rewritten for this version of the application."
+msgstr ""
+
+msgid ""
+"This folder is not on the PATH: the application finds the probe there, but "
+"to run it yourself in a terminal, type its full path."
+msgstr ""
+
+msgid "Triggers the scheduled Proton Drive sync"
 msgstr ""

@@ -727,12 +727,6 @@ msgstr ""
 msgid "Watch capacity OK (~{t} folders / limit {l})."
 msgstr "Capacidad de vigilancia OK (~{t} carpetas / límite {l})."
 
-msgid "Proton Drive sync (NAS -> Proton, one-way)"
-msgstr "Sincronización de Proton Drive (NAS -> Proton, unidireccional)"
-
-msgid "Triggers the Proton Drive sync once a day"
-msgstr "Activa la sincronización de Proton Drive una vez al día"
-
 msgid "✅ success"
 msgstr "✅ éxito"
 
@@ -3989,10 +3983,6 @@ msgstr "Preparación terminada con fallos (código 5)"
 msgid "Finished with failures (code 5)."
 msgstr "Terminado con fallos (código 5)."
 
-msgid "Scheduled service updated so a failed pass is not restarted."
-msgstr ""
-"Servicio programado actualizado para que un pase fallido no se reinicie."
-
 #, python-brace-format
 msgid "Scheduled service update failed: {e}"
 msgstr "Falló la actualización del servicio programado: {e}"
@@ -6561,12 +6551,6 @@ msgstr ""
 msgid "Then, to check:"
 msgstr "Luego, para comprobar:"
 
-msgid ""
-"This folder is not on the PATH: add it, or the engine will not find the "
-"probe."
-msgstr ""
-"Esta carpeta no está en el PATH: añádala, o el motor no encontrará la sonda."
-
 msgid "Use the events probe (recommended)"
 msgstr "Usar la sonda de eventos (recomendado)"
 
@@ -6689,3 +6673,19 @@ msgstr ""
 #, python-brace-format
 msgid "… and {n} more"
 msgstr "… y {n} más"
+
+msgid "Proton Drive sync — scheduled full pass"
+msgstr "Sincronización de Proton Drive — pase completo programado"
+
+msgid "Scheduled service rewritten for this version of the application."
+msgstr "Servicio programado reescrito para esta versión de la aplicación."
+
+msgid ""
+"This folder is not on the PATH: the application finds the probe there, but "
+"to run it yourself in a terminal, type its full path."
+msgstr ""
+"Esta carpeta no está en el PATH: la aplicación encuentra la sonda ahí, pero "
+"para ejecutarla usted mismo en una terminal, escriba su ruta completa."
+
+msgid "Triggers the scheduled Proton Drive sync"
+msgstr "Activa la sincronización programada de Proton Drive"

@@ -728,12 +728,6 @@ msgstr ""
 msgid "Watch capacity OK (~{t} folders / limit {l})."
 msgstr "Capacità di sorveglianza OK (~{t} cartelle / limite {l})."
 
-msgid "Proton Drive sync (NAS -> Proton, one-way)"
-msgstr "Sincronizzazione Proton Drive (NAS -> Proton, unidirezionale)"
-
-msgid "Triggers the Proton Drive sync once a day"
-msgstr "Attiva la sincronizzazione Proton Drive una volta al giorno"
-
 msgid "✅ success"
 msgstr "✅ successo"
 
@@ -4009,11 +4003,6 @@ msgstr "Preparazione terminata con errori (codice 5)"
 msgid "Finished with failures (code 5)."
 msgstr "Terminato con errori (codice 5)."
 
-msgid "Scheduled service updated so a failed pass is not restarted."
-msgstr ""
-"Servizio pianificato aggiornato così un passaggio non riuscito non viene "
-"riavviato."
-
 #, python-brace-format
 msgid "Scheduled service update failed: {e}"
 msgstr "Aggiornamento del servizio pianificato non riuscito: {e}"
@@ -6597,13 +6586,6 @@ msgstr ""
 msgid "Then, to check:"
 msgstr "Poi, per verificare:"
 
-msgid ""
-"This folder is not on the PATH: add it, or the engine will not find the "
-"probe."
-msgstr ""
-"Questa cartella non è nel PATH: aggiungila, altrimenti il motore non troverà "
-"la sonda."
-
 msgid "Use the events probe (recommended)"
 msgstr "Usare la sonda degli eventi (consigliato)"
 
@@ -6726,3 +6708,19 @@ msgstr ""
 #, python-brace-format
 msgid "… and {n} more"
 msgstr "… e altri {n}"
+
+msgid "Proton Drive sync — scheduled full pass"
+msgstr "Sincronizzazione Proton Drive — passaggio completo pianificato"
+
+msgid "Scheduled service rewritten for this version of the application."
+msgstr "Servizio pianificato riscritto per questa versione dell'applicazione."
+
+msgid ""
+"This folder is not on the PATH: the application finds the probe there, but "
+"to run it yourself in a terminal, type its full path."
+msgstr ""
+"Questa cartella non è nel PATH: l'applicazione vi trova la sonda, ma per "
+"avviarla tu stesso in un terminale, digita il suo percorso completo."
+
+msgid "Triggers the scheduled Proton Drive sync"
+msgstr "Attiva la sincronizzazione pianificata di Proton Drive"

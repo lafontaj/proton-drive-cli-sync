@@ -727,12 +727,6 @@ msgstr ""
 msgid "Watch capacity OK (~{t} folders / limit {l})."
 msgstr "Capacidade de vigilância OK (~{t} pastas / limite {l})."
 
-msgid "Proton Drive sync (NAS -> Proton, one-way)"
-msgstr "Sincronização do Proton Drive (NAS -> Proton, unidirecional)"
-
-msgid "Triggers the Proton Drive sync once a day"
-msgstr "Aciona a sincronização do Proton Drive uma vez por dia"
-
 msgid "✅ success"
 msgstr "✅ êxito"
 
@@ -3979,11 +3973,6 @@ msgstr "Preparação terminada com falhas (código 5)"
 msgid "Finished with failures (code 5)."
 msgstr "Terminado com falhas (código 5)."
 
-msgid "Scheduled service updated so a failed pass is not restarted."
-msgstr ""
-"Serviço agendado atualizado para que uma passagem falhada não seja "
-"reiniciada."
-
 #, python-brace-format
 msgid "Scheduled service update failed: {e}"
 msgstr "Falha ao atualizar o serviço agendado: {e}"
@@ -6537,12 +6526,6 @@ msgstr ""
 msgid "Then, to check:"
 msgstr "Depois, para verificar:"
 
-msgid ""
-"This folder is not on the PATH: add it, or the engine will not find the "
-"probe."
-msgstr ""
-"Esta pasta não está no PATH: adicione-a, ou o motor não encontrará a sonda."
-
 msgid "Use the events probe (recommended)"
 msgstr "Usar a sonda de eventos (recomendado)"
 
@@ -6664,3 +6647,19 @@ msgstr ""
 #, python-brace-format
 msgid "… and {n} more"
 msgstr "… e mais {n}"
+
+msgid "Proton Drive sync — scheduled full pass"
+msgstr "Sincronização do Proton Drive — passagem completa agendada"
+
+msgid "Scheduled service rewritten for this version of the application."
+msgstr "Serviço agendado reescrito para esta versão da aplicação."
+
+msgid ""
+"This folder is not on the PATH: the application finds the probe there, but "
+"to run it yourself in a terminal, type its full path."
+msgstr ""
+"Esta pasta não está no PATH: a aplicação encontra a sonda aí, mas para a "
+"executar você mesmo num terminal, escreva o seu caminho completo."
+
+msgid "Triggers the scheduled Proton Drive sync"
+msgstr "Aciona a sincronização agendada do Proton Drive"
