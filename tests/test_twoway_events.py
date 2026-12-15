@@ -7,7 +7,7 @@ full listing: what is looked at, what is never lost, and every way the probe
 can fail.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import json
 import os
@@ -1056,3 +1056,50 @@ def test_a_local_folder_deletion_without_delete_says_it_will_be_restored(
             < first.stdout.index("[download]"))
     assert not fake_drive.trashed(REMOTE + "/Docs/sub")
     _quiet(engine, fake_drive, probe, cfg)
+
+
+# ── The SHA1 check on record (✅✅) ──────────────────────────────────────────
+
+
+def _verified(isolated_home):
+    path = isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data.get("__meta__", {}).get("sha1_verified", {})
+
+
+def test_a_full_listing_notes_the_sha1_check(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    # The first pass of the mapping listed everything: already on record.
+    first = _verified(engine.isolated_home)[str(src / "Docs")]
+    _quiet(engine, fake_drive, probe, cfg)
+    assert _verified(engine.isolated_home)[str(src / "Docs")] == first
+
+
+def test_verify_hash_runs_the_full_check_and_finds_a_same_size_same_date_edit(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    path = src / "Docs" / "sub" / "b.txt"
+    st = os.stat(path)
+    path.write_bytes(b"ZZZZ")                    # same size …
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))   # … same date
+    # An ordinary pass does not look at it: the stat is the one on record.
+    _quiet(engine, fake_drive, probe, cfg)
+    assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"BBBB"
+    start = len(fake_drive.calls())
+    result = _events(engine, cfg, "--verify-hash")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "a full check was asked for" in result.stdout
+    assert REMOTE + "/Docs/other" in _listed(fake_drive, start)
+    assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"ZZZZ"
+    assert str(src / "Docs") in _verified(engine.isolated_home)
+
+
+def test_a_dry_run_with_verify_hash_notes_nothing(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src = local_tree(FILES)
+    cfg = write_mappings([_mapping(src / "Docs")])
+    fake_drive.seed_folder(REMOTE + "/Docs")
+    _events(engine, cfg, "--dry-run", "--verify-hash")
+    path = engine.isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
+    assert not path.exists() or str(src / "Docs") not in _verified(engine.isolated_home)

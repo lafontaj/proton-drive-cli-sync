@@ -871,6 +871,12 @@ def test_ready_column_follows_the_probe_and_the_reset_note(ed, host, monkeypatch
     assert host._mapping_state_symbol(m, {}) == "⏳"
     state["probe"] = True
     assert host._mapping_state_symbol(m, {}) == "✅"
+    # A completed full check (priming, SHA1 check) is on record: ✅✅.
+    checked = {"__meta__": {"sha1_verified": {"/h/Share": 1_800_000_000}}}
+    assert host._mapping_state_symbol(m, checked) == "✅✅"
+    state["probe"] = False
+    assert host._mapping_state_symbol(m, checked) == "⏳"
+    state["probe"] = True
     state["reset"] = True
     assert host._mapping_state_symbol(m, {}) == "♻"
     file_mapping = dict(m, type="file")

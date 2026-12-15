@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.34.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.35.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -4244,7 +4244,10 @@ def main():
              "cache local). Sans cette option, seuls les fichiers dont la date a changé "
              "sont comparés par SHA1. À lancer une fois après une mise à jour depuis une "
              "version antérieure à la 1.10.0 du moteur, puis occasionnellement : c'est le "
-             "seul moyen de voir une modification qui conserve la taille ET la date.",
+             "seul moyen de voir une modification qui conserve la taille ET la date. "
+             "Sur un mapping bidirectionnel, lance la vérification complète "
+             "(--twoway-full-check), qui relit tout le côté Proton et compare par SHA1 "
+             "chaque fichier à sa dernière synchro.",
     )
     parser.add_argument(
         "--ignore-cache", action="store_true",
@@ -5099,7 +5102,8 @@ def main():
                 only_source=args.only_source, dry_run=args.dry_run,
                 verbose=args.verbose,
                 allow_mass_delete=allow_mass, delete=args.delete,
-                full_check=args.twoway_full_check, blocked=twoway_blocked,
+                full_check=args.twoway_full_check or args.verify_hash,
+                blocked=twoway_blocked,
                 first=len(mappings) + 1,
                 total=len(mappings) + len(twoway_runnable),
                 local_dirs=([] if args.twoway_poll else args.twoway_local),

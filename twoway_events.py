@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 import hashlib
 import json
@@ -1496,6 +1496,11 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
             return complete
         _flag(config_path, mapping, False)  # the listing saw everything
         _applied(config_path, mapping, upto)
+        if not dry_run and mapping.get("source"):
+            # Every folder was read on both sides and every file compared with
+            # its last sync by SHA-1: the editor shows ✅✅, as for a one-way
+            # mapping after a SHA1 check.
+            cache.mark_sha1_verified(mapping["source"], time.time())
         return complete
     complete = run(changes, len(changes), held)
     store(complete)

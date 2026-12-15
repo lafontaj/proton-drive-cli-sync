@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.43.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.44.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -726,7 +726,11 @@ OPTION_HELP = {
         "the status bar. A new mapping gets it after its first pass, which "
         "already compares the content. A single ✅ means no check is on "
         "record: on a mapping created before version 1.17.0, run this option "
-        "once to be sure that every file on Proton matches."
+        "once to be sure that every file on Proton matches.\n\n"
+        "On a two-way mapping, this option runs the full check: the whole "
+        "Proton side is read again and every file is compared by SHA1 with "
+        "its last sync. Priming a two-way mapping does the same, so it shows "
+        "✅✅ as soon as it is primed."
     ),
     "verbose": _(
         "Detailed mode\n\n"
@@ -2894,7 +2898,7 @@ class MappingEditor(tk.Tk):
         if mapping.get("type") != "folder":
             return "—"
         if sync_mode(mapping) == "twoway":
-            return self._twoway_state_symbol(mapping)
+            return self._twoway_state_symbol(mapping, cache_data)
         data = cache_data if cache_data is not None else self._read_cache_data()
         if self._dest_missing_mark(mapping, data):
             return "♻"
@@ -2909,14 +2913,17 @@ class MappingEditor(tk.Tk):
             return "⏳"
         return "✅✅" if self._sha1_verified_at(mapping, data) is not None else "✅"
 
-    def _twoway_state_symbol(self, mapping):
+    def _twoway_state_symbol(self, mapping, cache_data=None):
         if _TWE is None or not self.config_path or not mapping.get("source"):
             return "—"
         try:
             if _TW is not None and _TW.needs_reset(self.config_path,
                                                    mapping["source"]):
                 return "♻"
-            return "✅" if _TWE.has_state(mapping, self.config_path) else "⏳"
+            if not _TWE.has_state(mapping, self.config_path):
+                return "⏳"
+            return ("✅✅" if self._sha1_verified_at(mapping, cache_data) is not None
+                    else "✅")
         except Exception:
             return "—"
 

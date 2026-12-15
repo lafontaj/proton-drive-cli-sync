@@ -181,6 +181,12 @@ def test_three_buttons_fit_and_answer(ed):
                                 buttons.append(c)
                             walk(c)
                     walk(w)
+                    # Positions are only real once the dialog is shown: on a
+                    # loaded display, try again a little later.
+                    if (not w.winfo_viewable() or len(buttons) < 3
+                            or any(b.winfo_width() <= 1 for b in buttons)):
+                        root.after(50, press_alt)
+                        return
                     # Left to right: back, the second choice, the main one.
                     order = sorted(buttons, key=lambda b: b.winfo_rootx())
                     seen["texts"] = [b.cget("text") for b in order]
