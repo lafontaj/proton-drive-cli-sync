@@ -241,7 +241,7 @@ Le code 3 ne concerne que `--subpath` quand le dossier n'a pas encore été inde
 
 La dernière ligne d'un passage est un objet JSON `[run-result]` (code de sortie, mode, compteurs). `~/.proton-drive-sync/last-run.json` garde le dernier passage complet et le dernier passage `--subpath` séparément.
 
-Des unités écrites par une ancienne version n'ont pas `RestartPreventExitStatus=5`. Ouvrir l'éditeur de mappings les réécrit à partir du fichier de mappings, de l'heure et de `--delete` déjà installés. Le chemin du moteur sur `ExecStart` et `PROTON_DRIVE_CLI` restent tels quels ; seul « 💾 Installer / Mettre à jour » change ces deux chemins. Si vous n'ouvrez jamais l'éditeur, réécrivez-les une fois vous-même, depuis le dossier de l'application :
+Des unités écrites par une ancienne version peuvent ne pas avoir `RestartPreventExitStatus=5`, ou porter une description périmée. Ouvrir l'éditeur de mappings les réécrit à partir du fichier de mappings, de l'heure et de `--delete` déjà installés. Le chemin du moteur sur `ExecStart` et `PROTON_DRIVE_CLI` restent tels quels ; seul « 💾 Installer / Mettre à jour » change ces deux chemins. Si vous n'ouvrez jamais l'éditeur, réécrivez-les une fois vous-même, depuis le dossier de l'application :
 
 ```bash
 python3 schedule_manager.py --refresh-units
@@ -385,10 +385,12 @@ Puis `systemctl --user daemon-reload` et
 
 Les fichiers `.service` et `.timer` sont générés avec leurs `Description=` dans la
 **langue courante au moment de « 💾 Installer / Mettre à jour »**, puis figés
-(nature de systemd). Après un changement de langue dans ⚙ Configuration, refaites
-« 💾 Installer / Mettre à jour » (Planification **et** Temps réel) pour réécrire
-les descriptions ; les lignes « Started … » du journal utiliseront alors la
-nouvelle langue (l'historique, lui, ne change pas).
+(nature de systemd). Après un changement de langue dans ⚙ Configuration, les unités
+de la planification que l'application a générées sont réécrites dans la nouvelle
+langue à la prochaine ouverture de l'éditeur ; pour celles du temps réel, refaites
+« 💾 Installer / Mettre à jour » dans la fenêtre Temps réel. Les lignes
+« Started … » du journal utiliseront alors la nouvelle langue (l'historique, lui,
+ne change pas). Des unités écrites à la main gardent leurs propres descriptions.
 
 ---
 

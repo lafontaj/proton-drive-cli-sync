@@ -235,7 +235,7 @@ Code 3 only concerns `--subpath` when the folder has not been indexed yet, and c
 
 The last line of a pass is a `[run-result]` JSON object (exit code, mode, counters). `~/.proton-drive-sync/last-run.json` keeps the last full pass and the last `--subpath` pass separately.
 
-Units written by an older version do not have `RestartPreventExitStatus=5`. Opening the mappings editor rewrites them from the mappings file, the time and the `--delete` already installed. The engine path on `ExecStart` and `PROTON_DRIVE_CLI` stay as they are; only "💾 Install / Update" changes those two paths. If you never open the editor, rewrite them once yourself, from the application folder:
+Units written by an older version may lack `RestartPreventExitStatus=5`, or carry an outdated description. Opening the mappings editor rewrites them from the mappings file, the time and the `--delete` already installed. The engine path on `ExecStart` and `PROTON_DRIVE_CLI` stay as they are; only "💾 Install / Update" changes those two paths. If you never open the editor, rewrite them once yourself, from the application folder:
 
 ```bash
 python3 schedule_manager.py --refresh-units
@@ -376,10 +376,12 @@ Then `systemctl --user daemon-reload` and
 
 The `.service` and `.timer` files are generated with their `Description=` in the
 **current language at the time of "💾 Install / Update"**, then frozen (that is how
-systemd works). After changing the language in ⚙ Configuration, run "💾 Install /
-Update" again (Schedule **and** Real time) to rewrite the descriptions; the
-"Started …" lines of the journal will then use the new language (the history does
-not change).
+systemd works). After changing the language in ⚙ Configuration, the scheduled
+units the application generated are rewritten in the new language the next time
+the editor opens; for the real-time units, run "💾 Install / Update" again in the
+Real-time window. The "Started …" lines of the journal will then use the new
+language (the history does not change). Units written by hand keep their own
+descriptions.
 
 ---
 
