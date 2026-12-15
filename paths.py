@@ -1,4 +1,4 @@
-"""Where settings.json and the proton-drive binary live.
+"""Where settings.json, the proton-drive binary and the events probe live.
 
 config.py and i18n.py both call settings_path(). The CLI order lives only in
 resolve_cli(). On the NAS, nas_watcher.py sets PROTON_SYNC_SETTINGS to the
@@ -6,7 +6,7 @@ settings.json beside it, so the NAS never uses the XDG path. This module
 imports neither config nor i18n, so those imports cannot cycle. Nothing here raises: a missing home, a read-only config
 directory, or a failed copy falls back to a path.
 """
-__version__ = "1.0.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.1.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -228,3 +228,32 @@ def resolve_cli(app_dir, configured):
     if found:
         return found
     return bundled
+
+
+# ── The events probe ─────────────────────────────────────────────────────────
+# Shared by the engine (twoway_events) and the real-time consumer, so that both
+# find the same binary.
+
+PROBE_NAME = "proton-sync-events"
+
+
+def probe_user_dir():
+    """Where the probe is installed when the scripts folder cannot be written
+    to (an application installed by a package): this user's programs folder."""
+    return os.path.expanduser("~/.local/bin")
+
+
+def _executable(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def resolve_probe(app_dir=APP_DIR):
+    """The probe binary, or None: next to the scripts, then in
+    probe_user_dir(), then on the PATH. The second place is looked at by name
+    because a systemd service started before the session opens may not have
+    ~/.local/bin on its PATH."""
+    for folder in (app_dir, probe_user_dir()):
+        candidate = os.path.join(folder, PROBE_NAME)
+        if _executable(candidate):
+            return candidate
+    return shutil.which(PROBE_NAME)

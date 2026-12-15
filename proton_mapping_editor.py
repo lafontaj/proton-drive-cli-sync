@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.44.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.44.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -2032,14 +2032,18 @@ class MappingEditor(tk.Tk):
 
     def _refresh_legacy_service_unit(self):
         """Réécrit l'unité planifiée si un passage en échec serait encore
-        relancé. Lecture et systemctl dans un fil démon ; le statut revient
-        par _ui. Silence s'il n'y a pas d'unité, ou si la ligne est déjà là."""
+        relancé, ou si l'application l'a générée avec un libellé qui n'est plus
+        le sien (schedule_manager.service_needs_refresh). Lecture et systemctl
+        dans un fil démon ; le statut revient par _ui. Silence s'il n'y a pas
+        d'unité, ou s'il n'y a rien à réécrire."""
         if not _HAS_SCHEDULE:
             return
 
         def work():
             try:
-                needs = schedule_manager.service_missing_restart_prevent_5()
+                check = getattr(schedule_manager, "service_needs_refresh",
+                                schedule_manager.service_missing_restart_prevent_5)
+                needs = check()
             except Exception:
                 return
             if not needs:
@@ -2060,7 +2064,7 @@ class MappingEditor(tk.Tk):
         """Annonce, sur le fil principal, le résultat de la réécriture."""
         if ok:
             self.status.set(_(
-                "Scheduled service updated so a failed pass is not restarted."))
+                "Scheduled service rewritten for this version of the application."))
             return
         detail = (message or "").strip().replace("\n", " ")
         if detail and len(detail) <= 160:

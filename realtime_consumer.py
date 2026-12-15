@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.11.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.11.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -1174,13 +1174,22 @@ def _scheduled_delete():
 
 
 def probe_installed():
-    """La sonde d'événements est-elle là (à côté des scripts, ou dans le
-    PATH) ? Sans elle, la relève n'a rien à faire pour les mappings à sens
+    """La sonde d'événements est-elle là ? Même règle que le moteur
+    (paths.resolve_probe) : à côté des scripts, puis ~/.local/bin, puis le
+    PATH. Sans elle, la relève n'a rien à faire pour les mappings à sens
     unique : on ne lance pas le moteur toutes les 30 s pour rien."""
+    app_dir = os.path.dirname(ENGINE)
+    try:
+        import paths as _apppaths
+        return _apppaths.resolve_probe(app_dir) is not None
+    except Exception:
+        pass
     import shutil
-    here = os.path.join(os.path.dirname(ENGINE), "proton-sync-events")
-    return ((os.path.isfile(here) and os.access(here, os.X_OK))
-            or shutil.which("proton-sync-events") is not None)
+    for folder in (app_dir, os.path.expanduser("~/.local/bin")):
+        here = os.path.join(folder, "proton-sync-events")
+        if os.path.isfile(here) and os.access(here, os.X_OK):
+            return True
+    return shutil.which("proton-sync-events") is not None
 
 
 def wants_tick(mappings, probe=None):

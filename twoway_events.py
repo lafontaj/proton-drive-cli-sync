@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 
 import hashlib
 import json
@@ -103,11 +103,20 @@ class Result:
 
 
 def probe_path():
-    """The probe binary: next to the scripts, else on the PATH. None when
-    there is none."""
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), PROBE_NAME)
-    if os.path.isfile(here) and os.access(here, os.X_OK):
-        return here
+    """The probe binary: next to the scripts, else in ~/.local/bin (where the
+    installation puts it when the scripts folder cannot be written to), else
+    on the PATH. None when there is none. The rule lives in paths.py, shared
+    with the real-time consumer."""
+    here_dir = os.path.dirname(os.path.abspath(__file__))
+    try:
+        import paths as _apppaths
+        return _apppaths.resolve_probe(here_dir)
+    except Exception:
+        pass
+    for folder in (here_dir, os.path.expanduser("~/.local/bin")):
+        candidate = os.path.join(folder, PROBE_NAME)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
     return shutil.which(PROBE_NAME)
 
 
@@ -904,7 +913,7 @@ def probe_install_dir():
     """Where the probe is installed: next to the scripts, the first place the
     engine looks, like the CLI; when that folder cannot be written to (an
     application installed by a package, read-only), ~/.local/bin, the
-    folder of one user's programs, which the engine finds through the PATH."""
+    folder of one user's programs, where the engine looks for it by name."""
     here = os.path.dirname(os.path.abspath(__file__))
     if os.access(here, os.W_OK):
         return here
@@ -1038,11 +1047,12 @@ def install_probe(progress=None, url=None, target_dir=None, opener=None):
                         "{e}").format(e=exc), None
     message = _("Events probe {v} installed: {p}").format(
         v=PROBE_VERSION, p=target)
-    if probe_path() != target:
-        # ~/.local/bin, not on the PATH of this session: the engine would not
-        # find it.
-        message += " " + _("This folder is not on the PATH: add it, or the "
-                           "engine will not find the probe.")
+    if shutil.which(PROBE_NAME) != target:
+        # ~/.local/bin, not on the PATH of this session. The engine finds the
+        # probe there by name; only a command typed by hand would not.
+        message += " " + _("This folder is not on the PATH: the application "
+                           "finds the probe there, but to run it yourself in a "
+                           "terminal, type its full path.")
     return True, message, target
 
 
