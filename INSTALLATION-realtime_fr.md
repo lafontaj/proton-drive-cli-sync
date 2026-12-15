@@ -1,13 +1,15 @@
 🇬🇧 [English](INSTALLATION-realtime.md) | 🇫🇷 Français
 
-# Installation — Temps réel (couche 5)
+# Installation — Temps réel
 
-> **Sauvegarde à sens unique** : les watchers détectent les changements **locaux**
-> pour les envoyer vers Proton Drive. Rien n'est jamais téléchargé depuis Proton.
+> Les watchers détectent les changements faits **ici** (sur le poste ou sur le NAS).
+> Les changements faits **sur Proton** sont relevés par la sonde des événements,
+> toutes les 30 s, pour les mappings bidirectionnels (voir « La relève
+> bidirectionnelle »).
 
-Complément à `INSTALLATION-systemd.fr.md`. Le temps réel ajoute **trois démons** au
-timer nocturne déjà en place : deux sur la **machine locale** (pilotés depuis le GUI) et
-un sur le **NAS** (installé sur le NAS avec deux commandes, que l'application fournit).
+Complément à `INSTALLATION-systemd_fr.md`. Le temps réel ajoute **trois démons** à la
+planification : deux sur le **poste** (pilotés depuis l'éditeur) et un sur le **NAS**
+(installé sur le NAS avec deux commandes, que l'application fournit).
 
 ## Prérequis
 
@@ -21,21 +23,26 @@ un sur le **NAS** (installé sur le NAS avec deux commandes, que l'application f
 
 - **Le binaire du CLI Proton doit être en place avant tout** (les démons
   l'exécutent) : voir « Avant de commencer : où placer le binaire du CLI Proton »
-  dans `INSTALLATION-systemd.fr.md`.
+  dans `INSTALLATION-systemd_fr.md`.
+
+- **La sonde des événements**, pour les mappings bidirectionnels et le suivi des
+  changements faits sur Proton : voir « La sonde des événements » dans
+  `README_fr.md`. Sans elle, les mappings d'envoi fonctionnent normalement en temps
+  réel.
 
 ---
 
-Principe retenu : **systemd partout, chaque machine garde ses propres démons
-actifs.** Le GUI ne pilote que les démons locaux (machine locale) ; il **observe** le
-watcher NAS via la file NFS, sans SSH.
+Principe : **systemd partout, chaque machine garde ses propres démons actifs.**
+L'éditeur ne pilote que les démons du poste ; il **observe** le watcher NAS via la
+file NFS, sans SSH.
 
 ---
 
-## 1. la machine locale — watcher local + consommateur (via le GUI)
+## 1. Le poste — watcher local + consommateur (via l'éditeur)
 
 Rien à copier à la main. Dans l'éditeur de mappings :
 
-1. Ouvre le fichier de mappings de l'utilisateur (`mappings-user1.json`…).
+1. Ouvrez le fichier de mappings (`mappings-moi.json`…).
 2. Bouton **« ⚡ Temps réel… »**.
 3. **« 💾 Installer / Mettre à jour »** : crée et démarre les deux services
    `--user`, pointés sur le fichier de mappings actif :
@@ -52,7 +59,7 @@ Ils redémarrent automatiquement à l'ouverture de session (`WantedBy=default.ta
 systemctl --user daemon-reload
 systemctl --user enable --now proton-watch.service proton-consume.service
 # Mise à jour de code : « enable --now » ne redémarre PAS un service déjà lancé.
-# Le GUI le fait automatiquement ; en manuel, forcez le rechargement :
+# L'application le fait d'elle-même ; en manuel, forcez le rechargement :
 systemctl --user restart proton-watch.service proton-consume.service
 systemctl --user status proton-consume.service
 journalctl --user -u proton-consume.service -n 50 --no-pager
@@ -60,7 +67,7 @@ journalctl --user -u proton-consume.service -n 50 --no-pager
 
 ### Persistance hors session (linger)
 
-Comme pour le timer nocturne, sans **linger** les démons `--user` s'arrêtent à la
+Comme pour la planification, sans **linger** les démons `--user` s'arrêtent à la
 déconnexion. La fenêtre temps réel affiche l'état du linger et rappelle la
 commande (admin, une seule fois) :
 
@@ -82,7 +89,7 @@ boot sans session ouverte), sous un compte du NAS qui peut lire les dossiers
 sauvegardés et écrire dans le dossier partagé. Le GUI ne le pilote pas : il lui
 envoie ses fichiers, puis l'observe à travers le dossier partagé.
 
-> **Pourquoi un service système (pas `--user`) et sans linger ?** La machine locale
+> **Pourquoi un service système (pas `--user`) et sans linger ?** Le poste
 > utilise des services `--user` avec *linger* car ils vivent dans votre session
 > graphique. Le NAS, c'est différent : **on n'y ouvre jamais de session**. Un service
 > `--user` n'aurait aucune session à laquelle se rattacher, et le linger n'a aucun
@@ -176,7 +183,7 @@ sudo systemctl daemon-reload \
 ```
 
 Le watcher lit les copies de mappings dans `proton-sync/config/`
-(`mappings-user1.json`, `mappings-user2.json`…) — c'est ce que **pousse le GUI**
+(`mappings-<compte>.json`, une par personne) — c'est ce que **pousse l'éditeur**
 via *Temps réel → ⬆ Pousser les mappings vers le NAS*. Il recharge ces copies à
 chaud : un nouveau push est pris en compte en moins de 30 s, sans redémarrer le
 service. Tant qu'aucun mapping n'a sa source sur le NAS, il reste en attente,
@@ -197,10 +204,10 @@ cible NAS »).
 0. **⚙ Configuration… → Test** sur chaque correspondance (ou « Vérifier le watcher »
    dans l'assistant) : ● (vert). Le watcher du NAS répond, et chaque paire désigne
    bien le même dossier des deux côtés.
-1. **GUI → Temps réel → ⬆ Pousser les mappings vers le NAS** : l'indicateur passe
+1. **⚡ Temps réel… → ⬆ Pousser les mappings vers le NAS** : l'indicateur passe
    au ● (vert) « À jour sur le NAS ».
 2. **Watcher NAS (observation)** : ● (vert) « NAS joignable ».
-3. Modifie un fichier dans une source surveillée → un marqueur apparaît dans la
+3. Modifiez un fichier dans une source surveillée → un marqueur apparaît dans la
    file, le consommateur le traite après le délai de debounce.
 4. **Files de marqueurs** : le compteur revient à 0 une fois traité.
 
@@ -209,11 +216,11 @@ cible NAS »).
 ## Rappel — réglages temps réel
 
 - **Délais** : `~/.proton-drive-sync/realtime.conf` (JSON `debounce_seconds`,
-  `cycle_seconds`), écrit par le GUI, relu **à chaud** par le consommateur à
+  `cycle_seconds`), écrit par l'éditeur, relu **à chaud** par le consommateur à
   chaque cycle. Pas de redémarrage nécessaire.
 - **Files** : marqueurs dans `~/.proton-drive-sync/queue/` (locale) et
-  `/media/home_nas/proton-sync/queue/<user>/` (NAS via NFS). Le GUI les compte et
-  peut les vider.
+  `/media/home_nas/proton-sync/queue/<compte>/` (NAS via NFS). L'éditeur les compte
+  et peut les vider.
 - **Mode NAS** : le réglage « Utiliser un NAS » (Configuration) s'applique **à chaud** —
   la bascule local ↔ NAS est prise en compte en ~30-60 s sans redémarrer les démons.
 
@@ -242,7 +249,7 @@ Conséquence pratique : voir plusieurs dizaines de marqueurs s'accumuler pendant
 qu'on travaille est **normal** — c'est la file qui se remplit en attendant la
 stabilisation. Ils fusionnent ensuite en une seule synchro du dossier (voir
 déduplication ci-dessous). Pour une marge plus large, augmenter `debounce`
-(section 2 du GUI) ; 60 s couvre déjà une session d'édition normale puisque le
+(section 2 de la fenêtre Temps réel) ; 60 s couvre déjà une session d'édition normale puisque le
 compteur se réarme à chaque écriture.
 
 ---
@@ -286,6 +293,34 @@ fois.
 
 ---
 
+## La relève bidirectionnelle
+
+Les watchers ne voient que ce qui change ici. Pour ce qui change sur Proton, le
+consommateur lance toutes les 30 s une **relève** (`proton_sync.py <fichier>
+--twoway-poll`), quand le fichier a un mapping bidirectionnel, ou quand la sonde
+est installée et que le fichier a un mapping d'envoi de type dossier :
+
+- la sonde lit le flux d'événements de Proton, en un seul appel pour tous les
+  mappings du fichier ;
+- les mappings bidirectionnels reçoivent ce qui a changé sur Proton : seuls les
+  dossiers concernés sont relus et réconciliés ;
+- pour les mappings d'envoi, la relève vérifie que leur dossier Proton est toujours
+  en place, et note les changements faits sur Proton par autre chose que
+  l'application.
+
+La relève propage les suppressions **seulement si le passage planifié le fait**
+(case « Option B » de la fenêtre « ⏰ Planification… »). Une relève calme ne laisse
+aucune trace dans le journal. Une pause (sonde absente, pas connectée, trousseau
+verrouillé) ou un échec y est écrit une fois, et le retour à la normale aussi
+(« ⇄ Synchro bidirectionnelle depuis Proton reprise. ») ; après des échecs, la
+relève s'espace (jusqu'à environ 6 minutes et demie) puis reprend son rythme.
+
+Un changement local dans un mapping bidirectionnel suit le chemin ordinaire : le
+watcher dépose un marqueur, puis le consommateur lance un passage du mapping limité
+au dossier signalé.
+
+---
+
 ## Exclusions en temps réel
 
 Les watchers déposent un marqueur pour **tout** changement (ils n'appliquent pas
@@ -302,8 +337,8 @@ temps réel (`--subpath`) :
   synchroniser » au lieu d'un « ✓ ok » ambigu.
 
 Le journal garde donc une trace de chaque tentative filtrée (la paire
-`→ synchro` + `🚫 exclu`) — voulu pour le suivi. Supprimer ce bruit à la source
-(watchers conscients des exclusions) reste une amélioration différée.
+`→ synchro` + `🚫 exclu`). Les watchers ne savent pas encore éviter de créer ces
+marqueurs.
 
 ---
 
@@ -311,7 +346,7 @@ Le journal garde donc une trace de chaque tentative filtrée (la paire
 
 Les démons lisent la préférence de langue au **démarrage** (cascade :
 `settings.json` → langue du système → anglais). Après un changement de langue
-dans le GUI (« 🌍 Language… »), redémarrer les démons pour l'appliquer :
+dans ⚙ Configuration, redémarrez les démons pour l'appliquer :
 `systemctl --user restart proton-watch.service proton-consume.service`.
 Le journal conserve l'historique dans la langue d'origine (mélange normal
 après une bascule) ; les **descriptions d'unités** affichées par systemd
@@ -332,8 +367,7 @@ attende (les démons tournent, mais à vide).
    de session. Vérifier : `nmcli -f connection.permissions connection show "<nom>"`
    → vide (`--`) = système.
 
-2. **NAS monté au boot.** *C'est le piège principal, et la cause d'un long
-   diagnostic en production.* Si les montages NAS se font à l'ouverture de session
+2. **NAS monté au boot.** *C'est le piège principal.* Si les montages NAS se font à l'ouverture de session
    (montages GVfs/Nemo), les démons démarrent sur des points de montage **vides**
    et ne voient ni les sources ni la file de marqueurs — donc rien ne se
    synchronise tant que personne n'a ouvert de session graphique.
@@ -358,23 +392,24 @@ attende (les démons tournent, mais à vide).
    au boot subsiste (le watcher démarre avant que le montage NFS soit prêt), le
    watcher local **surveille immédiatement** ce qui est monté (les sources locales)
    puis **ré-scanne** les montages — vite au démarrage — pour ajouter les sources
-   NAS dès qu'elles apparaissent. Il ne reste donc plus aveugle au NAS pour toute
-   la session comme avant. En console au reboot, on voit soit directement les
+   NAS dès qu'elles apparaissent. Il ne reste donc pas aveugle au NAS pour toute
+   la session. En console au reboot, on voit soit directement les
    cibles complètes, soit une montée `0 NAS → 🔄 Ré-scan : N cible(s)` en quelques
    secondes. Il retire aussi une cible dont le montage tombe (`➖`) et la reprend
    s'il remonte (`➕`).
 
-3. **Trousseau déverrouillé.** Le CLI Proton exige le trousseau GNOME, qui ne
+3. **Trousseau déverrouillé.** Le CLI et la sonde exigent le trousseau, qui ne
    s'ouvre qu'à l'**ouverture de session graphique** — *pas* un login console/TTY.
    Tant qu'aucune session graphique n'est ouverte, le consommateur sonde
    l'authentification (`proton_sync.py --check-auth`), constate que c'est
-   verrouillé, écrit **une seule** ligne « ⏳ En attente d'ouverture de session »
-   et **conserve** ses marqueurs (rien perdu) — sans lancer de passage voué au
+   verrouillé, écrit **une seule** ligne « ⏳ Proton injoignable — marqueurs
+   conservés, aucun passage lancé. … » et **conserve** ses marqueurs (rien perdu) — sans lancer de passage voué au
    code 2, donc sans rafales d'échecs dans le journal. À la connexion, il
-   **reprend automatiquement** (« 🔓 Session ouverte — reprise ») et vide la file.
+   **reprend automatiquement** (« 🔓 Session ouverte — lancement du passage. ») et
+   vide la file. Les mappings bidirectionnels sont en pause pendant ce temps.
 
-**Conséquence pratique :** après un redémarrage, il faut ouvrir **les deux
-sessions graphiques** (User1 et User2) pour que chaque file se vide. Les fichiers
+**Conséquence pratique :** après un redémarrage, il faut ouvrir **la session
+graphique de chaque utilisateur** pour que sa file se vide. Les fichiers
 ajoutés entre-temps (ex. via SFTP depuis un téléphone) s'accumulent dans la file
 NAS et se synchronisent à l'ouverture de la session concernée. **C'est le filet de
 sécurité voulu, pas un défaut** : le trousseau protège les identifiants Proton au
@@ -393,7 +428,7 @@ systemctl --type=mount --all | grep -E 'home_nas|nas1|nas2'   # attendu : 3x act
 findmnt /media/home_nas /media/nas1 /media/nas2
 
 # 3. La file est-elle visible ?
-ls /media/home_nas/proton-sync/queue/                          # attendu : user1  user2
+ls /media/home_nas/proton-sync/queue/                          # attendu : un dossier par personne
 ```
 
 Si les trois montages sont `active/mounted` et la file visible **sans session

@@ -2,14 +2,17 @@
 
 # Proton Drive sync via the official CLI (Linux)
 
-**One-way backup**: this software pushes your local folders **to** Proton Drive,
-and nothing else. It never downloads from Proton, does not reconcile the two
-sides, and is not a replacement for a two-way sync client. Anything changed
-directly on Proton Drive is not brought back to your machine — and will be
-overwritten on the next run if the local file has changed. If you are looking
-for sync in both directions, this is not the right tool.
+**Two modes, chosen for each mapping.**
 
-Reference document for this project.
+- **Upload** (the default): one-way backup. The software pushes your local
+  folders **to** Proton Drive, and nothing else: it downloads nothing and does
+  not reconcile the two sides. Anything changed directly on Proton Drive is not
+  brought back to your machine, and will be overwritten on the next run if the
+  local file has changed.
+- **Two-way** (folders only, **experimental**): sync in both directions. A
+  change made on one side is carried to the other. Changes made on Proton are
+  found by the **events probe**, a small program installed in addition to the
+  CLI. Without it, two-way mappings stay paused, and upload works as before.
 
 > **To start the application:** `python3 proton_mapping_editor.py`
 >
@@ -20,16 +23,25 @@ Reference document for this project.
 >
 > On the first launch, the **setup assistant** opens and takes you, step by step and
 > checking each one, to a system that only waits for your mappings: CLI, Proton
-> sign-in, an optional NAS (with the two commands to run on the NAS), scheduling and
-> real time. It opens again later from the editor's "Setup assistant…" button.
+> sign-in, the events probe, an optional NAS (with the two commands to run on the
+> NAS), scheduling and real time. It opens again later from the editor's "Setup assistant…" button.
+
+This document has two parts. The first says what the application does, how to
+install it and how to use it. The second, the [technical guide](#part-2--technical-guide),
+describes how it works inside, for anyone who wants to understand it, adapt it or
+contribute to it.
 
 ---
 
+# Part 1 — Overview
+
 ## Screenshots
 
-The mappings editor — the main window: folders to sync, per-mapping exclusions, the shared output pane, and the run controls.
+The mappings editor — the main window: folders to sync, per-mapping exclusions, the shared output pane, and the run controls. A two-way mapping shows `Folder ⇄` in the *Type* column.
 
 ![Mappings editor](docs/images/mappings-editor.png)
+
+The *Tracking* column says, for an upload folder mapping, whether the events probe follows its Proton side: ✅ every folder of the mapping has been read since the event stream has been followed, so a change made on Proton will be seen; ⏳ some folders are still to be checked; — not followed (a single-file or two-way mapping, or no probe). This is a state, not an alert. A row with a highlighted background has changes made on Proton by something else than this application: *🔎 Changes on Proton…* lists them.
 
 The bottom of the window separates two kinds of action, because they do not obey the same options:
 
@@ -38,190 +50,397 @@ The bottom of the window separates two kinds of action, because they do not obey
 
 The output pane is shared by both, which is why its view controls (*Errors only*, *Clear output*) sit with the output itself.
 
+The mapping dialog. *Sync mode* chooses between *Upload* and *Two-way* (folders only); with *Two-way*, deletion propagation works both ways.
+
+![Mapping dialog in two-way mode](docs/images/edit-mapping-twoway.png)
+
+*🔎 Changes on Proton…* — for an upload mapping: what was added, modified, renamed or removed on Proton by something else than this application. The next pass puts Proton back in line with the files here. *Folders not verified* counts the folders not read again since the event stream has been followed; *🔍 Check these folders* reads them all once, after which the mapping shows ✅ in *Tracking*.
+
+![Changes on Proton](docs/images/changes-on-proton.png)
+
+Saving an upload mapping with deletion whose Proton folder already holds something: the editor reads that folder once and lists what the first pass would send to the Proton trash, then the subfolders that exist on both sides, whose content was not checked. Three choices: *Enable anyway*, *Save without deletion*, *Back*.
+
+![Content already on Proton](docs/images/content-already-on-proton.png)
+
+The setup assistant's *Events probe* step: install the probe, sign it in, and check that it is the expected version, signed in to the same account as the CLI.
+
+![Setup assistant, events probe step](docs/images/assistant-probe.png)
+
 The real-time window: daemon state, delays, NAS status, and the live event log.
 
 ![Real-time window](docs/images/real-time.png)
 
-The schedule window (the nightly systemd timer):
+The schedule window (the systemd timer):
 
 ![Schedule window](docs/images/schedule.png)
 
-The configuration dialog — Proton account, CLI path, interface language, NAS settings, file extensions, system tray, and the application launcher (applications menu and/or desktop shortcut, opening the editor empty or on the current mappings file):
+The configuration dialog — the settings file in use, the Proton account (the CLI and the events probe each have their own session), CLI path and upload settings, the mass-deletion guard, interface language, NAS settings, file extensions, system tray, and the application launcher (applications menu and/or desktop shortcut, opening the editor empty or on the current mappings file):
 
 ![Configuration dialog](docs/images/configuration.png)
 
 ---
 
-## Background
+---
 
-In June 2026, Proton released an **official CLI** for Proton Drive (`proton-drive`), available on Linux, macOS and Windows. It is the logical successor to the temporary WinBoat + iSCSI + robocopy bridge set up previously (still documented in `Guide-ProtonDrive-iSCSI-WinBoat.pdf`).
+## What the application does
 
-**Important CLI limitation**: it is **not** a continuous sync engine. It is a low-level tool for atomic operations (upload, list, info, etc.), meant to be called from scripts or cron jobs. The real graphical application with a built-in sync engine is announced for later in 2026.
+**The starting point: the official CLI.** Proton publishes an official command-line
+tool for Proton Drive (`proton-drive`), available on Linux, macOS and Windows. It is
+**not** a sync engine: it is a tool for single operations (upload, list, create a
+folder, move to the trash), meant to be called from scripts. Proton is preparing an
+official Linux client, first as a headless daemon; it is not available yet.
 
-**Solution developed here**: a Python engine (`proton_sync.py`) that orchestrates the CLI to obtain behavior equivalent to `robocopy /MIR` — detecting new/modified files, without blindly re-uploading everything on each pass. Plus a Tkinter graphical editor (`proton_mapping_editor.py`) to manage the list of folders to synchronize.
+**What the application adds.** A Python engine (`proton_sync.py`) decides what to
+upload by comparing each file with its copy on Proton, as `robocopy /MIR` would:
+only new or modified files are sent, and a local cache avoids reading Proton again
+for folders that have not changed. Around this engine:
 
-**Status as of July 15, 2026**: the engine is fully functional and validated (first complete pass on User1, ~2960 folders in cache, and on User2). A **real-time synchronization layer** (inotify watching + systemd daemons, driven by the GUI) now sits on top of the batch engine and syncs as soon as a file changes; the scheduled batch becomes a **safety net** (weekly). systemd automation operational for both profiles. Exclusion system implemented. The project is in production. Recent hardening validated under real conditions: authentication short-circuit (no more "exit code 2" noise while the keyring is locked), automatic retry of the scheduled pass on a lock collision with real-time, and a **mount-aware** local watcher (catches up NAS sources mounted late at boot, and tracks mounts going down/up during the session).
+- **A graphical interface** (`proton_mapping_editor.py`) to describe the folders to
+  sync (the *mappings*), run passes, and set everything else. Every option has its
+  checkbox or field, with help in plain language: nothing requires editing a file by
+  hand.
+- **Mirroring, chosen per mapping.** By default a mapping is additive: nothing is
+  ever deleted on Proton. When allowed, it carries local deletions to the Proton
+  trash, behind several guards (a live network mount, arrival folders shared
+  between mappings, mass deletion).
+- **Real time.** inotify watchers spot a change as it happens, and the engine
+  handles only the folder concerned, within a few tens of seconds.
+- **Scheduling.** A systemd timer runs a full pass, which is the safety net behind
+  real time.
+- **An optional NAS.** Folders can be on the computer or on a NAS mounted over NFS.
+  A watcher then runs on the NAS to see what is written there directly. Without a
+  NAS, the application runs in *local-only mode*; an unreachable NAS only suspends
+  its own mappings.
+- **The events probe**, described below, and with it the **two-way mode**.
+- **A system tray icon**, which flags what needs your attention: an expired Proton
+  session, an unreadable folder, NAS scripts to update.
+- **Code updates without a manual restart**: the programs on the computer restart
+  on the new files by themselves.
+- **Six languages**: English, French, German, Spanish, Italian and Portuguese.
 
-**Works without a NAS.** The NAS is entirely optional: a fresh install starts in **local-only mode** (folders sync straight to Proton Drive, no NAS involved). Enabling a NAS is an explicit choice in the settings. When a configured NAS becomes unreachable (reboot, network), the daemon **suspends only the NAS mappings and keeps local mappings syncing**, then resumes automatically once the NAS is back — no freeze, no lost changes (NAS-side markers are preserved and a full re-scan runs when the NAS watcher restarts).
+**The events probe.** For each account, Proton keeps an event stream: the list of
+what was created, modified, moved or removed on the Drive. The CLI uses it to keep
+its own cache, but exposes it through no command. The probe (`proton-sync-events`)
+is a small program built from the official sources of the Proton Drive SDK — the
+very sources of the CLI — that reads this stream. It is read-only on the Drive and
+has its own session, separate from the CLI's. This repository builds and publishes
+it, and the application installs it in one click. It brings:
 
-**Other recent additions**: an end-to-end **NAS path-correspondence self-test** (coloured status dots per mapping, with a warning before adding an unvalidated NAS mapping); a discreet **upload indicator** while a batch is being sent; **copy-to-clipboard** buttons for the shell commands shown in dialogs; a non-blocking NAS reachability probe so the real-time window never hangs when the NAS is down; and a **NAS script drift alert** (an "!" badge on the tray icon and a warning in the window) that flags — without pushing anything on its own — that a deployment to the NAS is still pending.
+- **the two-way mode**: knowing what changed on Proton without reading the whole
+  Drive on every pass, which would make syncing in both directions far too slow;
+- **for upload mappings**, a report of what was changed on Proton by something else
+  than the application (the web interface, a phone), which the next pass puts back
+  in line with the files here;
+- **detection of a Proton folder that is gone, trashed or moved**, which stops the
+  mapping concerned instead of silently uploading everything again.
+
+Without the probe, upload works as before; only the two-way mode and these reports
+are missing.
 
 ---
 
-## Target environment
+## Installation
 
-- **Machine**: Linux Mint desktop, hostname `mypc`, user `myuser`
-- **NAS**: Ubuntu, IP `192.168.1.10`, NFS-mounted under `/media/nas1/`
-- **Proton account**: `you@proton.me`
-- **Proton Drive CLI**: `/home/myuser/Logiciels/Proton-drive/proton-drive`
-- **Official download**: <https://proton.me/download/drive/cli/index.html>
-- **Tested CLI version: 0.9.0.** The CLI's behaviour changes between releases, and only this one has been validated here — the capabilities described further down (correct media type even with an uppercase extension, trashing inside a "Shared with me" folder) appeared in 0.5.0 and still hold. The application checks the installed version at startup and warns if it differs (older *or* newer), offering to quit so you can install the tested one. The engine, which also runs unattended from timers, only logs a warning and never stops a pass.
-- The CLI depends on **libsecret** and the `org.freedesktop.secrets` service (GNOME keyring, already active on Mint with a graphical session). Credentials are stored under the service `ch.proton.drive/drive-sdk-cli`.
+### Requirements
 
-**Replacing the CLI binary.** Linux refuses to overwrite an executable that is currently running (`Text file busy`), and the sync engine may well be mid-pass. Rename the old binary instead of overwriting it — renaming succeeds even while it is in use, running processes keep the old inode, and the next launch picks up the new one:
+- **Linux** with a graphical session and a secret keyring
+  (`org.freedesktop.secrets`: the GNOME keyring, active by default on Linux Mint,
+  Ubuntu and most desktops). The CLI and the probe keep their sessions there.
+- **Python 3** with Tkinter (`python3-tk`).
+- **`pyinotify`** (`sudo apt install python3-pyinotify`) on every machine that
+  watches folders, for real time.
+- For the system tray icon: `python3-gi` and `gir1.2-xapp-1.0`, already present on
+  Linux Mint.
+
+Download the application folder, put it wherever you like, and run
+`python3 proton_mapping_editor.py`. The setup assistant takes care of the rest; the
+sections below say what it does and how to do it by hand.
+
+### The Proton Drive CLI
+
+**Official download**: <https://proton.me/download/drive/cli/index.html>
+
+**Tested CLI version: 0.9.0.** The CLI's behavior changes from one version to the
+next, and only this one has been validated. The application checks the installed
+version at startup and warns if it differs (older *or* newer), offering to quit so
+you can install the tested version. The engine, which also runs unattended from the
+timers, only logs a warning line and never interrupts a pass.
+
+The application looks for the binary in this order:
+
+1. the `PROTON_DRIVE_CLI` environment variable, if it is set;
+2. the "Path to the proton-drive binary" field in ⚙ Configuration;
+3. `<application folder>/proton-drive`, if that file is executable;
+4. the `proton-drive` command, if it is installed on the system (`PATH`).
+
+The simplest is to put the binary next to the application. If you change its path
+after installing scheduling or real time, run "💾 Install / Update" again: the
+systemd units embed the path when they are created.
+
+**Replacing the CLI binary.** Linux refuses to overwrite an executable that is in
+use (`Text file busy`), and the engine may well be in the middle of a pass. Rename
+the old binary instead of overwriting it — the rename succeeds even while it is in
+use, running processes carry on with the old file, and the next launch picks up the
+new one:
 
 ```bash
-cd ~/Logiciels/Proton-drive
-mv proton-drive proton-drive-0.4.6      # frees the name, disturbs nothing
-cp /path/to/new/proton-drive proton-drive
+cd <application folder>
+mv proton-drive proton-drive.old      # frees the name without disturbing anything
+cp /path/to/the/new/proton-drive proton-drive
 chmod +x proton-drive && ./proton-drive --version
 ```
 
-Keeping the previous binary around also gives you an instant rollback. The application caches the detected version keyed on the binary's fingerprint, so a replacement is picked up automatically on the next run — nothing to clear.
+Keeping the old binary also gives you an immediate rollback. The application
+remembers the detected version together with the binary's fingerprint: a
+replacement is picked up at the next launch, with nothing to invalidate.
 
+### The events probe
 
-### For User2's account
-
-Since the CLI only supports one active account at a time (credentials live in the keyring of the current Linux user), the chosen solution is: **two separate Linux accounts** on the same Mint machine, each with its own graphical session and its own keyring. No Windows VM nor second container needed — Linux natively handles multi-user sessions without the Windows Home/Pro limitation.
-
-The lock (see below) uses `~/.proton-drive-sync/proton_sync.lock` (in each user's home) and the cache `~/.proton-drive-sync/cache/` — so User1 and User2 can run **simultaneously** from their respective sessions without interference.
-
----
-
-## Roots available on Proton Drive
-
-`filesystem list /` returns the account roots:
-
-```
-/my-files               <- main personal space (the one we use)
-/devices                <- files deposited by the official sync clients
-                           (contains "Windows DESKTOP-01" and "Windows MYPC_VM"
-                            from previous WinBoat installations)
-/shared-by-me
-/shared-with-me
-/trash
-/albums
-/photos
-/photos-shared-by-me
-/photos-shared-with-me
-/photos-trash
-```
-
-**Decision**: we sync to `/my-files`, not `/devices`. The `/devices` section is reserved for official sync clients (each subfolder carries its own machine metadata). Writing there via the CLI would risk conflicts once the native Linux client ships. `/my-files` is the canonical, stable space. Sharing with User2 happens through the web interface from `/my-files`.
-
-### Syncing into a "Shared with me" folder
-
-A mapping can also target a folder someone shared with you (`/shared-with-me/...`) — for instance a collaborative space with one subfolder per person. What works there depends on the CLI version:
-
-- **CLI 0.5.0 and later**: uploads, in-place updates and **deletions** all work. A deleted item goes to the **owner's** trash, not yours.
-- **Older CLI**: deletions are not supported there. The mapping editor detects such destinations and locks the mapping to upload-only — not out of caution, but because each attempt would fail one by one while walking down the tree, needlessly lengthening the pass.
-
-> **⚠ Deletion on a shared folder is potentially destructive.** A mapping writes into `<destination>/<name of your source folder>`, so that **subfolder** — not the whole shared folder — is what deletion acts on. With deletion enabled, everything inside it (and its own subfolders) that is missing locally is deleted and sent to the **owner's trash**, including files other people put there. Neither the rest of the shared folder nor the rest of the Drive is affected. Only enable it on a folder you are the sole contributor to, as a one-way delivery to its owner. Any other use risks erasing someone else's work. The application asks for an explicit confirmation when you enable deletion on such a destination, and again if you ask a reset to empty its remote folder.
-
-Two things are unchanged regardless of version. If the owner granted read-only access, nothing can be written at all: rather than attempting every file and failing on each one, the engine stops that mapping at once with a single message inviting you to request access — the rest of the pass continues normally. And top-level locations (`/my-files`, `/shared-with-me`, `/photos`, `/devices`) are fixed virtual roots: they always exist and cannot be created, so the engine never tries and simply descends into them.
-
----
-
-## CLI validation
-
-Tests performed before developing the engine:
-
-- **Connection via NFS**: a file on `/media/nas1/...` uploads without issue; the CLI treats NFS paths as local paths. Validated in practice on the full pass.
-- **`upload --file-conflict-strategy replace`** retransfers the file unconditionally, **with no smart detection**: 8.8 seconds measured for a 24 KB file already identical on the server. That's what justifies an upstream engine deciding what to upload.
-- **`filesystem list -j`** returns usable JSON.
-
-### JSON structure returned by the CLI
-
-Key fields to extract (nested `{ok: true, value: ...}` wrappers must be unwrapped):
-
-```json
-{
-  "name": {"ok": true, "value": "file-name.pdf"},
-  "type": "file",
-  "totalStorageSize": 1500256,
-  "modificationTime": "2026-05-29T16:44:25.000Z",
-  "activeRevision": {
-    "ok": true,
-    "value": {
-      "claimedSize": 1500196,
-      "claimedModificationTime": "2016-02-29T21:42:04.000Z",
-      "claimedDigests": {
-        "sha1": "3910e3b8a6898cd995dd324f1cf1a65581b5c516",
-        "sha1Verified": false
-      }
-    }
-  }
-}
-```
-
-**Important pitfalls** (confirmed in practice):
-
-- `totalStorageSize` = the **encrypted** size stored on Proton's side (encryption overhead). Does **not** match the local size of the original file. **Do not use for comparison** — that was an initial bug that re-uploaded everything.
-- `activeRevision.value.claimedSize` = the size of the original file as declared by the client at upload time. **This is the value to compare** against `os.path.getsize(local)`.
-- `claimedDigests.sha1` = SHA1 hash of the original content. Enables content verification independent of the modification date (useful to detect music tag changes that preserve date and size).
-- `activeRevision.value.claimedModificationTime` = the modification date the file had **on disk** at upload time, truncated to the millisecond. Not to be confused with `modificationTime` (top level), which is the server's clock on receipt and says nothing about the file.
-
-### Useful CLI commands
+It installs in three ways, which do the same thing: the editor's
+*⬇ Install the events probe* button (shown on the probe's line when it is missing or
+not the expected version), the setup assistant's *Events probe* step, or from a
+terminal:
 
 ```bash
-# Authentication (opens the browser)
-./proton-drive auth login
-
-# List the account roots
-./proton-drive filesystem list /
-
-# Folder creation (parent + name as two separate arguments)
-./proton-drive filesystem create-folder /parent/path FolderName
-
-# List with JSON output
-./proton-drive filesystem list -j /remote/path
-
-# Upload with conflict strategy
-./proton-drive filesystem upload -f replace -d merge file1 file2 /remote/path
+python3 proton_sync.py --install-probe
 ```
 
-Available conflict strategies: `merge`, `keep-both`, `replace`, `skip`. `-f` for files, `-d` for folders, `-c` for both.
+The installation downloads the probe this version of the code expects, checks its
+SHA-256 fingerprint and its version, and puts it next to the scripts, or in
+`~/.local/bin` when that folder cannot be written (it says so when that folder is
+not on the `PATH`). The previous probe is kept as `proton-sync-events.previous`;
+nothing is replaced when a check fails. A pass says in one line when the installed
+probe is not the version the code expects. How the probe is built is described in
+`experimental/events-probe/README.md`.
+
+After the installation, every upload folder mapping shows ⏳ in *Tracking*: an
+ordinary pass never reads again a folder that has not changed locally. Run
+*🔍 Check these folders* (in the *🔎 Changes on Proton…* window) once for each
+mapping; it is a full read of its Proton side, about 4 s per folder.
+
+### Signing in to Proton: the CLI and the probe
+
+The CLI and the probe **each have their own session**, kept in the Linux user's
+keyring: `ch.proton.drive/drive-sdk-cli` for the CLI,
+`proton-drive-cli-sync/events-probe` for the probe. They are never shared: the CLI
+renews its session without a lock between processes, and erases its keyring entry
+on some refusals; two programs on the same session would end up signing each other
+out.
+
+Signing in goes **through the browser**, for both: no credentials pass through this
+software (password and 2FA stay between the browser and Proton).
+
+- **From the editor**, *🔑 Sign in to Proton* signs in the CLI, then the probe. An
+  indicator says whether each session is valid; it updates at startup, when you
+  come back to the window, and when a pass fails to authenticate.
+- **The setup assistant** also checks that the probe is signed in **to the same
+  Proton account as the CLI**.
+- **From a terminal**:
+
+  ```bash
+  ./proton-drive auth login
+  proton-sync-events auth login
+  proton-sync-events auth status
+  ```
+
+**The keyring must be unlocked.** It only opens with the graphical session. While it
+is locked:
+
+- an engine pass stops at once with **exit code 2** and a clear message, without
+  uploading anything or touching the cache; scheduling treats it as a success and
+  tries again at the next trigger;
+- the real-time consumer writes a "⏳ Proton unreachable — markers kept, no pass
+  launched. …" line, keeps its markers and resumes on its own at login ("🔓 Session
+  opened — starting the pass.");
+- the probe cannot read the stream: two-way mappings are **paused** for that pass,
+  with a line saying why, and tried again on the next pass. Nothing is lost: Proton's
+  changes wait in the stream.
+
+For unattended passes (at night, after a reboot), keep a graphical session open. A
+keyring with an empty password unlocks without a session, but then leaves the
+Proton sessions readable at rest: a choice to make knowingly.
+
+**Two Proton accounts on one machine.** The CLI handles one account at a time per
+Linux user, since its credentials are in that user's keyring. For two Proton
+accounts, use **two Linux accounts**, each with its own graphical session and
+keyring. The lock, the cache and the queues live in each user's home folder
+(`~/.proton-drive-sync/`): both can run at the same time without getting in each
+other's way.
+
+### Running outside a session (linger)
+
+Without *linger*, `systemd --user` services (scheduling and real time) stop at
+logout. The real-time window shows its state and reminds you of the command, to run
+once per user with administrator rights:
+
+```bash
+sudo loginctl enable-linger <user>
+```
+
+Linger keeps the services running, not the keyring: without an open session, passes
+stop with code 2 as described above.
+
+### The NAS
+
+The NAS is optional: a fresh install starts in **local-only mode**. Tick "Use a
+NAS" in ⚙ Configuration to enable it; the assistant then takes you to the shared
+folder, the path correspondences, and the installation of the watcher on the NAS
+(two commands it provides). The details are in `INSTALLATION-realtime.md`,
+section 2.
 
 ---
+
+## Use
+
+### Mappings
+
+A *mapping* links a local folder (or file) to a parent folder on Proton: the content
+arrives in `<parent folder>/<source name>`. A user's mappings are kept in a JSON
+file (for example `mappings-me.json`), which the editor opens, changes and saves;
+one user can have several. For each mapping, the edit dialog sets:
+
+- the **type**: a folder, synced recursively, or a single file (useful for a
+  whitelist of sensitive files, such as encrypted containers);
+- the **sync mode**: *Upload* or *Two-way* (folders only);
+- **deletion**: whether the mapping may carry local deletions to the Proton trash;
+- what happens to **previous versions**: to the trash, or kept with the file
+  (Proton's version history);
+- its own **exclusions**, on top of the global exclusions;
+- the **source type** (local or NFS), detected and to be confirmed: it is used by
+  the mount guard.
+
+Names to exclude (trash folders, temporary files) are managed with the "Global
+exclusions" and "Mapping exclusions" buttons. A catalogue of recommended patterns
+per software is kept separately in `Temporary-files-exclusions.md`.
+
+### Priming, then the "Ready" indicator
+
+A new mapping must be **primed** once: *🌱 Prime cache* runs a full pass of the
+selected mappings (all of them, with no selection), during which real time and
+scheduling are paused and then restarted. Until a mapping is primed, real time
+does not handle it: it leaves it to the scheduled pass.
+
+The *Ready* column says where each mapping stands:
+
+- **✅**: ready for real time;
+- **✅✅**: ready, and its content has been checked by SHA1 (selecting the row shows
+  the date in the status bar). An upload mapping gets it after its first pass, then
+  after each "SHA1 check" pass; a two-way mapping as soon as it is primed, then
+  after each full check;
+- **⏳**: to be primed — never analysed, or its exclusions changed since;
+- **♻**: its Proton folder is gone, trashed or moved; the status bar says what to
+  do, and *♻ Reset mapping* recreates it from the files here;
+- **—**: a single-file mapping, with no tree to analyse.
+
+Changing an exclusion turns the mapping from ✅ back to ⏳: a reminder that it must
+be primed again.
+
+### Running a sync by hand
+
+*▶ Run sync* runs a pass on the selected mappings, or on all of them. Its options:
+
+- **Test (dry-run)**: shows what would be done, without transferring anything;
+- **Propagate deletions**: enables deletions for the mappings that allow them (see
+  "[Deletions](#deletion-propagation---delete)");
+- **SHA1 check** (under "Advanced options ▾"): compares the content of every file,
+  without trusting the previous pass — the only way to catch a change that kept the
+  size and the date. Slower: keep it for an occasional check, once a month for
+  example. On a two-way mapping, it runs the full check, which priming already
+  does;
+- **Verbose** and **❗ Errors only**: two filters of the output pane, which apply to
+  the lines to come. The log on disk always keeps everything.
+
+When a pass is refused by the mass-deletion guard, the editor lists the folders
+concerned and offers to run that pass again once, with the guard lifted for those
+folders only.
+
+### Scheduling
+
+The "⏰ Schedule…" window installs the timer in one click ("💾 Install / Update")
+and sets its frequency: daily, weekly (day and time) or hourly. With real time in
+place, this pass is mostly a safety net and is often set to weekly.
+
+**Deletions in the schedule.** The "Option B — propagate deletions in the schedule
+(--delete)" checkbox decides whether the scheduled pass deletes:
+
+- **unticked (Option A, additive)**: the scheduled pass uploads but never deletes.
+  Deletions only go when you run a pass with *Propagate deletions*;
+- **ticked (Option B, mirror)**: what is deleted locally goes to the Proton trash on
+  the next pass, for each mapping that allows it and subject to the guards.
+
+Start with Option A and run a few manual passes with deletion before moving to
+Option B. This checkbox also governs the two-way poll of real time (see below). It
+is set separately for each Linux user.
+
+The "📜 Run history…" button shows the last scheduled pass, or the one of a chosen
+day, with its result. Installation details, exit codes and the manual procedure are
+in `INSTALLATION-systemd.md`.
+
+### Real time
+
+The "⚡ Real-time…" window installs and drives the two daemons on the computer (the
+watcher and the consumer), sets the delays, pushes the mappings to the NAS and shows
+the live log. A local change is handled after a waiting delay (60 s by default,
+re-armed by each write): a folder being edited is only sent once the activity has
+settled. The full installation, NAS included, is in `INSTALLATION-realtime.md`.
+
+Real time never builds a large unknown tree: a folder that has not been analysed
+yet is left to the scheduled pass, which is one of the reasons to keep a schedule
+active.
+
+### Configuration
+
+The "⚙ Configuration…" dialog sets everything that varies from one installation to
+another, each setting with its "?" help button. The full list of keys is in the
+[technical guide](#settings-settingsjson). Changes apply the next time the
+interface starts and the next time the daemons restart.
+
+---
+
+# Part 2 — Technical guide
+
+This part describes how things work inside: file formats, the engine's decisions,
+guards, command line. It is not needed to use the application.
 
 ## Architecture
 
 ```
-mappings-user1.json          <- list of folders to synchronize
-mappings-user2.json           (one file per profile, edited via GUI or by hand)
+mappings-<name>.json        <- folders to sync (one file per set of mappings)
 
-proton_mapping_editor.py    <- Tkinter GUI (JSON editing, launching, scheduling, real-time)
-proton_sync.py              <- batch sync engine (core)
-mount_check.py              <- mount safety guard (mandatory for deletions)
-schedule_manager.py         <- GUI backend for the nightly timer (systemd --user)
-setup_wizard.py             <- setup assistant (first launch)
+proton_mapping_editor.py    <- Tkinter interface (editing, runs, scheduling, real time)
+setup_wizard.py             <- setup assistant
+proton_sync.py              <- engine (full passes, --subpath, command line)
+twoway.py                   <- engine of the two-way mappings
+twoway_events.py            <- reading the event stream through the probe, installing the probe
+syncdb.py                   <- sync database (SQLite) for two-way and tracking
+mount_check.py              <- mount guard (required for deletions)
+mapping_keys.py             <- mapping keys and overlaps (required for deletions)
+config.py, paths.py, i18n.py <- settings, paths, translation
+schedule_manager.py         <- systemd units of the schedule
+code_update.py              <- restarting the programs after a code update
+tray_indicator.py           <- system tray icon
+proton-sync-events          <- the events probe (binary installed by the application)
 
 # Real-time layer
-local_watcher.py            <- inotify watcher for local sources (local machine)
-nas_watcher.py              <- inotify watcher for NAS sources (runs on the NAS)
-realtime_consumer.py        <- consumer: reads markers, debounces, launches the engine
-realtime_manager.py         <- GUI backend for real-time (daemons, config, NAS push, queues)
-proton-nas-watch.service    <- NAS service (built by the app, installed on the NAS)
+local_watcher.py            <- inotify watcher of the sources (computer)
+nas_watcher.py              <- inotify watcher of the NAS sources (runs on the NAS)
+realtime_consumer.py        <- consumer: reads markers, waits, runs the engine
+realtime_manager.py         <- daemons, settings, push to the NAS, queues
+nas_selftest.py, nas_selftest_watcher.py <- NAS path-correspondence test
+proton-nas-watch.service    <- the NAS service (built by the application, placed on the NAS)
 
-~/.proton-drive-sync/       <- data folder (created automatically, per user)
+~/.config/proton-drive-cli-sync/settings.json  <- settings
+~/.proton-drive-sync/       <- data folder (created automatically, one per user)
     proton_sync.lock        <- lock
-    cache/                  <- folder fingerprint cache (per mappings file)
+    cache/                  <- folder fingerprints (per mappings file)
+    *.sync.sqlite           <- sync database (per mappings file)
     queue/                  <- real-time marker queue (local)
-    realtime.conf           <- real-time settings, written by the GUI
-/media/home_nas/proton-sync/ <- NAS side over NFS: config/ (pushed mappings) + queue/<account>/
+    realtime.conf           <- real-time settings, written by the interface
+    status.json, health.json, last-run.json, failures.log
+<NAS share>/proton-sync/    <- NAS side over NFS: scripts, config/ (pushed mappings), queue/<account>/
 ```
 
-### Mappings file format
+## Mappings file format
 
 TWO accepted formats (backward compatibility):
 
@@ -293,13 +512,15 @@ A second top-level key, `sync_mappings`, lists folders that sync both ways. `map
 - `direction`: `"twoway"` is the only value for now. An entry with any other direction (or an unknown `type`) is skipped with one log line; it is never run as an upload.
 - **No overlaps.** A two-way mapping may not overlap any other mapping, upload or two-way: not the same local folder, not a parent, not a subfolder. On the Proton side the arrival-folder rule above applies too. This is checked each time the file is loaded; a two-way mapping in conflict does not run, and the engine logs one line naming it and the reason. Upload mappings keep their behaviour. The check is `mapping_keys.sync_mapping_conflicts(sync_mappings, upload_mappings)`.
 - **Paused when the probe cannot be used.** A two-way mapping always uses the events probe. When the probe is missing, fails, is not signed in, times out or returns output that is not valid, the mapping is paused for that pass with one line saying why, counted in `twoway_paused`, and tried again on the next pass; the whole Proton side is never listed on its own. `--twoway-full-check` lists the whole Proton side and runs the mappings once, also when the probe fails.
-- **Folders.** A subfolder deleted on one side is followed on the other: here its files go to the holding folder, on Proton the folder goes to the Proton trash. Only with `--delete` and `allow_delete`; a folder that changed on the other side comes back instead, with a line saying why. Excluded names on Proton do not count as a change: they go to the trash with the folder.
+- **Folders.** A subfolder deleted on one side is followed on the other: here its files are deleted (only those still at the version last synced: Proton keeps that version in its trash), on Proton the folder goes to the Proton trash. Only with `--delete` and `allow_delete`; a folder that changed on the other side comes back instead, with a line saying why. Excluded names on Proton do not count as a change: they go to the trash with the folder.
 - **Renames and moves.** A file or folder renamed or moved on one side is renamed or moved on the other, not uploaded or downloaded again. Proton items are matched by their node id (kept from the previous pass), local ones by inode and SHA-1. It needs no `--delete`, and the mass-deletion guard does not count it. If the new name is already taken, the item is moved out of the mapping, or the row is in conflict, nothing is moved and the pass decides as before. If both sides moved the same item to different names, both names stay and one `ℹ` line says so. A failed rename or move is logged with `❌` and counted in `rename_failed` or `move_failed`.
-- **Events trigger.** Once per pass (and on every real-time tick), the events probe (`proton-sync-events`, see `experimental/events-probe`) reads the Proton event stream for every mapping of the file, in one run. The engine keeps the bookmarks and the picture of Proton in its sync database, and turns each event into a change of the two-way mapping it falls in (created, modified, revised, moved, removed); the changes wait there until a pass of that mapping completes, so a pass that stops loses nothing. A normal pass then looks only at the folders that matter: the parents of the changed paths, local folders where the disk differs from the last sync (found by walking the disk, no Proton call), and folders holding an item that is not settled. The listing of a folder stays the truth and every guard runs as in a full pass; a change never deletes anything by itself. A quiet pass makes no Proton listing call. The probe is found next to the scripts, then on the `PATH`; sign it in once with `proton-sync-events auth login`. One `[events]` line says how many changes there were and how many folders were looked at. The whole Proton side is listed, with a line saying why, when nothing is recorded yet for the mapping, when the picture of its Proton folder is not complete (a folder not read since the event stream has been followed: a new mapping, Proton asking to read everything again, a folder that came from elsewhere), when `--twoway-full-check` is given, when the watched folder was trashed or the volume lost, and after a full listing that did not finish. A deletion waiting for `--delete` is kept by its Proton folder: the next passes look at that folder again, no full listing. A single-file mapping always lists. A lost mount stops the pass before any scan; the changes wait for the next pass.
+- **Events trigger.** Once per pass (and on every real-time tick), the events probe (`proton-sync-events`, see `experimental/events-probe`) reads the Proton event stream for every mapping of the file, in one run. The engine keeps the bookmarks and the picture of Proton in its sync database, and turns each event into a change of the two-way mapping it falls in (created, modified, revised, moved, removed); the changes wait there until a pass of that mapping completes, so a pass that stops loses nothing. A normal pass then looks only at the folders that matter: the parents of the changed paths, local folders where the disk differs from the last sync (found by walking the disk, no Proton call), and folders holding an item that is not settled. The listing of a folder stays the truth and every guard runs as in a full pass; a change never deletes anything by itself. A quiet pass makes no Proton listing call. One `[events]` line says how many changes there were and how many folders were looked at. The whole Proton side is listed, with a line saying why, when nothing is recorded yet for the mapping, when the picture of its Proton folder is not complete (a folder not read since the event stream has been followed: a new mapping, Proton asking to read everything again, a folder that came from elsewhere), when `--twoway-full-check` is given, when the watched folder was trashed or the volume lost, and after a full listing that did not finish. A deletion waiting for `--delete` is kept by its Proton folder: the next passes look at that folder again, no full listing. A single-file mapping always lists. A lost mount stops the pass before any scan; the changes wait for the next pass.
+- **Upload mappings and the probe.** With the probe, upload folder mappings are followed too: a change made on Proton by something else than this application is signalled (the row is highlighted, *🔎 Changes on Proton…* lists it) and the next pass puts Proton back in line. A mapping shows ✅ in *Tracking* once every folder of it has been read since the event stream has been followed. Normal passes never read again a folder that did not change locally, so after installing the probe, run *🔍 Check these folders* once per mapping (a full read of its Proton side, about 4 s per folder).
 - **In the editor.** Both kinds show in one list; two-way rows end with ` ⇄`. The mapping dialog has a Sync mode choice (Upload or Two-way, folders only). Saving without changing a mapping leaves its entry as it was. Reset and Prime on a two-way mapping run `--twoway-full-check --only-source <source>` instead (no deletion), Move to another file writes it into the target's `sync_mappings` after the same conflict checks, and Wipe is refused: its Proton side can hold files that exist nowhere else.
 - **Upload mappings that overlap a two-way mapping** (in this file or in the other service's file) run with deletions held, in memory only, with a `[twoway-conflict]` log line; a remote wipe is refused for them. A two-way mapping that overlaps any mapping of the other service's file does not run.
+- **The full check.** A read of the whole Proton side (priming, reset, `--twoway-full-check`, or *SHA1 check*, which triggers it for a two-way mapping) examines every folder on both sides. Every file there is compared by SHA-1 with its last sync: the local SHA-1 is computed again, Proton's is read from its metadata. A change that kept the size and the date is therefore found. A full check that ends without failure is noted, and the mapping shows ✅✅ in *Ready*. An ordinary pass, on the other hand, picks the folders to examine without reading anything: the size, the date and the inode of each file, compared with the last sync.
 
-### Exclusions
+## Exclusions
 
 Two combined mechanisms, applying to **folders AND files**, by **name** (not full path):
 
@@ -317,11 +538,11 @@ An excluded folder is not visited at all (its entire content is ignored). An imp
 
 **Real-time safety guard (`sync_subpath`)**: when the watcher targets a subpath directly, the engine tests **every segment** of the path relative to the mapping root — the target itself (`__pycache__`, `logs`) **and its ancestors** (`.Trash-1000/info` is skipped because `.Trash-1000` matches `.Trash-*`). The engine then emits a line carrying the **stable tag `[subpath-excluded]`** (language-independent), which the consumer detects to display "🚫 excluded (name filtered) — nothing to sync" instead of an ambiguous "✓ ok". No upload, no remote creation, no deletion for those paths.
 
-Exclusions are managed visually in `proton_mapping_editor.py` ("Global exclusions" and "Mapping exclusions" buttons). A catalog of recommended patterns per application is maintained separately in `Temporary-files-exclusions.md`.
+Exclusions are managed in the editor ("Global exclusions" and "Mapping exclusions" buttons). A catalogue of recommended patterns per software is kept separately in `Temporary-files-exclusions.md`.
 
 ---
 
-## Engine behavior (`proton_sync.py`)
+## The upload engine (`proton_sync.py`)
 
 ### Detection logic
 
@@ -340,11 +561,9 @@ So the SHA1 is computed only for files whose date changed while their size did n
 
 `--verify-hash` extends the SHA1 comparison to **all** files of equal size, without trusting the last pass — the only way to catch a change that kept both the size and the date (a rewritten music tag, for instance; equivalent of robocopy's monthly `/MIR /IS`). It reads every file in full and bypasses the cache: reserve it for a periodic check, not daily use. Reading stays much shorter than listing the remote folders (in the order of 100 MiB/s from a NAS over gigabit).
 
-⚠ **After updating from a version older than v1.17.0, run one `--verify-hash` pass over all mappings** (in the interface: "SHA1 check" ticked, "Test (dry-run)" unticked). Earlier versions stopped at the size: a file modified at equal size was not sent, and its folder was still recorded in the cache as synced. Those stale copies stay on Proton until the file changes again; only this pass finds them. Once it has run, the mapping shows ✅✅ in the "Ready" column; a single ✅ on an older mapping means no such check is on record.
-
 ### Local cache (major optimization)
 
-**Problem solved**: without a cache, the engine makes one `filesystem list` call per visited folder, at ~1-2 s each. On User1's tree (the `Communs` folder alone contains **1890 subfolders**), a "nothing to do" pass would take tens of minutes to several hours.
+**Problem solved**: without a cache, the engine makes one `filesystem list` call per visited folder, at ~1-2 s each. On a tree of a few thousand folders, a "nothing to do" pass would take tens of minutes to several hours.
 
 **Solution**: `~/.proton-drive-sync/cache/<mapping_name>.cache` (JSON). For each successfully synced folder, we store a fingerprint: the folder's mtime + the sorted list of (name, size, mtime) of its direct files. On the next pass, if the local fingerprint is identical -> we **skip the CLI call entirely** ("⚡ cache valid") and just descend into subfolders. Result: a no-change pass drops from hours to seconds.
 
@@ -356,13 +575,18 @@ So the SHA1 is computed only for files whose date changed while their size did n
 - Atomic writes (tmp + rename) -> never a corrupted cache, even on a crash.
 - `--ignore-cache` forces a full pass (and rebuilds the cache on the fly, entry by entry).
 
-### Checkpoints (crash resilience)
+### Checkpoints and progressive persistence
 
 The cache is saved to disk **after each processed mapping entry** (not only at the end). So if the machine crashes or gets a `kill -9`, all the work of already-processed mappings is kept, and the resume skips what is already cached. Tested with `kill -9` mid-pass: clean resume.
 
+The cache is written **incrementally** (throttled), and a signal handler (SIGTERM/SIGINT) saves it before exiting. An interruption (Ctrl+C, service stop, power loss) therefore **no longer restarts from zero**:
+
+- On interruption: "⏹ Interrupted — cache progress saved" (shown only if the write succeeded, never a false promise).
+- On startup over a populated cache: "↺ Resuming on an existing cache — work already recorded won't be redone" (covers a power loss where the interruption message could not be shown).
+
 ### Lock (no simultaneous runs)
 
-`flock` on `~/.proton-drive-sync/proton_sync.lock`. Prevents two engine instances from running at the same time **under the same user** (e.g. cron firing during a manual pass). The lock is released automatically by the OS at process end — clean exit, kill, Ctrl+C or crash — so no orphan lock. Since it lives in the user's home, User1 and User2 (separate Linux sessions) never block each other.
+`flock` on `~/.proton-drive-sync/proton_sync.lock`. Prevents two engine instances from running at the same time **under the same user** (e.g. cron firing during a manual pass). The lock is released automatically by the OS at process end — clean exit, kill, Ctrl+C or crash — so no orphan lock. Since it lives in the home folder, two Linux users do not block each other.
 
 ### Automatic folder creation
 
@@ -377,7 +601,119 @@ The engine does not ask Proton again for what it already knows, each CLI call co
 
 If that direct listing fails, the engine falls back to the level-by-level check, which recreates what is missing: a folder deleted on Proton is restored at the first pass that touches it. A pass that re-examines everything (`--verify-hash`, `--ignore-cache`, first priming) thus costs about one call per folder.
 
-### Deletion propagation (`--delete`) — optional true mirror
+### Subtree completeness (`subtree_complete`) — the core guardrail
+
+The cache records, per folder, a **`subtree_complete`** flag: true only if the folder was fully traversed without failure AND all its non-excluded children are themselves complete. Completeness **propagates bottom-up**: a complete root implies its whole tree is complete.
+
+In real time (`--subpath`), the engine accepts the target when **either the target itself or its parent** is complete:
+
+- If the **parent** is complete, a **new** folder created inside it is handled immediately (the reference cache exists).
+- If the **target** is complete, it and its whole subtree have already been traversed without failure — stronger evidence still, and nothing unknown to build.
+- If neither is complete (an inherited "warm" root whose children were never traversed), real-time **defers to the scheduled pass** (exit code 3, "folder not analyzed yet — deferred"). It never launches a long discovery traversal.
+
+Testing the target as well as the parent matters because completeness propagates bottom-up over *all* non-excluded children: a single failing child makes the parent incomplete. Testing the parent alone would freeze every healthy sibling of a broken folder; the freeze is thus limited to the subtree actually at fault.
+
+A large, never-consolidated mapping therefore does not block real time: it waits for a full pass (priming or scheduling).
+
+### Folders that cannot be read
+
+A folder the engine cannot list — permissions changed at the source, an ACL, a mount — can never be analyzed. Its subtree stays incomplete, completeness never reaches the mapping root, and real-time is disabled for everything above it. The engine detected this and wrote it to the log from the start, but nothing carried the information once the pass ended: the window closes, the log scrolls, and a subtree silently stops being backed up.
+
+The engine therefore **publishes what it found**. At the end of every *full* pass it writes `health.json` in `~/.proton-drive-sync/`: per mapping, its completeness and the list of unreadable folders. The file is rewritten on every full pass **including when it is empty**, so a problem that has been fixed clears itself; a restricted pass (`--only-source`, `--reset-source`) merges instead of replacing, since it has no view of the mappings it did not traverse. A real-time pass never writes it.
+
+Three consumers read that one source:
+
+- The **tray icon** switches to the warning motif and its tooltip names the folders.
+- The **GUI** shows a dialog at the end of priming, listing the folders and stating plainly that their contents are not backed up while everything else synced normally.
+- The **real-time consumer** stops promising a resume that cannot happen: when a folder is cold *because a neighbouring folder cannot be read*, it says so and names the folder to fix, instead of "will be picked up as soon as its parent folder is indexed".
+
+Only unreadable folders are reported this way. The engine's other failures — a remote listing that fails, an upload refused, an orphan that could not be deleted — are transient and already retried on the next pass; reporting them would spend the warning for nothing.
+
+### Cache priming
+
+The GUI can **prime** one or more selected mappings: a full `--delete` (trash) pass restricted to the chosen mappings via the new engine argument **`--only-source`** (repeatable). Priming sets `subtree_complete` and makes those mappings "ready for real-time" from the very first pass (deletion is operational immediately for mappings that allow it).
+
+Orchestration is fully automatic and announced in the output:
+1. Proton session check (hard stop if expired).
+2. Stop the **consumer only** — the **watcher stays running**: real local changes on already-ready mappings keep being captured (markers kept, processed when the consumer returns) instead of being missed.
+3. Pause the scheduled timer (non-destructive stop).
+4. Prime with **visible progress**: count of analyzed folders (read from the cache) + current folder, streamlined display (one path per folder).
+5. Restart the consumer, **re-arm the timer** (`restart` recomputes the next `OnCalendar` — a plain `start` would leave `Trigger: n/a`).
+6. "X/Y mappings ready" summary.
+
+With no selection, priming covers all mappings. Multiple selection is done with Ctrl+A / Ctrl+click / Shift+click.
+
+### The "Ready" indicator (✅✅/✅/⏳/♻/—)
+
+The mappings table shows a status column:
+
+- **✅**: folder mapping ready for real-time (root `subtree_complete` AND current exclusion fingerprint identical to the one stored in the cache);
+- **✅✅**: ready, and its content has been checked by SHA1 (selecting the row shows the date in the status bar). The engine notes it when a full pass ends the mapping without failure after comparing its content at equal size: a "SHA1 check" pass, a `--ignore-cache` pass (command line), or the first pass of a mapping the cache did not know yet. It is only shown, the engine's decisions do not depend on it;
+- **⏳**: to be primed (never analyzed, OR exclusions changed since consolidation — see below);
+- **♻**: the last pass found its Proton folder gone, trashed or moved (the cache's `__meta__/dest_missing` mark; for a two-way mapping, the two-way engine's note);
+- **—**: file-type mapping (no tree to analyze, handled directly in real-time, no priming needed).
+
+For a two-way mapping, ✅ means the sync database knows it, and ✅✅ that a full check ended without failure.
+
+The indicator **recomputes the current effective exclusion fingerprint** (global + mapping-specific, reusing the engine's `Exclusions` class) and compares it to the cached one. Thus, **changing an exclusion immediately flips a mapping from ✅ back to ⏳**: a visual reminder that it must be re-primed. It refreshes on key events (edit mapping, add/remove a global or mapping exclusion, add/remove a mapping), **during priming** (mappings turn ✅ one by one — a per-mapping progress indicator), and via a slow timer (~30 s) to catch consolidations that happened outside the GUI (scheduling, real-time).
+
+### Marker deduplication at write time
+
+The watcher does not re-drop a strictly identical marker (same path AND same deletion intent) if one is already pending. Additions and deletions are never merged. A marker remains an **invitation to look** at a folder, never a guarantee of work: the disk state at processing time is authoritative.
+
+### Authentication
+
+The `--check-auth` probe (independent of the mappings file) can give a false positive when the CLI keeps a cached token. The engine therefore emits a **stable `[auth-failed]` tag** when a real pass fails to authenticate; the interface detects it and turns the indicator to "session expired", which then overrides the startup probe. A locked keyring makes the engine exit with code 2, without uploading anything or touching the cache.
+
+### Error handling
+
+- Local source not found -> skipped, message printed, processing continues.
+- Upload failure -> error message, the engine continues with other files, and the folder is not cached (retry at next pass).
+- **Proton API 500 errors**: temporary server hiccups. Harmless — since the affected files are not cached, the next pass catches them.
+- Ctrl+C interruption -> safe: on the next launch, already-uploaded files are recognized as unchanged and skipped.
+- **File names with glob metacharacters (braces, brackets…)**: the Proton CLI applies pattern expansion (glob) on local file paths passed to `filesystem upload`. A name like `{43ed69b5-...}.xpi` (typical of Thunderbird/Firefox extensions) is then interpreted as a pattern, matches no real file, and fails with "No paths matched". **Fix**: the engine automatically escapes the metacharacters `{ } [ ] * ?` by wrapping them in literal glob classes (`{` → `[{]`, etc.) before handing the path to the CLI. This is a Proton CLI bug (it should not glob explicitly provided paths) — worth reporting to Proton; meanwhile the workaround is transparent.
+
+### Performance
+
+- The CLI has a fixed cost per invocation (~1-8 s, mostly network/authentication latency).
+- The engine **batches uploads** into a single call per folder (`upload f1 f2 f3 ... destParent`) to amortize that fixed cost.
+- The first full pass on a virgin tree takes time (uploads + one creation and one `list` per folder). Subsequent passes are near-instant thanks to the cache.
+
+### Upload robustness, thumbnails and MIME detection (extensions)
+
+Three behaviors added after production observations. They target a backup whose **previews** are visible in Proton (web/mobile), not just recoverable files.
+
+**1. Case-sensitive MIME detection on the extension — automatic normalization.** *Fixed upstream in CLI 0.5.0: the media type is now detected correctly even with an uppercase extension. On first launch with 0.5.0 or later the application therefore turns this normalization **off** and tells you why — renaming your own files is no longer needed. You can turn it back on if you want your extensions normalized anyway, or to repair older uploads sent with an uppercase extension; that choice is then kept for good. The description below applies to older CLI versions.* The Proton CLI derives the MIME type from the **extension**, but **case-sensitively**: a file named `DOC.PDF` or `IMG.JPG` (uppercase extension) is mis-typed (`application/octet-stream`), which breaks **thumbnail, preview AND icon** in the Proton apps at once — silently, with no error. Confirmed side by side: `doc.pdf`/`photo.jpg` (lowercase) get their type and preview, byte-identical `DOC.PDF`/`PHOTO.JPG` do not. Applies to images **and** PDFs (and presumably any preview-able format).
+To fix this at the root **and** keep the cache coherent, the engine **renames the SOURCE**: any final extension containing uppercase letters is lowercased (`IMG_1949.JPG → IMG_1949.jpg`, base name unchanged). A single injection point (`sync_folder`) → covers **manual, priming/reset AND real-time**. Safety: directories and **excluded** files are never touched; on a **collision** with an existing target it **never** overwrites (suffix `_ProtonEditExt`, then a counter); `--dry-run` reports without renaming. **Scope (whitelist).** Since the only remaining purpose is to repair *older* uploads, and only preview-able formats ever had a thumbnail, normalization is limited to the extensions listed in `rename_ext_whitelist` (images, video, audio, documents — editable in ⚙ Configuration…). Renaming a router `.CFG` or a phone `.Backup` would modify one of your files without repairing anything — and if an external agent (a phone backup app, `rsync`…) recreates the original name on every pass, the collision guard turns an idempotent overwrite into an **unbounded pile-up**: one extra suffixed copy every night, on disk *and* on the Drive (observed in production, 12 copies of the same 6 KB file). An empty list means no restriction (historical behavior). **Duplicate suffixes** added by external agents are understood: `PHOTO.JPG (1)` is read as a photo and repaired to `PHOTO.jpg (1)`, the ` (1)` being restored untouched — without this, `splitext` yields an extension `.JPG (1)` that matches no list. Every rename is logged to `~/.proton-drive-sync/renamed-extensions.log`. Disable with `--no-rename-ext`. Note: renaming a file previously uploaded with an uppercase extension leaves a remote orphan (old name), cleaned by any `--delete` pass.
+
+> **Transient marker burst (real-time).** The *first* normalization of a tree renames many files at once; each rename is seen by the watcher as a pair of events (`DEL` of the old name + `ADD` of the new one), which drop real-time markers. This is **transient and self-resorbing**: on the next pass the files are already lowercase (no rename, no marker), and new files almost always arrive lowercase already. The consumer's **per-directory deduplication** also bounds the burst — ten files renamed in one folder = **one** sync of that folder, not ten. To avoid the burst entirely, do the first normalization via a **priming/reset** (`--delete` pass, consumer paused) rather than letting real-time discover everything.
+
+**2. Thumbnails impossible for some formats (TIFF/HEIC/AVIF) — auto `--skip-thumbnails`.** Even with a lowercase extension, the CLI **fails thumbnail generation** for these formats on Linux (`Failed to generate thumbnails … format not supported … require the OS codec`), and that failure fails the **whole** batch upload. Installing system codecs (`libheif`, `libaom`, `libdav1d`, `libtiff`) does **not** help — verified: already installed, TIFF still fails; the CLI (TypeScript/Bun) doesn't use the system image libraries. Engine response: on that specific signature it **re-uploads the file with `--skip-thumbnails`** → the file is saved (intact, encrypted; viewable with a third-party viewer or after downloading), only Proton's **built-in** preview is missing. For an in-Proton preview, convert to JPEG/PNG. Affected files are logged `NO-THUMBNAIL` in the failures log, with the exact reason. To send **every** file without a thumbnail, uncheck “Create thumbnails when sending” in ⚙ Configuration (`create_thumbnails`): each upload then passes `--skip-thumbnails`. Files are still backed up in full; only the preview in the Proton apps is missing. Files already on Proton are not touched.
+
+**3. Upload-failure isolation + dedicated log.** On a batch failure the CLI reports only a **count** (`N item(s) failed`), not the culprit — and the real reason is on **stdout** (not stderr). The engine then re-lists the remote (skipping what already landed), retries **file by file** to name the culprit and capture its exact reason, applies the auto-`--skip-thumbnails` above where relevant, and logs everything to `~/.proton-drive-sync/failures.log` (`❌ FAIL` = genuine failure; `⚠ NO-THUMBNAIL` = uploaded without a thumbnail). The GUI has an **"❗ Errors only"** toggle that re-filters the output to error lines only.
+
+**4. The CLI can freeze forever on an upload — engine-side circuit breaker.** Observed in production: on a 2 GiB upload the CLI stopped for **over 4 hours** at the very end of the transfer, holding the engine lock the whole time and stalling every other sync behind it, until a manual `kill`. Diagnosis: the CLI uploads 4 MiB blocks over a **pool of ~20 connections**; when one of them is dropped by an intermediate device during the quiet tail of a transfer, the reply never arrives, the process sleeps in `epoll_wait` and **no TCP timer is armed** — nothing at the network level will ever wake it. The engine therefore watches the upload it started (`Popen` + two pipe-draining threads; without them a full 64 KB buffer would block the CLI, creating the very problem being solved) and stops it after `cli_stall_minutes` of **total inactivity**, returning a failure so markers are kept and the folder is retried. What is sampled is `rchar` in `/proc/<pid>/io` (bytes read **by syscall**): `read_bytes` is unusable — the page cache serves the file, so it stays **frozen for minutes during a perfectly healthy transfer**. Instantaneous throughput does not discriminate either (a healthy final stretch still crawls at a few KB/min, same order as a freeze): **only duration separates them** — measured at 1 min 24 s for a healthy finalization, versus hours for a freeze. `cli_stall_max_kills` bounds *consecutive* attempts on the same destination: past the limit one pass is skipped and the counter resets — the folder is **never** permanently abandoned, since a backup that silently stops backing up is worse than the bandwidth it would save.
+
+**5. A failed remote listing is never taken for an empty folder.** A `filesystem list` with no answer looks like a genuinely empty folder; confusing the two would upload a whole folder again, retry one by one files already uploaded, or announce "0 items" for a folder that could not be counted. The listing therefore carries "did the read succeed", and every caller takes it into account: the folder is skipped (nothing uploaded, nothing deleted, one log line, picked up again on the next pass), the file is skipped, no blind batch retry, the count says "not measured", and the interface's destination browser **retries once** before showing a distinct message, without remembering the failure. The direction of the error is safe anyway: deletions are derived from what exists **remotely**, so an empty listing provides no candidate; a marker only says *"look at this folder"*, it never names a file to delete.
+
+**Observed matrix (three distinct levels).** "No thumbnail" ≠ "not viewable": the MIME type, the thumbnail and the built-in viewer are three separate things. Observed (with a correct lowercase extension):
+
+| Format (lowercase ext) | Type / icon | Thumbnail | Built-in viewer |
+|---|---|---|---|
+| jpg / png / webp | yes | yes | yes |
+| pdf | yes (PDF icon) | — (not an image) | yes |
+| bmp | yes | **no** | **yes (opens)** |
+| tiff / heic / avif | yes | no (codec) | no ("internal error") |
+
+Cross-cutting rule: **everything depends first on a lowercase extension** (otherwise wrong type → no icon, no thumbnail, no preview). Then, whether a correctly-typed file gets a thumbnail or opens in the viewer depends on Proton's per-format support. BMP is the telling example: correct type, no thumbnail, but viewable.
+
+### Live output
+
+The engine forces immediate output flushing (`line_buffering`), so with `| tee file.log` the log fills live (not in big blocks at the end).
+
+---
+
+## Deletion propagation (`--delete`)
 
 By default, the engine is **additive**: it sends new and modified files, but never deletes anything on Proton. That's a safety net (deleting a file from the NAS doesn't lose it on Proton). The `--delete` mode turns it into a **mirror**: what disappears locally also disappears on Proton.
 
@@ -387,6 +723,8 @@ By default, the engine is **additive**: it sends new and modified files, but nev
 2. **`allow_delete: true` on the mapping** (in the JSON, set via the GUI). Without it, that mapping stays additive even with `--delete`.
 
 This double level is deliberate: the JSON declares the intent, the command line arms the mechanism. It prevents a deletion from firing by accident (e.g. a routine scheduled pass).
+
+**A Proton folder that already holds content.** The first pass of a mirror sends to the Proton trash everything in its Proton folder that is missing locally. So when an upload folder mapping is saved with deletion (a new mapping, deletion just ticked, or its source or destination changed), the editor reads that Proton folder once, first level only, and compares it with the local folder by the engine's rule. If something would go, the *Content already on Proton* dialog lists it, one name per line, along with the subfolders that exist on both sides (their content is not read: what they hold on Proton and is missing locally goes too). *Enable anyway* saves the mapping as a mirror, *Save without deletion* saves it additive, *Back* returns to the dialog. Nothing is said when the folder does not exist yet, is empty, or holds nothing missing locally; a read that fails does not block saving. For the full list, run a pass with *Test (dry-run)* and *Propagate deletions* ticked.
 
 **Deletion mode** — set per mapping via `delete_mode`:
 
@@ -454,201 +792,11 @@ to keep. This is the recommended method: you see what you erase before erasing i
 This application deliberately does not automate that purge: it sends items to the
 trash, it does not decide to empty it.
 
-### Real-time logging
-
-The engine forces immediate output flushing (`line_buffering`), so with `| tee file.log` the log fills live (not in big blocks at the end). No need for the `-u` flag anymore.
-
-### Error handling
-
-- Local source not found -> skipped, message printed, processing continues.
-- Upload failure -> error message, the engine continues with other files, and the folder is not cached (retry at next pass).
-- **Proton API 500 errors**: observed during the first pass (temporary server hiccups on `drive-api.proton.me`). Harmless — since the affected files are not cached, simply re-running the script catches them. Confirmed in practice: the 2nd pass caught every file missed in the 1st.
-- Ctrl+C interruption -> safe: on the next launch, already-uploaded files are recognized as unchanged and skipped.
-- **File names with glob metacharacters (braces, brackets…)**: the Proton CLI applies pattern expansion (glob) on local file paths passed to `filesystem upload`. A name like `{43ed69b5-...}.xpi` (typical of Thunderbird/Firefox extensions) is then interpreted as a pattern, matches no real file, and fails with "No paths matched". **Fix**: the engine automatically escapes the metacharacters `{ } [ ] * ?` by wrapping them in literal glob classes (`{` → `[{]`, etc.) before handing the path to the CLI. This is a Proton CLI bug (it should not glob explicitly provided paths) — worth reporting to Proton; meanwhile the workaround is transparent.
-
-### Performance
-
-- The CLI has a fixed cost per invocation (~1-8 s, mostly network/authentication latency).
-- The engine **batches uploads** into a single call per folder (`upload f1 f2 f3 ... destParent`) to amortize that fixed cost.
-- The first full pass on a virgin tree takes time (uploads + one creation and one `list` per folder). Subsequent passes are near-instant thanks to the cache.
-
-### Usage
-
-```bash
-PROTON_DRIVE_CLI=~/Logiciels/Proton-drive/proton-drive \
-python3 ~/Logiciels/Proton-drive/proton_sync.py \
-~/Logiciels/Proton-drive/mappings-user1.json \
-2>&1 | tee ~/Logiciels/Proton-drive/logs/sync-$(date +%Y%m%d-%H%M).log
-```
-
-Options:
-
-- `--dry-run`: shows what would be done without transferring anything (and without touching the cache)
-- `--verify-hash`: compares all equal-size files by SHA1, without trusting the last pass (slower, reads every file; bypasses the cache; once after an update, then monthly use)
-- `--ignore-cache`: forces a full re-check on the Proton side (rebuilds the cache on the fly); without the record of the last pass, equal-size files are compared by SHA1, hence read in full
-- `--delete`: **master switch** for deletion propagation. Without it, no deletion. With it, every mapping with `allow_delete: true` propagates its local deletions to Proton, according to its `delete_mode` (trash/permanent) and subject to the mount guard. A name excluded on that mapping is removed from Proton too, unless the mapping asks to keep it (`excluded_remote`: `keep`, the checkbox in the mapping dialog). Global exclusions always remove the remote copy. If the mass-deletion guard is on (it is off by default), a folder that would lose too much at once is left untouched. Always test with `--dry-run` first.
-- `--allow-mass-delete`: with `--delete`, turns the mass-deletion guard off for this whole run only, even when the setting is on.
-- `--allow-mass-delete-in <remote folder>`: like `--allow-mass-delete`, but only for that remote folder (the Proton path shown by `[delete-guard]`). Repeat it for several folders; every other folder stays guarded. The editor passes it after you accept the offer that follows a refusal.
-- `--subpath <folder>` + `--mapping-source <source>`: processes only **one subfolder** of a given mapping, instead of sweeping everything. Deletions follow the same rules as a full pass, including `excluded_remote`. Used by the real-time layer (the consumer launches the engine targeted at the folder that just changed).
-- `--check-auth`: probes **only** authentication (is the keyring unlocked?) then exits — code 0 = OK, code 2 = locked. Doesn't take the lock, syncs nothing, doesn't touch the cache. Used by the real-time consumer to avoid launching passes doomed to exit code 2 while the session isn't open (reuses the engine's exact test, no duplicated logic).
-- `-v` / `--verbose`: also shows `unchanged` files, cache skips, and the raw JSON of each folder's first element
-- `--no-rename-ext`: **disables** extension normalization (see below; on by default).
-
-### Upload robustness, thumbnails and MIME detection (extensions)
-
-Three behaviors added after production observations. They target a backup whose **previews** are visible in Proton (web/mobile), not just recoverable files.
-
-**1. Case-sensitive MIME detection on the extension — automatic normalization.** *Fixed upstream in CLI 0.5.0: the media type is now detected correctly even with an uppercase extension. On first launch with 0.5.0 or later the application therefore turns this normalization **off** and tells you why — renaming your own files is no longer needed. You can turn it back on if you want your extensions normalized anyway, or to repair older uploads sent with an uppercase extension; that choice is then kept for good. The description below applies to older CLI versions.* The Proton CLI derives the MIME type from the **extension**, but **case-sensitively**: a file named `DOC.PDF` or `IMG.JPG` (uppercase extension) is mis-typed (`application/octet-stream`), which breaks **thumbnail, preview AND icon** in the Proton apps at once — silently, with no error. Confirmed side by side: `doc.pdf`/`photo.jpg` (lowercase) get their type and preview, byte-identical `DOC.PDF`/`PHOTO.JPG` do not. Applies to images **and** PDFs (and presumably any preview-able format).
-To fix this at the root **and** keep the cache coherent, the engine **renames the SOURCE**: any final extension containing uppercase letters is lowercased (`IMG_1949.JPG → IMG_1949.jpg`, base name unchanged). A single injection point (`sync_folder`) → covers **manual, priming/reset AND real-time**. Safety: directories and **excluded** files are never touched; on a **collision** with an existing target it **never** overwrites (suffix `_ProtonEditExt`, then a counter); `--dry-run` reports without renaming. **Scope (whitelist).** Since the only remaining purpose is to repair *older* uploads, and only preview-able formats ever had a thumbnail, normalization is limited to the extensions listed in `rename_ext_whitelist` (images, video, audio, documents — editable in ⚙ Configuration…). Renaming a router `.CFG` or a phone `.Backup` would modify one of your files without repairing anything — and if an external agent (a phone backup app, `rsync`…) recreates the original name on every pass, the collision guard turns an idempotent overwrite into an **unbounded pile-up**: one extra suffixed copy every night, on disk *and* on the Drive (observed in production, 12 copies of the same 6 KB file). An empty list means no restriction (historical behavior). **Duplicate suffixes** added by external agents are understood: `PHOTO.JPG (1)` is read as a photo and repaired to `PHOTO.jpg (1)`, the ` (1)` being restored untouched — without this, `splitext` yields an extension `.JPG (1)` that matches no list. Every rename is logged to `~/.proton-drive-sync/renamed-extensions.log`. Disable with `--no-rename-ext`. Note: renaming a file previously uploaded with an uppercase extension leaves a remote orphan (old name), cleaned by any `--delete` pass.
-
-> **Transient marker burst (real-time).** The *first* normalization of a tree renames many files at once; each rename is seen by the watcher as a pair of events (`DEL` of the old name + `ADD` of the new one), which drop real-time markers. This is **transient and self-resorbing**: on the next pass the files are already lowercase (no rename, no marker), and new files almost always arrive lowercase already. The consumer's **per-directory deduplication** also bounds the burst — ten files renamed in one folder = **one** sync of that folder, not ten. To avoid the burst entirely, do the first normalization via a **priming/reset** (`--delete` pass, consumer paused) rather than letting real-time discover everything.
-
-**2. Thumbnails impossible for some formats (TIFF/HEIC/AVIF) — auto `--skip-thumbnails`.** Even with a lowercase extension, the CLI **fails thumbnail generation** for these formats on Linux (`Failed to generate thumbnails … format not supported … require the OS codec`), and that failure fails the **whole** batch upload. Installing system codecs (`libheif`, `libaom`, `libdav1d`, `libtiff`) does **not** help — verified: already installed, TIFF still fails; the CLI (TypeScript/Bun) doesn't use the system image libraries. Engine response: on that specific signature it **re-uploads the file with `--skip-thumbnails`** → the file is saved (intact, encrypted; viewable with a third-party viewer or after downloading), only Proton's **built-in** preview is missing. For an in-Proton preview, convert to JPEG/PNG. Affected files are logged `NO-THUMBNAIL` in the failures log, with the exact reason. To send **every** file without a thumbnail, uncheck “Create thumbnails when sending” in ⚙ Configuration (`create_thumbnails`): each upload then passes `--skip-thumbnails`. Files are still backed up in full; only the preview in the Proton apps is missing. Files already on Proton are not touched.
-
-**3. Upload-failure isolation + dedicated log.** On a batch failure the CLI reports only a **count** (`N item(s) failed`), not the culprit — and the real reason is on **stdout** (not stderr). The engine then re-lists the remote (skipping what already landed), retries **file by file** to name the culprit and capture its exact reason, applies the auto-`--skip-thumbnails` above where relevant, and logs everything to `~/.proton-drive-sync/failures.log` (`❌ FAIL` = genuine failure; `⚠ NO-THUMBNAIL` = uploaded without a thumbnail). The GUI has an **"❗ Errors only"** toggle that re-filters the output to error lines only.
-
-**4. The CLI can freeze forever on an upload — engine-side circuit breaker.** Observed in production: on a 2 GiB upload the CLI stopped for **over 4 hours** at the very end of the transfer, holding the engine lock the whole time and stalling every other sync behind it, until a manual `kill`. Diagnosis: the CLI uploads 4 MiB blocks over a **pool of ~20 connections**; when one of them is dropped by an intermediate device during the quiet tail of a transfer, the reply never arrives, the process sleeps in `epoll_wait` and **no TCP timer is armed** — nothing at the network level will ever wake it. The engine therefore watches the upload it started (`Popen` + two pipe-draining threads; without them a full 64 KB buffer would block the CLI, creating the very problem being solved) and stops it after `cli_stall_minutes` of **total inactivity**, returning a failure so markers are kept and the folder is retried. What is sampled is `rchar` in `/proc/<pid>/io` (bytes read **by syscall**): `read_bytes` is unusable — the page cache serves the file, so it stays **frozen for minutes during a perfectly healthy transfer**. Instantaneous throughput does not discriminate either (a healthy final stretch still crawls at a few KB/min, same order as a freeze): **only duration separates them** — measured at 1 min 24 s for a healthy finalization, versus hours for a freeze. `cli_stall_max_kills` bounds *consecutive* attempts on the same destination: past the limit one pass is skipped and the counter resets — the folder is **never** permanently abandoned, since a backup that silently stops backing up is worse than the bandwidth it would save.
-
-**5. A failed remote listing is no longer taken for an empty folder.** `filesystem list` returning nothing used to be indistinguishable from a genuinely empty folder, and the engine concluded "nothing is up there yet". Consequences: a whole folder **re-sent**; after a failed batch, every file retried one by one **including those that had landed**; a single-file mapping re-sent on every pass; in the GUI destination browser, "(no subfolder)" displayed **and cached**, so re-expanding the node changed nothing (you had to close and reopen the window); and the pre-deletion message announcing "**0 elements**" for a folder it had failed to count. The listing now carries whether the read succeeded, and each caller acts on it: the folder is skipped (nothing sent, nothing deleted, one journal line, retried next pass), the file is skipped, no blind batch retry, the count reports "not measured", and the browser **retries once** before showing a distinct message without caching the failure. Note the direction of the error was already safe: deletions are derived from what exists **remotely**, so an empty listing yields no deletion candidate — a marker only says *"look at this folder"*, it never names a file to delete.
-
-**Observed matrix (three distinct levels).** "No thumbnail" ≠ "not viewable": the MIME type, the thumbnail and the built-in viewer are three separate things. Observed (with a correct lowercase extension):
-
-| Format (lowercase ext) | Type / icon | Thumbnail | Built-in viewer |
-|---|---|---|---|
-| jpg / png / webp | yes | yes | yes |
-| pdf | yes (PDF icon) | — (not an image) | yes |
-| bmp | yes | **no** | **yes (opens)** |
-| tiff / heic / avif | yes | no (codec) | no ("internal error") |
-
-Cross-cutting rule: **everything depends first on a lowercase extension** (otherwise wrong type → no icon, no thumbnail, no preview). Then, whether a correctly-typed file gets a thumbnail or opens in the viewer depends on Proton's per-format support. BMP is the telling example: correct type, no thumbnail, but viewable.
-
 ---
 
-## Current project status
+## Real time
 
-- OK: CLI installed and authenticated on Mint (User1 + User2, separate Linux accounts)
-- OK: upload test from NFS mount successful
-- OK: `proton_mapping_editor.py` functional (mapping editing + integrated sync launch + exclusion management)
-- OK: `proton_sync.py` calibrated on the real JSON output (claimedSize), with cache, checkpoints, lock, live log, auth check, exclusions
-- OK: **first full pass succeeded** on `mappings-user1.json` (~2960 folders cached) AND on `mappings-user2.json`
-- OK: 2nd pass validated — instant cache (~1m40 for User1 fully cached) + automatic catch-up of 500 errors
-- OK: **systemd automation operational** — `--user` timers armed for User1 (3:00 am) and User2 (3:02 am), linger enabled for both
-- OK: **exclusions** (trashes, temporary files) implemented and tested
-- OK: **deletion propagation (`--delete`)** — mount guard (`mount_check.py`), trash only (a `"permanent"` mapping behaves like `"trash"`), `excluded_remote` defaults to prune, cache enriched with `delete_synced`, dry-run validated under real conditions
-- OK: **glob fix** — file names with braces (Thunderbird extensions) now upload correctly
-- OK: **real-time layer** — inotify watchers (local + NAS), marker queue, debouncing consumer, full chain validated in production on both profiles (local AND NAS sources)
-- OK: **"⚡ Real-time…" window** — 5 sections (daemons, delays, NAS push + drift, NAS observation, queues) + live event log, auto refresh, screen-aware sizing
-- OK: **systemd daemons** — `proton-watch` + `proton-consume` (`--user`, installed/driven from the GUI); `proton-nas-watch` (system, on the NAS, observed without SSH)
-- OK: **auto push of mappings to the NAS** on save (+ version hash, drift indicator)
-- OK: **adjustable schedule frequency** (daily / weekly / hourly) from the GUI; GUI-first timer install
-- OK: **per-account NAS queue fix** (the consumer reads `queue/<account>` derived from the mapping, no more `$USER`); **per-mapping header** restored in the engine output
-- OK: **authentication short-circuit** — while the keyring is locked, the consumer writes a single "waiting for session login" line and resumes at login (no more "code 2" bursts); `--check-auth` probe reusing the engine's test; **validated at reboot**
-- OK: **scheduled pass retry on lock collision** — service switched to `Type=exec` + `Restart=on-failure` + `RestartSec=120` (bounded by `StartLimitBurst`): a collision with real-time no longer skips the nightly pass; installed for User1 + User2
-- OK: **mount-aware local watcher** — immediate watching + adaptive re-scan: catches up NAS sources mounted late at boot, and tracks mounts going down/up during the session (`➕`/`➖`/`🔄` log lines); **validated in an actual boot race**
-- OK: **real-time exclusion guard** — `sync_subpath` tests the target AND its ancestors (stable tag `[subpath-excluded]`), the consumer shows "🚫 excluded"; validated in production (`logs`, `__pycache__`, `.Trash-1000/info`)
-- OK: **exclusion-aware cache** — the exclusion set fingerprint enters the signature: an exclusion change forces reconciliation at the next `--delete` (automatic cleanup of newly excluded orphans, e.g. `.dtrash`, `thumbnails-digikam.db`). `"excluded_remote": "keep"` (the mapping dialog checkbox) leaves a copy excluded only on that mapping; global exclusions still clean up.
-- OK: **"Run history" panel** — last run isolated by start boundary (reliable after a reboot), date picker, success/failure summary; validated (the July 1st collision is visible there)
-- OK: **complete FR/EN internationalization** — GUI, engine, daemons, systemd descriptions; "🌍 Language…" selector, gettext catalog (766 messages), stable tag and multilingual markers for detections; validated in production in both languages
-- OK: **equal-size detection** — a file modified without a size change is compared by SHA1 as soon as its date changes, in scheduled passes and in real time alike; a file rewritten with identical content is not sent again; validated in production through real time
-- OK: **lighter existence checks** — a remote folder already known is no longer re-checked level by level; a pass that re-examines everything costs about one call per folder; validated in production
-- TO DO (optional): decide whether to enable `--delete` in the schedule (see Option A / Option B below)
-- TO DO (optional): schedule a periodic `--verify-hash` check (monthly /IS equivalent)
-- TO DO (optional): clean up `.caltrash` files uploaded before the exclusions were added
-- TO DO (deferred, User1's choice): exclusion-aware watchers; "show only what is synced" view in the real-time log
-
----
-
-## Priming, subtree completeness and control (July 2026 session)
-
-This section describes the behaviors added when full control from the GUI went into production. They all rest on one guiding principle: **real-time syncs day-to-day changes (targeted changes in already-known areas), while scheduling reconciles and builds the tree.** Real-time never builds a large unknown subtree.
-
-### Subtree completeness (`subtree_complete`) — the core guardrail
-
-The cache now records, per folder, a **`subtree_complete`** flag: true only if the folder was fully traversed without failure AND all its non-excluded children are themselves complete. Completeness **propagates bottom-up**: a complete root implies its whole tree is complete.
-
-In real time (`--subpath`), the engine accepts the target when **either the target itself or its parent** is complete:
-
-- If the **parent** is complete, a **new** folder created inside it is handled immediately (the reference cache exists).
-- If the **target** is complete, it and its whole subtree have already been traversed without failure — stronger evidence still, and nothing unknown to build.
-- If neither is complete (an inherited "warm" root whose children were never traversed), real-time **defers to the scheduled pass** (exit code 3, "folder not analyzed yet — deferred"). It never launches a long discovery traversal.
-
-Testing the target as well as the parent matters because completeness propagates bottom-up over *all* non-excluded children: a single failing child makes the parent incomplete. Testing the parent alone therefore froze every healthy sibling of a broken folder — a whole mapping could stop syncing in real time because of one folder. The freeze is now confined to the subtree that actually failed.
-
-A large, never-consolidated mapping therefore no longer blocks real-time: it waits for a full pass (priming or scheduling). This is the behavior that resolved the initial runaway of large mappings.
-
-### Folders that cannot be read
-
-A folder the engine cannot list — permissions changed at the source, an ACL, a mount — can never be analyzed. Its subtree stays incomplete, completeness never reaches the mapping root, and real-time is disabled for everything above it. The engine detected this and wrote it to the log from the start, but nothing carried the information once the pass ended: the window closes, the log scrolls, and a subtree silently stops being backed up.
-
-The engine therefore **publishes what it found**. At the end of every *full* pass it writes `health.json` in `~/.proton-drive-sync/`: per mapping, its completeness and the list of unreadable folders. The file is rewritten on every full pass **including when it is empty**, so a problem that has been fixed clears itself; a restricted pass (`--only-source`, `--reset-source`) merges instead of replacing, since it has no view of the mappings it did not traverse. A real-time pass never writes it.
-
-Three consumers read that one source:
-
-- The **tray icon** switches to the warning motif and its tooltip names the folders.
-- The **GUI** shows a dialog at the end of priming, listing the folders and stating plainly that their contents are not backed up while everything else synced normally.
-- The **real-time consumer** stops promising a resume that cannot happen: when a folder is cold *because a neighbouring folder cannot be read*, it says so and names the folder to fix, instead of "will be picked up as soon as its parent folder is indexed".
-
-Only unreadable folders are reported this way. The engine's other failures — a remote listing that fails, an upload refused, an orphan that could not be deleted — are transient and already retried on the next pass; reporting them would spend the warning for nothing.
-
-### Cache priming ("Prime cache" button)
-
-The GUI can **prime** one or more selected mappings: a full `--delete` (trash) pass restricted to the chosen mappings via the new engine argument **`--only-source`** (repeatable). Priming sets `subtree_complete` and makes those mappings "ready for real-time" from the very first pass (deletion is operational immediately for mappings that allow it).
-
-Orchestration is fully automatic and announced in the output:
-1. Proton session check (hard stop if expired).
-2. Stop the **consumer only** — the **watcher stays running**: real local changes on already-ready mappings keep being captured (markers kept, processed when the consumer returns) instead of being missed.
-3. Pause the scheduled timer (non-destructive stop).
-4. Prime with **visible progress**: count of analyzed folders (read from the cache) + current folder, streamlined display (one path per folder).
-5. Restart the consumer, **re-arm the timer** (`restart` recomputes the next `OnCalendar` — a plain `start` would leave `Trigger: n/a`).
-6. "X/Y mappings ready" summary.
-
-With no selection, priming covers all mappings. Multiple selection is done with Ctrl+A / Ctrl+click / Shift+click.
-
-### Per-mapping status indicator ("Ready" column ✅/⏳/—)
-
-The mappings table shows a status column:
-
-- **✅**: folder mapping ready for real-time (root `subtree_complete` AND current exclusion fingerprint identical to the one stored in the cache);
-- **✅✅**: ready, and its content has been checked by SHA1 (selecting the row shows the date in the status bar). The engine notes it when a full pass ends the mapping without failure after comparing its content at equal size: a "SHA1 check" pass, a `--ignore-cache` pass (command line), or the first pass of a mapping the cache did not know yet. Checks made before this note existed are taken once from the window's logs (`logs/`, passes from October 3, 2026 on, finished without failure). It is only shown, the engine's decisions do not depend on it;
-- **⏳**: to be primed (never analyzed, OR exclusions changed since consolidation — see below);
-- **—**: file-type mapping (no tree to analyze, handled directly in real-time, no priming needed).
-
-The indicator **recomputes the current effective exclusion fingerprint** (global + mapping-specific, reusing the engine's `Exclusions` class) and compares it to the cached one. Thus, **changing an exclusion immediately flips a mapping from ✅ back to ⏳**: a visual reminder that it must be re-primed. It refreshes on key events (edit mapping, add/remove a global or mapping exclusion, add/remove a mapping), **during priming** (mappings turn ✅ one by one — a per-mapping progress indicator), and via a slow timer (~30 s) to catch consolidations that happened outside the GUI (scheduling, real-time).
-
-### Proton browser authentication ("Sign in to Proton" button)
-
-CLI authentication is done **through the browser**: no credential passes through this software (password and 2FA stay between the browser and Proton). The GUI exposes a button that runs `proton-drive auth login`, streams its output (copyable fallback URL + success message) and updates a "connected / session expired" indicator.
-
-- **Automatic detection** at startup and on window focus (debounced): the display never stays stale.
-- **Source of truth = the real outcome.** The `--check-auth` probe (made independent of the mappings file) can return a false positive if the Proton CLI keeps a cached token. The engine therefore emits a **stable `[auth-failed]` tag** when a real pass fails to authenticate; the GUI detects it and corrects the indicator to "session expired", which then overrides the startup probe.
-
-### Progressive cache persistence
-
-The cache is written **incrementally** (throttled), and a signal handler (SIGTERM/SIGINT) saves it before exiting. An interruption (Ctrl+C, service stop, power loss) therefore **no longer restarts from zero**:
-
-- On interruption: "⏹ Interrupted — cache progress saved" (shown only if the write succeeded, never a false promise).
-- On startup over a populated cache: "↺ Resuming on an existing cache — work already recorded won't be redone" (covers a power loss where the interruption message could not be shown).
-
-### Marker deduplication at write time
-
-The watcher does not re-drop a strictly identical marker (same path AND same deletion intent) if one is already pending. Additions and deletions are never merged. A marker remains an **invitation to look** at a folder, never a guarantee of work: the disk state at processing time is authoritative.
-
-### Unified streamlined display (priming + manual pass)
-
-By default (*Detailed* unchecked), the GUI output shows only **one path per processed folder** (plus orchestration messages and errors), hiding the file-by-file detail and the CLI's technical output. Checking *Detailed* restores the full raw display. It sits in the output pane's toolbar, next to *Errors only*, because it is a **view** control: it applies to everything shown there — manual runs, priming and reset alike — and affects what is displayed from then on, not the lines already shown. **The disk log always keeps the full output.** A "✓ Nothing to update" message avoids an empty screen when everything is already in sync.
-
-### Infrastructure notes
-
-- **Proton session/keyring.** The session token has a limited lifetime and the keyring (GNOME Keyring) may lock with the session. A scheduled pass that fires while the keyring is locked cannot authenticate (markers kept, nothing sent). For **unattended scheduled passes** (overnight), either prevent the keyring from auto-locking, or schedule during hours when the session is active and unlocked.
-- **Scheduling is the safety net.** With `subtree_complete`, real-time defers not-ready areas; scheduling (or a manual pass) reconciles and builds them. Keeping a schedule active is therefore necessary for the whole to work — which has always been the role of the full pass.
-- **systemd pitfall.** A `systemctl start` on an `OnCalendar` timer does not recompute its next trigger (state `Trigger: n/a`). Use `restart` to re-arm the calendar.
-
-
----
-
-## Real-time synchronization
-
-The engine above is **batch**: it sweeps everything on each pass. Since June 30, 2026, a **real-time layer** sits on top of it to sync **as soon as a file changes**, without waiting for the scheduled pass. The batch then becomes a simple **safety net** (see "Scheduling": weekly pass), while real-time handles the day-to-day.
+A full pass sweeps every mapping. The **real-time layer** syncs **as soon as a file changes**, without waiting for the scheduled pass, which becomes a **safety net**. Guiding principle: **real time syncs the day-to-day (targeted changes in areas already known); scheduling reconciles and builds the tree.** Real time never builds a large unknown subtree (see "Subtree completeness").
 
 ### Principle and distributed watching
 
@@ -678,7 +826,7 @@ A **marker** is a small JSON file `{"path": "...", "delete": bool}` written by a
 - Local queue (local machine): `~/.proton-drive-sync/queue/`
 - NAS queue: `/home/nasuser/proton-sync/queue/<account>/`, seen over NFS on the local machine as `/media/home_nas/proton-sync/queue/<account>/`
 
-**Identity = account name, not Unix login.** The `<account>` comes from the mappings file name (`mappings-user1.json` → `user1`) — a convention shared by the NAS watcher (which writes into `queue/user1`), the consumer (which reads there) and the GUI. This is deliberately **independent of the Linux login**, which can differ (e.g. `myuser` for the `user1` account): relying on `$USER` would read the wrong NAS queue. (Bug fixed: the consumer now derives the account from the mappings file, no more `$USER`.)
+**Identity = the `account_name` setting, neither the Unix login nor the file name.** The `<account>` of the NAS queue is the NAS identity described in "[Settings](#settings-settingsjson)": the NAS watcher writes into `queue/<account>`, the consumer reads there, the interface pushes `config/mappings-<account>.json`.
 
 ### The consumer (`realtime_consumer.py`)
 
@@ -689,6 +837,10 @@ Runs in a loop (cycle ~30 s):
 - launches the engine on the single mature subfolder via `--subpath <folder> --mapping-source <source>` (and `--delete` if the mapping allows it) — so no full sweep, just what moved.
 
 A marker is only deleted **after** a successful pass; a failure (typically the lock held by a manual pass) **keeps** the marker for retry at the next cycle.
+
+For a two-way mapping, the consumer runs a pass of the mapping whose local side is limited to the reported folder (`--only-source <source> --twoway-local <folder>`).
+
+**The poll.** Every 30 s (spaced out more and more after failures), the consumer also runs `proton_sync.py <file> --twoway-poll` when the file has a two-way mapping, or when the probe is installed and the file has an upload folder mapping. It reads the event stream, syncs the two-way mappings from Proton, and checks that the Proton folder of each upload mapping is still in place. It propagates deletions only if the scheduled pass does (the "Option B" checkbox of the Schedule window). A quiet poll leaves no trace; a pause or a failure is reported once, and so is the return to normal.
 
 ### Pushing mappings to the NAS (+ version drift)
 
@@ -704,15 +856,15 @@ Button in the GUI toolbar, next to "⏰ Schedule…". Five sections:
 4. **NAS watcher (observation)**: reachability light + last activity (read-only).
 5. **Marker queues**: count + cleanup.
 
-Plus a **"Real-time events"** area that follows the daemons' journal live (`journalctl --user -f` on both units), and a **linger** reminder. The window auto-refreshes and adapts to the screen resolution (useful on User2's lower-resolution machine).
+Plus a **"Real-time events"** area that follows the daemons' journal live (`journalctl --user -f` on both units), and a **linger** reminder. The window auto-refreshes and adapts to the screen resolution.
 
 ### Daemons and systemd
 
 - **local machine**: two `systemd --user` services, `proton-watch.service` (→ `local_watcher.py`) and `proton-consume.service` (→ `realtime_consumer.py`), installed and driven **from the GUI** (the "Install / Update" button generates them, reloads systemd and enables them). `Restart=on-failure`, relaunched at session login.
   - **Mount-aware local watcher**: it immediately watches the sources already mounted (local ones right at startup) then **re-scans** the mounts — quickly at boot to pick up NAS sources as soon as they appear (a boot race no longer leaves it blind to the NAS for the whole session), then calmly to handle a mount going down or coming back during the session. Every change is logged (`➕` added, `➖` removed, `🔄` re-scan).
-  - **Consumer and locked keyring**: if the session isn't open (keyring locked), the consumer launches no doomed pass; it writes **a single** "⏳ Waiting for session login" line, keeps the markers, and **resumes automatically** at login ("🔓 Session opened — resuming"). It probes authentication via `proton_sync.py --check-auth`, the same detection as the engine (no duplicated logic).
+  - **Consumer and locked keyring**: if the session isn't open (keyring locked), the consumer launches no doomed pass; it writes **a single** "⏳ Proton unreachable — markers kept, no pass launched. …" line, which names both possible causes (session not open, or Proton temporarily unavailable), keeps the markers, and **resumes automatically** at login ("🔓 Session opened — starting the pass."). It probes authentication via `proton_sync.py --check-auth`, the same detection as the engine (no duplicated logic).
 - **NAS**: one **system** service `proton-nas-watch.service`, under a NAS account, built by the application for that account and installed **on the NAS** with two commands it provides (starts at boot, no session needed). Writing it yourself is also possible: see `INSTALLATION-realtime.md`, section 2. The GUI does not drive it — no SSH, no remote credentials — it **observes** it through the NFS queue. Each machine thus keeps its own daemons alive.
-- **Linger**: required for the daemons (and the nightly timer) to run outside an open session. Displayed and reminded by the GUI; enabled with `sudo loginctl enable-linger <user>` (once, admin rights).
+- **Linger**: required for the daemons (and the timer) to run outside an open session. Displayed and reminded by the GUI; enabled with `sudo loginctl enable-linger <user>` (once, admin rights).
 
 **Persistence across a reboot**: for real-time to restart at boot, three links must hold — network at boot, **NAS mounted at boot** (NFS mount in `/etc/fstab` with `_netdev`; a login-time mount would let the daemons start on empty mount points), and the keyring (which only unlocks at graphical session login). Without a session, markers pile up in the queue (nothing lost) and are processed at login. Even in a **boot race** (watcher started before the NFS mount is ready), the local watcher **catches up** the NAS sources as soon as they appear thanks to its re-scan (see above), so no source is lost for the session. Full details, fstab and check commands: `INSTALLATION-realtime.md`, "Persistence across a reboot".
 
@@ -726,102 +878,38 @@ The symmetric case on the **scheduled** side: if the real-time consumer holds th
 
 ### Known limitation (exclusions)
 
-The watchers do **not** apply the exclusions: they write a marker for every change, and the **engine** does the filtering. Since the `sync_subpath` guard (see "Exclusions" above), a marker on an excluded path — the target or one of its ancestors — is **cleanly skipped** by the engine (tag `[subpath-excluded]`) and the log shows "🚫 excluded" instead of a misleading "✓ ok". So a bit of **marker noise** remains (one `→ sync` + `🚫 excluded` line per burst of excluded writes), but no upload nor remote folder creation anymore. Making the watchers **exclusion-aware** — never creating the marker at all — remains a **deferred** improvement (see "Future ideas").
+The watchers do **not** apply the exclusions: they write a marker for every change, and the **engine** does the filtering. Since the `sync_subpath` guard (see "Exclusions" above), a marker on an excluded path — the target or one of its ancestors — is **cleanly skipped** by the engine (tag `[subpath-excluded]`) and the log shows "🚫 excluded" instead of a misleading "✓ ok". So a bit of **marker noise** remains (one `→ sync` + `🚫 excluded` line per burst of excluded writes), but no upload nor remote folder creation anymore. The watchers cannot yet avoid creating these markers.
 
 ---
 
-## Automatic scheduling (COMPLETED)
+## Scheduling (systemd)
 
-**The known problem** (confirmed by Reddit threads on "PD CLI on Linux Desktop - Cron"): the CLI needs the secrets keyring unlocked, which **classic cron does not provide** (minimal environment, no graphical session, no keyring). The `bash -ic` workaround seen on Reddit sets environment variables but NOT keyring access — that's the real root of the problem.
+The CLI needs the secret keyring unlocked, which **cron does not provide** (minimal environment, no graphical session). Scheduling is therefore a **`systemd --user` timer**, which runs in the context of the user's session. The "⏰ Schedule…" window **generates** `proton-sync.service` and `proton-sync.timer` in `~/.config/systemd/user/`, reloads systemd and enables the timer.
 
-**Chosen approach (better than cron), now in place**:
+Details kept in the generated units:
 
-- **`systemd --user` timer** (not cron) — runs in the user's session context, with natural keyring access. Files `proton-sync.service` + `proton-sync.timer`, installed under `~/.config/systemd/user/`.
-- **`loginctl enable-linger myuser` and `user2`** — so user services persist even without an active graphical login (enabled from User1's session, who is a sudoer; User2 is not).
-- **Keyring unlocking**: chosen approach = **graphical session kept permanently open on the local machine** (a dedicated home mini-PC). The keyring stays unlocked, no security compromise.
+- `OnCalendar` set from the window (daily, weekly, hourly); `Persistent=true` replays at boot a pass missed while the machine was off; `RandomizedDelaySec=300` staggers by a few minutes two users scheduled at the same time.
+- **`--delete` on `ExecStart`** when the "Option B" checkbox is ticked; it is the only switch for scheduled deletions, whatever the mappings file says.
+- `Type=exec` with `Restart=on-failure` and `RestartSec=120`: if real time holds the lock at trigger time, the pass exits with code 1 and systemd restarts it 2 minutes later (bounded by `StartLimitBurst=6` over one hour).
+- `SuccessExitStatus=0 2 4`: a locked keyring (2) or a changed Proton account (4) is not a failure to retry.
+- `RestartPreventExitStatus=5`: a pass that ran to the end with failures shows as failed, without being restarted.
+- `RuntimeMaxSec=6h`: a guard against a hang.
 
-**Handling a closed session (anti-blocking)**: the engine performs an authentication test (`filesystem list /`) at startup. If the keyring is locked (session not open), it exits cleanly with **code 2** and a clear message, uploading nothing and leaving the cache untouched. The service declares `SuccessExitStatus=0 2`, so systemd doesn't mark it as failed. The task retries at the next trigger (or as soon as the session reopens). No blocking, no corruption.
+**systemd trap.** A `systemctl start` on an `OnCalendar` timer does not recompute its next trigger (state `Trigger: n/a`): `restart` is needed. The application does it by itself.
 
-See the detailed guides `INSTALLATION-systemd.md` and `INSTALLATION-realtime.md` for the real-time layer.
-
-**Install and tune from the GUI (main path)**: the "⏰ Schedule…" window installs/updates the timer in one click (it **generates** `proton-sync.service` + `.timer`, reloads systemd and enables the timer — no manual copying). It also lets you choose the **frequency**: daily, **weekly** (day + time of your choice), or hourly. Manual copying (`cp` of the units) remains documented as a fallback.
-
-**Chosen systemd details**:
-
-- `OnCalendar` **configurable from the GUI**: `*-*-* 03:00:00` (daily 3 am) originally; with the real-time layer covering the day-to-day, this pass now serves as a **safety net** and is happily set to **weekly** (e.g. `Sun *-*-* 03:00:00`).
-- `Persistent=true` (catches up if the machine was off — precious for a weekly net: a missed pass replays at the next startup)
-- `RandomizedDelaySec=300` (staggers User1 and User2 by a few minutes so they don't hit the API at the same time)
-- `TimeoutStartSec=6h` (guard against a hang)
-
-### Run history (GUI)
-
-The **"📜 Run history…"** button (Schedule window) opens a panel to browse the scheduled service's journal — no dedicated log file: it reads the **systemd journal** (bounded and auto-purged, several months of history in practice).
-
-- **Default view: the last run**, isolated by its **start boundary** (last "Starting/Started proton-sync.service" line in the journal) — reliable even after a reboot, unlike systemd's runtime state (`InvocationID`), which is wiped on every restart.
-- **Summary at the top**: date + result ("✅ success", "❌ failure (code 1)" for a lock collision, "⏹ interrupted"). The detection markers recognize **both French and English** (the journal history stays readable after the i18n switch).
-- **Date picker** (zenity calendar) to jump to a specific day.
-
-This panel is what makes a skipped nightly pass (lock collision) visible at a glance — previously only spottable via `journalctl`.
-
-### Deletion and scheduling: Option A (current) vs Option B
-
-CRUCIAL point to understand: **setting `allow_delete: true` in the JSON is NOT enough for the schedule to delete.** The engine only performs deletion propagation when the `--delete` flag is passed at launch. The systemd service alone therefore controls whether the nightly schedule deletes or not — regardless of what the JSON contains.
-
-**Option A — ADDITIVE schedule (current configuration, recommended at first)**
-
-The systemd service launches the engine WITHOUT `--delete`:
-```
-ExecStart=/usr/bin/python3 /home/myuser/Logiciels/Proton-drive/proton_sync.py /home/myuser/Logiciels/Proton-drive/mappings-user1.json
-```
-Consequence: the 3 am passes are purely additive (they send, never delete). The JSON's `allow_delete: true` flags stay dormant at night. Deletions only propagate when the user launches manually with `--delete` (via the GUI by checking "Propagate deletions", or on the command line). This is the cautious mode: every deletion is controlled and watched.
-
-**Option B — MIRROR schedule (automatic deletions at night)**
-
-The systemd service launches the engine WITH `--delete`:
-```
-ExecStart=/usr/bin/python3 /home/myuser/Logiciels/Proton-drive/proton_sync.py /home/myuser/Logiciels/Proton-drive/mappings-user1.json --delete
-```
-Consequence: the 3 am pass becomes a true mirror. What is deleted locally disappears from Proton the following night (according to each mapping's `delete_mode`, and subject to the mount guard). Safety nets: the several-hour window before 3 am to notice a mistake, plus the Proton trash (for mappings in `trash` mode) — a trash you must **empty yourself** to reclaim the space.
-
-To switch from A to B: edit `~/.config/systemd/user/proton-sync.service`, append `--delete` to the `ExecStart` line, then:
-```bash
-systemctl --user daemon-reload
-systemctl --user restart proton-sync.timer
-```
-**Prerequisites before switching to Option B**: several uneventful manual `--delete` passes, and `mount_check.py` present next to `proton_sync.py` (otherwise deletions are refused). To be decided separately for User1 and for User2.
-
-**Current choice: Option A** (additive schedule, manual deletions only).
+The "📜 Run history…" reads the systemd journal (bounded and purged by systemd, several months of history in practice): the last run is isolated by its start line, which stays reliable after a reboot, and its summary recognizes the markers of every language. Exit codes, manual installation and commands: `INSTALLATION-systemd.md`.
 
 ---
 
-## Internationalization (i18n)
+## Settings (settings.json)
 
-The project is **bilingual French/English**, via **GNU gettext** (standard Python module):
-
-- **Source language = English** (the code's strings, `msgid`) — GitHub convention: future translators start from English. **French** is restored by the catalog `locale/fr/LC_MESSAGES/proton-sync.po` (the translation source, editable with Poedit) compiled into `.mo` (shipped binary).
-- **Language resolution**, identical everywhere (GUI, engine, daemons) via `i18n.py`: **1)** explicit preference in `settings.json` (`{"language": "fr"}`) → **2)** otherwise the system language (`LANG`) → **3)** otherwise English. The **"🌍 Language…"** selector in the GUI writes `settings.json`; the change applies at the GUI's **next launch** and at the daemons' **next restart**.
-- **NAS case (no GUI)**: the NAS keeps its settings beside its scripts, in `/home/nasuser/proton-sync/settings.json` (the move to `~/.config` is for desktops only). "💾 Install / Update" writes the interface language of the account that pushes into that file, along with the scripts and `locale/`, so the NAS follows the language chosen in ⚙ Configuration with nothing to edit by hand (with "auto", the language the interface is shown in). Restart the NAS watcher to apply it; the install message gives the command. When several accounts share the NAS, the last one to push sets the language. Without that file, the NAS watcher follows the NAS's system language. Without `i18n.py`/`locale/`, nothing breaks: messages stay in English (guarded import, same pattern as `mount_check`).
-- **External programs**: zenity (calendar) is launched with an adjusted locale environment (`i18n.subprocess_env()`) so its own UI follows the chosen language rather than the system's. Limitation: displaying a language requires its locale to be **generated** on the system (`locale -a`).
-- **systemd unit descriptions**: generated **in the current language at "Install / Update" time**, then frozen inside the `.service`/`.timer` files (the nature of systemd) — redo an Install/Update after a language change to rewrite them.
-- **`build_locales.sh`**: a **development** tool only (recompile the `.po` files after editing; requires the `gettext` package). Never required in production.
-
-**Contributor notes** (lessons learned the hard way):
-
-- **Never use `_` as a throwaway variable** (`ok, _ = f()`) in a marked file: it shadows gettext's `_` for the whole function (`UnboundLocalError`). Use `_err`, `_x`, etc. Systematic audit before shipping.
-- **Detections decoupled from displayed text**: everything machine-parsed goes through **stable tags** outside translation (`[subpath-excluded]`) or **multilingual marker lists** (`"Terminé."`/`"Done."` in `_parse_result`) — never through the translated string alone.
-- No `_(f"...")`: interpolation would happen before translation. Use `_("... {x}").format(x=...)`.
-
----
-
-## Configuration (settings.json) and local-only mode
-
-Since the "configuration" work package, everything that varies from one installation to another is **externalized in `settings.json`** — nothing essential remains hard-coded. The file is `~/.config/proton-drive-cli-sync/settings.json` (`$XDG_CONFIG_HOME/proton-drive-cli-sync/settings.json` when that variable is set). The file beside the scripts is no longer read. If an older install still has that file and the new one does not exist yet, the first run copies it once (mode 0600) and leaves it in place. A backup of the scripts folder no longer includes the configuration: also back up `~/.config/proton-drive-cli-sync`, or `$XDG_CONFIG_HOME/proton-drive-cli-sync` when that variable is set. The editor says this once, the first time it opens after the copy. `PROTON_SYNC_SETTINGS`, when set, selects that file instead and does not start the copy. The **`config.py`** module is the single source of truth, shared by the engine, the GUI and the daemons (tolerant import: without it, every file falls back to its historical defaults). The Configuration window shows the path of the file in use.
+Everything that varies from one installation to another is in `settings.json`. The file is `~/.config/proton-drive-cli-sync/settings.json` (`$XDG_CONFIG_HOME/proton-drive-cli-sync/settings.json` when that variable is set). The file beside the scripts is no longer read. If an older install still has that file and the new one does not exist yet, the first run copies it once (mode 0600) and leaves it in place. A backup of the scripts folder no longer includes the configuration: also back up `~/.config/proton-drive-cli-sync`, or `$XDG_CONFIG_HOME/proton-drive-cli-sync` when that variable is set. The editor says this once, the first time it opens after the copy. `PROTON_SYNC_SETTINGS`, when set, selects that file instead and does not start the copy. The **`config.py`** module is the single source of truth, shared by the engine, the GUI and the daemons (tolerant import: without it, every file falls back to its historical defaults). The Configuration window shows the path of the file in use.
 
 **Available settings** (GUI dialog **"⚙ Configuration…"**, each with its own "?" help button written for non-programmers; or edit the JSON directly — see `settings.example.json`):
 
 | Key | Default | Role |
 |---|---|---|
-| `language` | `"auto"` | Interface language (pre-existing, "Language…" dialog) |
+| `language` | `"auto"` | Interface language (⚙ Configuration). `"auto"` follows the system language |
 | `nas_enabled` | `false` | **NAS mode switch.** When `false` (**local-only** mode), the application **never** tries to reach a NAS: no mappings push, no NAS queue polling in the consumer, NAS sections **hidden** in the Real-time window — a clean cut, not "try then fail" |
 | `nas_mount_path` | `"/media/home_nas"` | NFS mount point where the NAS's `proton-sync/config` and `proton-sync/queue` live |
 | `proton_cli_path` | `null` | Path to the Proton CLI binary. `null` = default resolution. Priority order shared everywhere: **`PROTON_DRIVE_CLI` environment variable > this setting > `<scripts folder>/proton-drive`**. When set, the generated systemd units use it too |
@@ -840,7 +928,7 @@ Since the "configuration" work package, everything that varies from one installa
 
 Changes apply at the **next launch** of the GUI and the **next restart** of the daemons (like the language). The file is written atomically and **preserves unknown keys**.
 
-**Unified data folder.** The cache, the real-time queue and the logs now live under a single parent: `~/.proton-drive-sync/` (`cache/`, `queue/`, `realtime.conf`, `failures.log`, `renamed-extensions.log`, `proton_sync.lock`). On the first run after the update, an **automatic migration** renames the legacy locations (`~/.proton_sync_cache`, `~/.proton_sync`, `~/.proton_sync.lock`) into the new tree — a **rename** within the same filesystem: instantaneous, content untouched, **no cache re-scan**. Idempotent (several processes may start at the same time) and resilient (on failure, the legacy paths keep being used for the current run).
+**Data folder.** The cache, the sync database, the real-time queue and the logs live under `~/.proton-drive-sync/` (`cache/`, `queue/`, `realtime.conf`, `failures.log`, `renamed-extensions.log`, `proton_sync.lock`).
 
 **Path hygiene.** The locations of the scripts themselves (engine, watchers, run logs) are **not** settings: each file derives them from its own location (`__file__`, as `i18n.py` always did). Installing the whole folder elsewhere (`/opt/…`, another home) works without configuring anything.
 
@@ -854,52 +942,188 @@ Changes apply at the **next launch** of the GUI and the **next restart** of the 
 
 **Automatic script sync to the NAS.** On every real-time "Install/Update", the workstation pushes to `proton-sync/` on the NAS the files the NAS watcher depends on (`nas_watcher.py`, `local_watcher.py`, `config.py`, `i18n.py`, `paths.py`, `mount_check.py`, `nas_selftest.py`, `nas_selftest_watcher.py` + `locale/`), as a differential copy (only changed files), and writes `settings.json` there with the interface language (the only setting the NAS reads). This avoids the partial-deployment trap — a stale `config.py` on the NAS puts the service into a silent crash loop. When `nas_service_account` is set, it also **builds** the `proton-nas-watch.service` file for that account and that folder (the path as the NAS sees it, read from the NFS mount) and drops it next to the scripts. It is never installed remotely (that needs sudo): when its content changes, the install message gives the full command to run on the NAS (copy into `/etc/systemd/system/`, `daemon-reload`, `enable`, `restart`).
 
-**NAS script drift alert.** Since "Install/Update" is no longer used day to day (the daemons reload themselves), nothing flagged that a script deployment to the NAS was still pending — the NAS could silently keep stale code. The consumer therefore periodically compares (at startup then every ~5 min, only when the NAS is reachable) the workstation's scripts and catalogs against their NAS copies — by sha256, over the exact same files the push would copy — and records the verdict in `status.json`. On a mismatch: the **tray icon** switches to the purple motif with an **amber "!" badge**, and the **real-time window** shows a warning in section 4 ("⚠ NAS scripts out of date — run Install/Update to push them, then restart the NAS watcher"). Both displays read the **same field** (a single source of truth). A single click on **Install/Update** pushes the files; the next check, seeing them in sync, **clears the alert on its own** (the push happens **before** the daemons restart, so the consumer's startup check already sees the NAS up to date). The alert never lights up in local-only mode or when the NAS is absent — nothing to push by design.
+**NAS script drift alert.** "Install/Update" is not used day to day (the daemons reload themselves): without an alert, the NAS could keep stale code with nothing saying so. The consumer periodically compares (at startup then every ~5 min, only when the NAS is reachable) the workstation's scripts and catalogs against their NAS copies — by sha256, over the exact same files the push would copy — and records the verdict in `status.json`. On a mismatch: the **tray icon** switches to the purple motif with an **amber "!" badge**, and the **real-time window** shows a warning in section 4 ("⚠ NAS scripts out of date — run Install/Update to push them, then restart the NAS watcher"). Both displays read the **same field** (a single source of truth). A single click on **Install/Update** pushes the files; the next check, seeing them in sync, **clears the alert on its own** (the push happens **before** the daemons restart, so the consumer's startup check already sees the NAS up to date). The alert never lights up in local-only mode or when the NAS is absent — nothing to push by design.
 
-**Restart after a code update (workstation).** A program that keeps running keeps the code it loaded at startup, even after new files are dropped into the application folder. The real-time consumer, the local watcher and the tray icon therefore watch the application's code (date and size of each `.py` and `.mo`) and restart themselves onto it, in place (same process, nothing for systemd to report), once the new files have stayed unchanged for one minute and all compile. The consumer checks between two cycles, never during a pass; the watcher at its periodic mount re-scan; the icon at its refresh. The main window shows a yellow reminder, "The application was updated: close and reopen this window.", and reopens itself as soon as nothing would be lost: no unsaved mapping change, no sync, priming or reset running, no other window open. The next time it opens, it lists once what restarted and when ("Update applied"). The NAS watcher is not concerned: it still needs `sudo systemctl restart proton-nas-watch.service`, and the alert above says so. Versions older than this mechanism do not have it: after installing this one, use "💾 Install / Update" once and restart the tray icon by hand.
+**Restart after a code update (workstation).** A program that keeps running keeps the code it loaded at startup, even after new files are dropped into the application folder. The real-time consumer, the local watcher and the tray icon therefore watch the application's code (date and size of each `.py` and `.mo`) and restart themselves onto it, in place (same process, nothing for systemd to report), once the new files have stayed unchanged for one minute and all compile. The consumer checks between two cycles, never during a pass; the watcher at its periodic mount re-scan; the icon at its refresh. The main window shows a yellow reminder, "The application was updated: close and reopen this window.", and reopens itself as soon as nothing would be lost: no unsaved mapping change, no sync, priming or reset running, no other window open. The next time it opens, it lists once what restarted and when ("Update applied"). The NAS watcher is not concerned: it still needs `sudo systemctl restart proton-nas-watch.service`, and the alert above says so.
 
 **NAS side**: `nas_watcher.py` no longer has a hard-coded prefix list (`/media/nas1`…) — it filters on the **`source_kind == "nfs"`** field already present in every pushed mapping (same information, zero duplication). Its base folder remains configurable via `--config-dir`/`--queue-dir`. With no NAS mapping at all, it waits instead of exiting: it answers correspondence tests, says in its log whether nothing was pushed or every mapping is local, and picks up the first NAS mapping pushed within 30 s.
 
 ---
 
-## Project reference files
+## The command line
 
-The project's main files:
+```bash
+cd <application folder>
+python3 proton_sync.py mappings-me.json 2>&1 | tee logs/sync-$(date +%Y%m%d-%H%M).log
+```
 
-- `proton_mapping_editor.py` — Tkinter GUI (mapping editing, launching, exclusions, deletion settings, Schedule and Real-time windows)
-- `proton_sync.py` — batch engine (cache, checkpoints, lock, live log, exclusions, deletions, glob fix, `--subpath`)
-- `mount_check.py` — **mount safety-guard module, MANDATORY next to `proton_sync.py`** for deletions to work (nfs/local detection, blocking when the NAS is down)
-- `schedule_manager.py` — GUI backend for the nightly timer (generation/installation of the `--user` systemd units)
-- `local_watcher.py` — inotify watcher for local sources (local machine)
-- `nas_watcher.py` — inotify watcher for NAS sources (**runs on the NAS**)
-- `realtime_consumer.py` — real-time consumer (markers, debounce, targeted engine launch)
-- `realtime_manager.py` — GUI backend for real-time (daemons, `realtime.conf`, NAS push, drift, queues)
-- `setup_wizard.py` — setup assistant (from the CLI to a system that only waits for mappings)
-- `proton-nas-watch.service` — systemd unit for the NAS watcher, built by the application for the NAS account you give and dropped into `proton-sync/` (to install on the NAS)
-- `mappings-user1.json` — User1's config (living file, modified regularly)
-- `mappings-user2.json` — User2's config
-- `i18n.py` — translation foundation (language resolution, gettext, `settings.json`) — **required next to the other `.py` files**, local machine AND NAS
-- `locale/` — translation catalogs (`fr/LC_MESSAGES/proton-sync.po` + compiled `.mo`, `.pot` template) — local machine AND NAS
-- `build_locales.sh` — dev tool: catalog recompilation (never required in production)
-- `~/.config/proton-drive-cli-sync/settings.json` — settings (created by the GUI). Not beside the scripts. `$XDG_CONFIG_HOME/proton-drive-cli-sync/settings.json` when that variable is set. A backup of the scripts folder does not include it. On the NAS, `proton-sync/settings.json` beside the scripts instead, written by "💾 Install / Update" (language only).
-- `Temporary-files-exclusions.md` — catalog of recommended exclusion patterns per application (separate reference)
-- `INSTALLATION-systemd.md` — nightly timer installation guide
-- `INSTALLATION-realtime.md` — real-time layer installation guide
-- this `.md` file
+Options:
+
+- `--dry-run`: shows what would be done without transferring anything (and without touching the cache)
+- `--verify-hash`: compares all equal-size files by SHA1, without trusting the last pass (slower, reads every file; bypasses the cache; occasional use, monthly for example). On a two-way mapping, runs the full check (`--twoway-full-check`)
+- `--ignore-cache`: forces a full re-check on the Proton side (rebuilds the cache on the fly); without the record of the last pass, equal-size files are compared by SHA1, hence read in full
+- `--delete`: **master switch** for deletion propagation. Without it, no deletion. With it, every mapping with `allow_delete: true` propagates its local deletions to the Proton trash, subject to the mount guard. A name excluded on that mapping is removed from Proton too, unless the mapping asks to keep it (`excluded_remote`: `keep`, the checkbox in the mapping dialog). Global exclusions always remove the remote copy. If the mass-deletion guard is on (it is off by default), a folder that would lose too much at once is left untouched. Always test with `--dry-run` first.
+- `--allow-mass-delete`: with `--delete`, turns the mass-deletion guard off for this whole run only, even when the setting is on.
+- `--allow-mass-delete-in <remote folder>`: like `--allow-mass-delete`, but only for that remote folder (the Proton path shown by `[delete-guard]`). Repeat it for several folders; every other folder stays guarded. The editor passes it after you accept the offer that follows a refusal.
+- `--subpath <folder>` + `--mapping-source <source>`: processes only **one subfolder** of a given mapping, instead of sweeping everything. Deletions follow the same rules as a full pass, including `excluded_remote`. Used by the real-time layer (the consumer launches the engine targeted at the folder that just changed).
+- `--install-probe`: downloads and installs the events probe that this version of the code expects (see "[The events probe](#the-events-probe)"), then exits — code 0 = installed, code 1 = not installed.
+- `--twoway-full-check`: lists the whole Proton side of the two-way mappings and runs them once, also when the probe fails.
+- `--check-auth`: probes **only** authentication (is the keyring unlocked?) then exits — code 0 = OK, code 2 = locked. Doesn't take the lock, syncs nothing, doesn't touch the cache. Used by the real-time consumer to avoid launching passes doomed to exit code 2 while the session isn't open (reuses the engine's exact test, no duplicated logic).
+- `-v` / `--verbose`: also shows `unchanged` files, cache skips, and the raw JSON of each folder's first element
+- `--no-rename-ext`: **disables** extension normalization (see below; on by default).
+- `--only-source <source>`: restricts a full pass to the mappings whose source is listed (repeatable). Priming and *Run sync* on a selection use it.
+- `--reset-source <source>`: resets these mappings (repeatable): purges their cache entries, then rebuilds them with a targeted `--delete` pass, like priming. `--wipe-remote`, with it only, first moves their Proton folder to the trash.
+- `--accept-account-change`: accepts a change of Proton account (see "Proton account change"). Priming and reset pass it by themselves.
+- `--check-lock`: only says whether another pass holds the lock — code 0 = free, code 1 = held.
+- `--twoway-reset`: with `--only-source`, forgets what these two-way mappings remember, then reconciles them as on the first pass: what is only here is uploaded, what is only on Proton is downloaded, nothing is deleted.
+- `--twoway-poll` and `--twoway-local <folder>`: used by the real-time consumer (the poll, and a two-way pass limited to one local folder).
+
+**Exit codes**: 0 = finished without failure; 1 = lock held, or the CLI does not start; 2 = authentication impossible; 3 = `--subpath` on a folder not analysed yet; 4 = Proton account changed; 5 = pass finished with at least one failure or one refused deletion; 6 = two-way sync paused (poll). The last line of a pass is a `[run-result]` JSON object (code, mode, counters); `~/.proton-drive-sync/last-run.json` keeps the last full pass and the last `--subpath` pass.
 
 ---
 
-## Future ideas
+## The Proton CLI: what to know
 
-### Longer-term ideas
+### Roots available on Proton Drive
 
+`filesystem list /` returns the account roots:
 
-- **Exclusion-aware watchers** (deferred, User1's choice): ignore an event matching an exclusion BEFORE writing the marker, to stop generating markers and empty syncs (e.g. `__pycache__`).
-- **"Show only what is synced" view** in the real-time log (deferred): easy level = GUI filter following only `proton-consume.service` (hide the watcher's ADD/DEL lines); deep level = stop displaying empty syncs (the engine must distinguish "sent" from "nothing to do").
-- Structured logs (JSON) alongside the console output, to ease post-mortem analysis
-- Notification (email or desktop pop-up) on error during a scheduled task
-- Per-pass statistics (duration, files transferred, total volume) in a history file
-- Automatic retry of 500 errors within the same pass (instead of waiting for the next one) — small `time.sleep` + 2-3 attempts
+```
+/my-files               <- main personal space (the one we use)
+/devices                <- files deposited by the official sync clients
+                           (contains "Windows DESKTOP-01" and "Windows MYPC_VM"
+                            from previous WinBoat installations)
+/shared-by-me
+/shared-with-me
+/trash
+/albums
+/photos
+/photos-shared-by-me
+/photos-shared-with-me
+/photos-trash
+```
+
+**Sync to `/my-files`, not `/devices`.** The `/devices` section is reserved for official sync clients (each subfolder carries its own machine metadata). Writing there via the CLI would risk conflicts with the native Linux client. `/my-files` is the canonical, stable space; sharing with another person is done from the web interface.
+
+### Syncing into a "Shared with me" folder
+
+A mapping can also target a folder someone shared with you (`/shared-with-me/...`) — for instance a collaborative space with one subfolder per person. What works there depends on the CLI version:
+
+- **CLI 0.5.0 and later**: uploads, in-place updates and **deletions** all work. A deleted item goes to the **owner's** trash, not yours.
+- **Older CLI**: deletions are not supported there. The mapping editor detects such destinations and locks the mapping to upload-only — not out of caution, but because each attempt would fail one by one while walking down the tree, needlessly lengthening the pass.
+
+> **⚠ Deletion on a shared folder is potentially destructive.** A mapping writes into `<destination>/<name of your source folder>`, so that **subfolder** — not the whole shared folder — is what deletion acts on. With deletion enabled, everything inside it (and its own subfolders) that is missing locally is deleted and sent to the **owner's trash**, including files other people put there. Neither the rest of the shared folder nor the rest of the Drive is affected. Only enable it on a folder you are the sole contributor to, as a one-way delivery to its owner. Any other use risks erasing someone else's work. The application asks for an explicit confirmation when you enable deletion on such a destination, and again if you ask a reset to empty its remote folder.
+
+Two things are unchanged regardless of version. If the owner granted read-only access, nothing can be written at all: rather than attempting every file and failing on each one, the engine stops that mapping at once with a single message inviting you to request access — the rest of the pass continues normally. And top-level locations (`/my-files`, `/shared-with-me`, `/photos`, `/devices`) are fixed virtual roots: they always exist and cannot be created, so the engine never tries and simply descends into them.
+
+### JSON structure returned by the CLI
+
+`filesystem list -j` returns JSON. Key fields to extract (nested `{ok: true, value: ...}` wrappers must be unwrapped):
+
+```json
+{
+  "name": {"ok": true, "value": "file-name.pdf"},
+  "type": "file",
+  "totalStorageSize": 1500256,
+  "modificationTime": "2026-05-29T16:44:25.000Z",
+  "activeRevision": {
+    "ok": true,
+    "value": {
+      "claimedSize": 1500196,
+      "claimedModificationTime": "2016-02-29T21:42:04.000Z",
+      "claimedDigests": {
+        "sha1": "3910e3b8a6898cd995dd324f1cf1a65581b5c516",
+        "sha1Verified": false
+      }
+    }
+  }
+}
+```
+
+**Important pitfalls** (confirmed in practice):
+
+- `totalStorageSize` = the **encrypted** size stored on Proton's side (encryption overhead). Does **not** match the local size of the original file. **Do not use for comparison**: everything would be uploaded again.
+- `activeRevision.value.claimedSize` = the size of the original file as declared by the client at upload time. **This is the value to compare** against `os.path.getsize(local)`.
+- `claimedDigests.sha1` = SHA1 hash of the original content. Enables content verification independent of the modification date (useful to detect music tag changes that preserve date and size).
+- `activeRevision.value.claimedModificationTime` = the modification date the file had **on disk** at upload time, truncated to the millisecond. Not to be confused with `modificationTime` (top level), which is the server's clock on receipt and says nothing about the file.
+
+### Useful CLI commands
+
+```bash
+# Authentication (opens the browser)
+./proton-drive auth login
+
+# List the account roots
+./proton-drive filesystem list /
+
+# Folder creation (parent + name as two separate arguments)
+./proton-drive filesystem create-folder /parent/path FolderName
+
+# List with JSON output
+./proton-drive filesystem list -j /remote/path
+
+# Upload with conflict strategy
+./proton-drive filesystem upload -f replace -d merge file1 file2 /remote/path
+```
+
+Available conflict strategies: `merge`, `keep-both`, `replace`, `skip`. `-f` for files, `-d` for folders, `-c` for both.
+
+`upload --file-conflict-strategy replace` uploads the file again unconditionally, even when it is identical on the server: this is why the engine decides beforehand what must go. The CLI treats paths on an NFS mount as local paths.
+
+---
+
+## Internationalization (i18n)
+
+The application is translated into **six languages** (English, French, German, Spanish, Italian, Portuguese), via **GNU gettext** (standard Python module):
+
+- **Source language = English** (the code's strings, `msgid`) — GitHub convention: future translators start from English. Each language has its catalog `locale/<language>/LC_MESSAGES/proton-sync.po` (the translation source, editable with Poedit), compiled into `.mo` (shipped binary); the template is `locale/proton-sync.pot`.
+- **Language resolution**, identical everywhere (GUI, engine, daemons) via `i18n.py`: **1)** explicit preference in `settings.json` (`{"language": "fr"}`) → **2)** otherwise the system language (`LANG`) → **3)** otherwise English. The language choice in ⚙ Configuration writes `settings.json`; the change applies at the GUI's **next launch** and at the daemons' **next restart**.
+- **NAS case (no GUI)**: the NAS keeps its settings beside its scripts, in `/home/nasuser/proton-sync/settings.json` (the move to `~/.config` is for desktops only). "💾 Install / Update" writes the interface language of the account that pushes into that file, along with the scripts and `locale/`, so the NAS follows the language chosen in ⚙ Configuration with nothing to edit by hand (with "auto", the language the interface is shown in). Restart the NAS watcher to apply it; the install message gives the command. When several accounts share the NAS, the last one to push sets the language. Without that file, the NAS watcher follows the NAS's system language. Without `i18n.py`/`locale/`, nothing breaks: messages stay in English (guarded import, same pattern as `mount_check`).
+- **External programs**: zenity (calendar) is launched with an adjusted locale environment (`i18n.subprocess_env()`) so its own UI follows the chosen language rather than the system's. Limitation: displaying a language requires its locale to be **generated** on the system (`locale -a`).
+- **systemd unit descriptions**: generated **in the current language at "Install / Update" time**, then frozen inside the `.service`/`.timer` files (the nature of systemd) — redo an Install/Update after a language change to rewrite them.
+- **`build_locales.sh`**: a **development** tool only (recompile the `.po` files after editing; requires the `gettext` package). Never required in production.
+
+**Contributor notes** (lessons learned the hard way):
+
+- **Never use `_` as a throwaway variable** (`ok, _ = f()`) in a marked file: it shadows gettext's `_` for the whole function (`UnboundLocalError`). Use `_err`, `_x`, etc. Systematic audit before shipping.
+- **Detections decoupled from displayed text**: everything machine-parsed goes through **stable tags** outside translation (`[subpath-excluded]`) or **multilingual marker lists** (`"Terminé."`/`"Done."` in `_parse_result`) — never through the translated string alone.
+- No `_(f"...")`: interpolation would happen before translation. Use `_("... {x}").format(x=...)`.
+
+---
+
+## Project files
+
+- `proton_mapping_editor.py` — the interface: the only script to run
+- `setup_wizard.py` — setup assistant
+- `proton_sync.py` — engine and command line
+- `twoway.py`, `twoway_events.py`, `syncdb.py` — two-way mode, events probe, sync database
+- `mount_check.py`, `mapping_keys.py` — **required next to `proton_sync.py`**: without them, every deletion is refused
+- `config.py`, `paths.py`, `i18n.py`, `code_update.py` — settings, paths, translation, restart after an update (**required next to the other `.py` files**; `config.py`, `paths.py` and `i18n.py` on the NAS too)
+- `schedule_manager.py` — systemd units of the schedule
+- `local_watcher.py`, `realtime_consumer.py`, `realtime_manager.py` — real time on the computer
+- `nas_watcher.py`, `nas_selftest.py`, `nas_selftest_watcher.py` — real time and the correspondence test on the NAS
+- `tray_indicator.py` — system tray icon
+- `locale/` — translation catalogs (computer and NAS)
+- `build_locales.sh` — development tool: recompiles the catalogs
+- `build_pdf.py`, `test_glyphes.py` — development tools: PDF of the documentation, glyph display check
+- `tests/`, `scripts/test.sh`, `docs/dev/TESTING.md` — the test suite and its documentation
+- `experimental/events-probe/` — building and publishing the events probe
+- `settings.example.json` — example settings
+- `INSTALLATION-systemd.md`, `INSTALLATION-realtime.md` — installation guides for scheduling and real time
+- `Temporary-files-exclusions.md` — catalogue of exclusion patterns per software
+
+---
+
+## Updating from an earlier version
+
+These points only concern an existing installation, updated from a version older than the one given.
+
+- **Before v1.17.0: run one SHA1 check.** Those versions stopped at the size: a file modified at equal size was not uploaded, and its folder was still recorded in the cache as synced. These stale copies stay on Proton until the file changes again. Run once a pass with "SHA1 check" ticked and "Test (dry-run)" unticked, on all the mappings. The mapping then shows ✅✅ in *Ready*. Checks made before this note existed are taken once from the window's logs (`logs/`, passes from October 3, 2026 on, finished without failure).
+- **Before v1.18.0: restart by hand once.** The automatic restart after a code update does not exist yet: after installing a newer version, use "💾 Install / Update" once and restart the tray icon.
+- **Old data locations.** At the first launch, the old `~/.proton_sync_cache`, `~/.proton_sync` and `~/.proton_sync.lock` are renamed into `~/.proton-drive-sync/`: instantaneous, content untouched, no cache re-scan.
+- **`settings.json` next to the scripts.** It is no longer read; when it is the only one, the first launch copies it once into `~/.config/proton-drive-cli-sync/` (see "Settings"). A backup of the scripts folder no longer holds the settings.
+- **Caches without an account stamp**: valid as they are, stamped as passes go.
+- **Old mappings file format** (a plain list): still read.
 
 ---
 

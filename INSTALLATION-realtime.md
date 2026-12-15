@@ -1,13 +1,14 @@
 🇬🇧 English | 🇫🇷 [Français](INSTALLATION-realtime_fr.md)
 
-# Installation — Real-time layer
+# Installation — Real time
 
-> **One-way backup**: the watchers detect **local** changes in order to push them
-> to Proton Drive. Nothing is ever downloaded from Proton.
+> The watchers detect the changes made **here** (on the computer or on the NAS).
+> The changes made **on Proton** are picked up by the events probe, every 30 s,
+> for the two-way mappings (see "The two-way poll").
 
 Companion to `INSTALLATION-systemd.md`. The real-time layer adds **three daemons**
-on top of the nightly timer already in place: two on the **desktop** (driven from
-the GUI) and one on the **NAS** (installed on the NAS with two commands, which the application provides).
+on top of scheduling: two on the **desktop** (driven from the editor) and one on
+the **NAS** (installed on the NAS with two commands, which the application provides).
 
 Guiding principle: **systemd everywhere; each machine keeps its own daemons
 alive.** The GUI only drives the local daemons (desktop); it **observes** the NAS
@@ -27,13 +28,17 @@ watcher through the NFS queue, without SSH.
   "Before you start: where to put the Proton CLI binary" in
   `INSTALLATION-systemd.md`.
 
+- **The events probe**, for the two-way mappings and for tracking changes made on
+  Proton: see "The events probe" in `README.md`. Without it, upload mappings work
+  normally in real time.
+
 ---
 
 ## 1. Desktop — local watcher + consumer (via the GUI)
 
 Nothing to copy by hand. In the mappings editor:
 
-1. Open the user's mappings file (`mappings-user1.json`…).
+1. Open the mappings file (`mappings-me.json`…).
 2. **"⚡ Real-time…"** button.
 3. **"💾 Install / Update"**: creates and starts the two `--user` services,
    pointed at the active mappings file:
@@ -50,7 +55,7 @@ Manual equivalent (for reference), once the `.service` files are written to
 systemctl --user daemon-reload
 systemctl --user enable --now proton-watch.service proton-consume.service
 # Code update: "enable --now" does NOT restart an already-running service.
-# The GUI does this automatically; by hand, force the reload:
+# The application does this by itself; by hand, force the reload:
 systemctl --user restart proton-watch.service proton-consume.service
 systemctl --user status proton-consume.service
 journalctl --user -u proton-consume.service -n 50 --no-pager
@@ -58,7 +63,7 @@ journalctl --user -u proton-consume.service -n 50 --no-pager
 
 ### Persistence outside the session (linger)
 
-As with the nightly timer, without **linger** the `--user` daemons stop at
+As with scheduling, without **linger** the `--user` daemons stop at
 logout. The real-time window shows the linger state and reminds you of the
 command (admin, once):
 
@@ -174,7 +179,7 @@ sudo systemctl daemon-reload \
 ```
 
 The watcher reads the mapping copies in `proton-sync/config/`
-(`mappings-user1.json`, `mappings-user2.json`…) — that's what **the GUI pushes**
+(`mappings-<account>.json`, one per person) — that's what **the editor pushes**
 via *Real-time → ⬆ Push mappings to the NAS*. It hot-reloads these copies: a new
 push is picked up within 30 s, without restarting the service. As long as no mapping
 has its source on the NAS, it waits, answers correspondence tests, and says so in
@@ -194,7 +199,7 @@ its log ("No NAS target yet").
 0. **⚙ Configuration… → Test** on each correspondence (or "Check the watcher" in the
    assistant): ● (green). The NAS watcher answers, and each pair points to the same
    folder on both sides.
-1. **GUI → Real-time → ⬆ Push mappings to the NAS**: the indicator turns to ● (green)
+1. **⚡ Real-time… → ⬆ Push mappings to the NAS**: the indicator turns to ● (green)
    "Up to date on the NAS".
 2. **NAS watcher (observation)**: ● (green) "NAS reachable".
 3. Modify a file inside a watched source → a marker appears in the queue, the
@@ -206,11 +211,11 @@ its log ("No NAS target yet").
 ## Reminder — real-time settings
 
 - **Delays**: `~/.proton-drive-sync/realtime.conf` (JSON `debounce_seconds`,
-  `cycle_seconds`), written by the GUI, re-read **live** by the consumer on every
+  `cycle_seconds`), written by the editor, re-read **live** by the consumer on every
   cycle. No restart needed.
 - **Queues**: markers in `~/.proton-drive-sync/queue/` (local) and
-  `/media/home_nas/proton-sync/queue/<user>/` (NAS over NFS). The GUI counts them
-  and can clear them.
+  `/media/home_nas/proton-sync/queue/<account>/` (NAS over NFS). The editor counts
+  them and can clear them.
 - **NAS mode**: the "Use a NAS" setting (Configuration) applies **live** — switching
   local ↔ NAS is picked up within ~30-60 s without restarting the daemons.
 
@@ -278,6 +283,33 @@ folder. No file is transferred twice.
 
 ---
 
+## The two-way poll
+
+The watchers only see what changes here. For what changes on Proton, the consumer
+runs a **poll** every 30 s (`proton_sync.py <file> --twoway-poll`), when the file
+has a two-way mapping, or when the probe is installed and the file has an upload
+folder mapping:
+
+- the probe reads Proton's event stream, in a single call for all the mappings of
+  the file;
+- the two-way mappings receive what changed on Proton: only the folders concerned
+  are read and reconciled;
+- for the upload mappings, the poll checks that their Proton folder is still in
+  place, and records the changes made on Proton by something else than the
+  application.
+
+The poll propagates deletions **only if the scheduled pass does** (the "Option B"
+checkbox of the "⏰ Schedule…" window). A quiet poll leaves no trace in the journal.
+A pause (probe missing, not signed in, keyring locked) or a failure is written there
+once, and so is the return to normal ("⇄ Two-way sync from Proton resumed."); after
+failures, the poll spaces out (up to about six and a half minutes) then gets back to
+its pace.
+
+A local change in a two-way mapping follows the ordinary path: the watcher drops a
+marker, then the consumer runs a pass of the mapping limited to the reported folder.
+
+---
+
 ## Exclusions in real time
 
 The watchers write a marker for **every** change (they do not apply the
@@ -294,16 +326,15 @@ real-time mode (`--subpath`):
   filtered) — nothing to sync" instead of an ambiguous "✓ ok".
 
 The log therefore keeps a trace of every filtered attempt (the `→ sync` +
-`🚫 excluded` pair) — intentional, for auditing. Removing this noise at the
-source (exclusion-aware watchers) remains a deferred improvement.
+`🚫 excluded` pair). The watchers cannot yet avoid creating these markers.
 
 ---
 
 ## Daemon language (i18n)
 
 The daemons read the language preference at **startup** (cascade:
-`settings.json` → system language → English). After a language change in the GUI
-("🌍 Language…"), restart the daemons to apply it:
+`settings.json` → system language → English). After a language change in ⚙ Configuration,
+restart the daemons to apply it:
 `systemctl --user restart proton-watch.service proton-consume.service`.
 The journal keeps its history in the original language (a mix is normal after a
 switch); the **unit descriptions** displayed by systemd ("Started …") are
@@ -323,8 +354,7 @@ but idle).
    `nmcli -f connection.permissions connection show "<name>"` → empty (`--`) =
    system.
 
-2. **NAS mounted at boot.** *This is the main trap, and the cause of a long
-   production diagnosis.* If the NAS mounts happen at session login (GVfs/Nemo
+2. **NAS mounted at boot.** *This is the main trap.* If the NAS mounts happen at session login (GVfs/Nemo
    mounts), the daemons start on **empty** mount points and see neither the
    sources nor the marker queue — so nothing syncs until someone opens a
    graphical session.
@@ -348,23 +378,25 @@ but idle).
    **Extra net — mount-aware watcher.** Even if a boot race remains (the watcher
    starts before the NFS mount is ready), the local watcher **immediately
    watches** whatever is mounted (the local sources) then **re-scans** the mounts
-   — quickly at startup — to add the NAS sources as soon as they appear. It no
-   longer stays blind to the NAS for the whole session as before. On the console
+   — quickly at startup — to add the NAS sources as soon as they appear. It therefore
+   does not stay blind to the NAS for the whole session. On the console
    at reboot, you either see the full target list right away, or a ramp-up
    `0 NAS → 🔄 Re-scan: N target(s)` within seconds. It also removes a target
    whose mount goes down (`➖`) and picks it back up if it returns (`➕`).
 
-3. **Keyring unlocked.** The Proton CLI requires the GNOME keyring, which only
+3. **Keyring unlocked.** The CLI and the probe require the keyring, which only
    opens at **graphical session login** — *not* a console/TTY login. As long as
    no graphical session is open, the consumer probes authentication
    (`proton_sync.py --check-auth`), finds it locked, writes **a single**
-   "⏳ Waiting for session login" line and **keeps** its markers (nothing lost) —
+   "⏳ Proton unreachable — markers kept, no pass launched. …" line and **keeps**
+   its markers (nothing lost) —
    without launching passes doomed to exit code 2, hence no failure bursts in the
    journal. At login, it **resumes automatically** ("🔓 Session opened —
-   resuming") and drains the queue.
+   starting the pass.") and drains the queue. Two-way mappings are paused
+   meanwhile.
 
-**Practical consequence:** after a reboot, **both graphical sessions** (User1 and
-User2) must be opened for each queue to drain. Files added in the meantime
+**Practical consequence:** after a reboot, **each user's graphical session** must
+be opened for their queue to drain. Files added in the meantime
 (e.g. via SFTP from a phone) pile up in the NAS queue and sync when the relevant
 session opens. **This is the intended safety net, not a flaw**: the keyring
 protects the Proton credentials at rest. (If a keyring has an *empty* password,
@@ -382,7 +414,7 @@ systemctl --type=mount --all | grep -E 'home_nas|nas1|nas2'   # expected: 3x act
 findmnt /media/home_nas /media/nas1 /media/nas2
 
 # 3. Is the queue visible?
-ls /media/home_nas/proton-sync/queue/                          # expected: user1  user2
+ls /media/home_nas/proton-sync/queue/                          # expected: one folder per person
 ```
 
 If the three mounts are `active/mounted` and the queue visible **without an open

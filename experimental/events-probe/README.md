@@ -5,8 +5,9 @@ stream for the items a caller knows, so that the caller does not have to walk
 the whole tree to learn what changed.
 
 It is an **experiment** for the `twoway` branch of proton-drive-cli-sync,
-whose one-way and two-way mappings use it. It is not part of a release, and it
-is a third-party program, **not officially supported by Proton**.
+whose one-way and two-way mappings use it. It is published on its own, as a
+pre-release of this repository, and it is a third-party program, **not
+officially supported by Proton**.
 
 It is built from the sources of the official Proton Drive CLI, in the
 [ProtonDriveApps/sdk](https://github.com/ProtonDriveApps/sdk) repository
@@ -126,6 +127,39 @@ the events, so an interrupted run loses nothing.
   the keyring, so **never run them at the same time**: the session renewal is
   not locked between processes.
 - Built and used on Linux only.
+
+## Install a published build
+
+Each version is published as a pre-release named `probe-v<version>`, with the
+binary `proton-sync-events-linux-x64`, its SHA-256 fingerprint and this
+licence. The application installs the version its code expects, after checking
+that fingerprint and the version the binary reports:
+
+```
+python3 proton_sync.py --install-probe
+```
+
+or the editor's *⬇ Install the events probe* button, or the setup assistant's
+*Events probe* step. It goes next to the application's scripts, or into
+`~/.local/bin` when that folder cannot be written to. Then sign it in once:
+
+```
+proton-sync-events auth login
+proton-sync-events auth status
+```
+
+## Publish a build
+
+The workflow `.github/workflows/probe-release.yml` builds and publishes the
+probe when a tag `probe-v<version>` is pushed. It reads the version and the
+SHA-256 fingerprint pinned in `twoway_events.py` (`PROBE_VERSION`,
+`PROBE_SHA256`), checks that the tag names that version, builds the probe from
+the SDK at the pinned tag and commit with the pinned Bun version (the steps of
+*Build* below), runs its tests, and **refuses to publish** when the binary's
+fingerprint differs from the pinned one. The build is reproducible: the same
+sources, Bun version and output name give the same bytes. To publish a new
+version: build it locally, pin its version and fingerprint in
+`twoway_events.py`, commit and push, then push the tag.
 
 ## Build
 
