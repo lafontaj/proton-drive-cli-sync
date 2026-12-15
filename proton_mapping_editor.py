@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.42.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.43.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -243,7 +243,7 @@ class StyledDialog(tk.Toplevel):
     def __init__(self, parent, message, kind="info", title=None,
                  ok_text="OK", cancel_text=None,
                  checkbox_text=None, checkbox_default=False,
-                 command=None):
+                 command=None, alt_text=None):
         super().__init__(parent)
         # CACHÉE pendant la construction : un Toplevel devient visible dès sa
         # création, à la position par défaut du gestionnaire de fenêtres, PUIS
@@ -288,6 +288,11 @@ class StyledDialog(tk.Toplevel):
             self.result = False
             self.destroy()
 
+        def on_alt():
+            # Troisième choix (dlg_choice) : ni le principal, ni l'annulation.
+            self.result = "alt"
+            self.destroy()
+
         # IMPORTANT : on réserve la zone des BOUTONS EN PREMIER, ancrée en BAS
         # (side="bottom"), AVANT de placer le corps. Sinon, avec un message long,
         # le corps (expand=True) pousse les boutons hors de la fenêtre non
@@ -313,6 +318,17 @@ class StyledDialog(tk.Toplevel):
                                    font=("DejaVu Sans", 10), relief="flat",
                                    padx=18, pady=6, cursor="hand2", bd=0)
             cancel_btn.pack(side="right", padx=(0, 8))
+        if alt_text:
+            # Entre le bouton principal et l'annulation : empaqueté juste
+            # après le principal (side="right"), il se place à sa gauche, et
+            # l'annulation reste la plus à gauche.
+            alt_btn = tk.Button(btns, text=alt_text, command=on_alt,
+                                bg="#e8e8ef", fg=DLG_TEXT,
+                                activebackground="#dadae5",
+                                activeforeground=DLG_TEXT,
+                                font=("DejaVu Sans", 10), relief="flat",
+                                padx=18, pady=6, cursor="hand2", bd=0)
+            alt_btn.pack(side="right", padx=(0, 8), after=ok_btn)
 
         # Corps : le message. Placé APRÈS les boutons, il occupe l'espace restant
         # entre la bande et la zone de boutons (déjà réservée en bas).
@@ -416,7 +432,9 @@ class StyledDialog(tk.Toplevel):
             finale_h = min(voulue_h, plafond)
             visible_h = max(finale_h - fixe_h, 1)
 
-            finale_l = max(corps_l, floor)
+            # Les boutons comptent aussi : trois boutons aux libellés longs
+            # dépassent la largeur du message.
+            finale_l = max(corps_l, floor, btns.winfo_reqwidth())
             if defile:
                 self._vsb.pack(side="right", fill="y")
                 finale_l += self._vsb.winfo_reqwidth()
@@ -500,6 +518,17 @@ def dlg_confirm(parent, message, title=None, kind="question",
     d = StyledDialog(parent, message, kind=kind, title=title,
                      ok_text=ok_text, cancel_text=cancel_text)
     return d.result
+
+
+def dlg_choice(parent, message, title=None, kind="warning", ok_text=_("Yes"),
+               alt_text=None, cancel_text=_("Cancel")):
+    """Trois choix : "ok" (bouton principal), "alt" (le deuxième) ou None
+    (annulation, Échap, fermeture de la fenêtre)."""
+    d = StyledDialog(parent, message, kind=kind, title=title, ok_text=ok_text,
+                     cancel_text=cancel_text, alt_text=alt_text)
+    if d.result == "alt":
+        return "alt"
+    return "ok" if d.result is True else None
 
 
 def dlg_confirm_checkbox(parent, message, checkbox_text, title=None,
@@ -1375,6 +1404,83 @@ def mapping_remote_path(dest_parent, source):
     if not dest or not src:
         return None
     return dest + "/" + os.path.basename(src)
+
+
+def destination_overwrite(remote_items, local_entries, exclusions,
+                          keep_excluded=None):
+    """Ce que le premier passage avec suppressions ferait du contenu DÉJÀ
+    présent dans le dossier Proton d'un mapping, au premier niveau seulement.
+
+    `remote_items` : {nom: {"type": ...}} (listing du dossier Proton) ;
+    `local_entries` : {nom: True si c'est un dossier} (le dossier local) ;
+    `exclusions` : les exclusions effectives du mapping (globales + propres) ;
+    `keep_excluded` : celles du mapping quand « garder sur Proton ce qui est
+    exclu » est coché, sinon None.
+
+    Même règle que le moteur (sync_folder + delete_orphans) : un nom local exclu
+    ne compte pas comme présent ; un nom présent sur Proton et absent en local
+    part à la corbeille, sauf s'il est exclu sur CE mapping en mode « garder ».
+
+    Retourne (partants, communs) : les noms qui partiraient à la corbeille
+    (un dossier finit par « / », pour qu'on le distingue d'un fichier dans la
+    liste affichée), et les sous-dossiers présents des deux côtés, dont le
+    contenu n'est pas lu ici (ce qui y manque en local partirait aussi).
+    Triés."""
+    local_names = {name for name in local_entries
+                   if not (exclusions and exclusions.is_excluded(name))}
+    leaving, common = [], []
+    for name, info in remote_items.items():
+        if name in local_names:
+            if (info or {}).get("type") == "folder" and local_entries.get(name):
+                common.append(name)
+            continue
+        if keep_excluded is not None and keep_excluded.is_excluded(name):
+            continue
+        leaving.append(name + "/" if (info or {}).get("type") == "folder"
+                       else name)
+    return sorted(leaving), sorted(n + "/" for n in common)
+
+
+def check_destination_content(dest_parent, source, exclusions,
+                              keep_excluded=None):
+    """Lit UNE fois le dossier Proton du mapping et le dossier local. Lent (un
+    appel du CLI, ~4 s) : à appeler dans un fil. Retourne un dict :
+      {"state": "absent"}  le dossier Proton n'existe pas encore ;
+      {"state": "ok", "remote": chemin, "leaving": [...], "common": [...]} ;
+      {"state": "failed", "remote": chemin, "error": texte}."""
+    remote = mapping_remote_path(dest_parent, source)
+    if remote is None or _ENGINE is None:
+        return {"state": "failed", "remote": remote, "error": ""}
+    try:
+        listing = _ENGINE.get_remote_listing(remote)
+        if not listing.ok:
+            if _ENGINE._dry_run_folder_is_absent(listing, None, remote):
+                return {"state": "absent", "remote": remote}
+            return {"state": "failed", "remote": remote,
+                    "error": getattr(listing, "error", "") or ""}
+        local = {}
+        with os.scandir(source) as it:
+            for entry in it:
+                try:
+                    local[entry.name] = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    local[entry.name] = False
+    except Exception as exc:
+        return {"state": "failed", "remote": remote, "error": str(exc)}
+    leaving, common = destination_overwrite(listing, local, exclusions,
+                                            keep_excluded)
+    return {"state": "ok", "remote": remote, "leaving": leaving,
+            "common": common}
+
+
+def _name_lines(names, limit=8):
+    """Les noms, un par ligne, en retrait sous la phrase qui les annonce : hors
+    du texte, pour qu'ils se voient. Au-delà de `limit`, une
+    dernière ligne dit combien d'autres."""
+    lines = ["    • " + n for n in names[:limit]]
+    if len(names) > limit:
+        lines.append("    " + _("… and {n} more").format(n=len(names) - limit))
+    return "\n".join(lines)
 
 
 # Compteurs d'échec du JSON [run-result]. Un résumé n'est une ligne d'erreur
@@ -3721,7 +3827,9 @@ class MappingEditor(tk.Tk):
         apply_shared_lock()  # état initial (verrou + sous-contrôles)
 
         # --- Validation et OK ---
-        def on_ok():
+        # checked : la destination a déjà été lue et le choix fait (voir
+        # « Contenu déjà sur Proton » plus bas) ; on_ok est alors rappelé.
+        def on_ok(checked=False):
             source = src_var.get().strip()
             dest = dest_var.get().strip()
             if not source:
@@ -3873,6 +3981,22 @@ class MappingEditor(tk.Tk):
                         title=_("Source type required"))
                     return
                 new_m["source_kind"] = chosen_kind
+            # Contenu DÉJÀ présent dans le dossier Proton d'un mapping d'envoi
+            # avec suppressions : son premier passage mettrait à la corbeille
+            # ce qui y manque en local. Lu une fois (premier niveau), dans un
+            # fil ; on_ok est rappelé avec checked=True selon le choix. Pas
+            # pour un mapping deux sens (il récupère ce qui n'est que sur
+            # Proton) ni pour un mapping existant dont ni les suppressions, ni
+            # la source, ni la destination ne changent.
+            if (not checked and m_type == "folder" and not two_way
+                    and allow_var.get()
+                    and (not is_edit or not mapping.get("allow_delete")
+                         or (mapping.get("source") or "").strip() != source
+                         or (mapping.get("dest_parent") or "").strip() != dest)):
+                self._check_new_mirror(dlg, ok_button, source, dest, mapping,
+                                       keep_excluded_var.get(), allow_var,
+                                       on_ok)
+                return
             # Réglages de suppression
             if allow_var.get():
                 chosen_kind = srckind_var.get()
@@ -3964,7 +4088,8 @@ class MappingEditor(tk.Tk):
             dlg.destroy()
 
         ttk.Button(btns, text=_("Cancel"), command=dlg.destroy).pack(side="right", padx=2)
-        ttk.Button(btns, text="OK", command=on_ok).pack(side="right", padx=2)
+        ok_button = ttk.Button(btns, text="OK", command=on_ok)
+        ok_button.pack(side="right", padx=2)
         fit_height()   # les boutons comptent dans la hauteur demandée
 
         def show_dialog():
@@ -3988,6 +4113,102 @@ class MappingEditor(tk.Tk):
         show_dialog()
         self.wait_window(dlg)
         return result["value"]
+
+    def _check_new_mirror(self, dlg, ok_button, source, dest, mapping,
+                          keep_excluded, allow_var, on_ok):
+        """Avant d'enregistrer un mapping d'envoi avec suppressions : lit le
+        dossier Proton qu'il remplira (un appel du CLI, dans un fil) et, s'il
+        contient déjà quelque chose qui partirait à la corbeille, le dit.
+        Trois choix : activer quand même, enregistrer sans les suppressions,
+        revenir. Une lecture qui échoue ne bloque pas : on le dit, et on
+        propose d'enregistrer quand même."""
+        global_ex = None
+        mapping_ex = None
+        if _ENGINE is not None:
+            g = self.global_exclusions or {}
+            global_ex = _ENGINE.Exclusions(g.get("names"), g.get("patterns"))
+            own = (mapping or {}).get("exclusions") or {}
+            mapping_ex = _ENGINE.Exclusions(own.get("names"), own.get("patterns"))
+        exclusions = (global_ex.merged_with(mapping_ex)
+                      if global_ex is not None else None)
+        keep = mapping_ex if keep_excluded else None
+        ok_button.config(state="disabled")
+        self.status.set(_("Checking the destination on Proton…"))
+
+        def work():
+            try:
+                res = check_destination_content(dest, source, exclusions, keep)
+            except Exception as exc:
+                res = {"state": "failed", "remote": None, "error": str(exc)}
+            self._ui(lambda: done(res))
+
+        def done(res):
+            self.status.set("")
+            try:
+                if not dlg.winfo_exists():
+                    return
+                ok_button.config(state="normal")
+            except tk.TclError:
+                return
+            state = res.get("state")
+            leaving = res.get("leaving") or []
+            common = res.get("common") or []
+            if state == "absent" or (state == "ok" and not leaving
+                                     and not common):
+                on_ok(checked=True)
+                return
+            remote = res.get("remote") or dest
+            if state == "failed":
+                go = dlg_confirm(dlg, _(
+                    "The Proton folder {p} could not be read, so whatever it "
+                    "may already hold could not be checked.\n\n"
+                    "If it already holds files that are not in your local "
+                    "folder, the first pass with deletion sends them to the "
+                    "trash on Proton.\n\n{e}").format(
+                        p=remote, e=res.get("error") or "").rstrip()
+                    + "\n\n" + _("Save anyway?"),
+                    title=_("Content already on Proton"), kind="warning",
+                    ok_text=_("Save anyway"), cancel_text=_("Back"))
+                if go:
+                    on_ok(checked=True)
+                else:
+                    _safe_grab(dlg)
+                return
+            parts = [_("The Proton folder {p} already holds content.").format(
+                p=remote)]
+            if leaving:
+                parts.append(
+                    _("{n} item(s) there are not in your local folder:").format(
+                        n=len(leaving))
+                    + "\n" + _name_lines(leaving) + "\n"
+                    + _("With deletion enabled, the first pass sends them to "
+                        "the trash on Proton (the trash of the folder's owner), "
+                        "where they can be recovered until it is emptied."))
+            if common:
+                parts.append(
+                    _("{n} subfolder(s) exist on both sides:").format(
+                        n=len(common))
+                    + "\n" + _name_lines(common) + "\n"
+                    + _("Their content was not checked: what they hold on "
+                        "Proton and is missing here goes to the trash as "
+                        "well."))
+            parts.append(_(
+                "Your local files are not touched, nor the rest of the Drive. "
+                "To see everything that would go, run a pass with “Test "
+                "(dry-run)” and “Propagate deletions” checked."))
+            choice = dlg_choice(
+                dlg, "\n\n".join(parts), title=_("Content already on Proton"),
+                kind="warning", ok_text=_("Enable anyway"),
+                alt_text=_("Save without deletion"), cancel_text=_("Back"))
+            if choice == "ok":
+                on_ok(checked=True)
+            elif choice == "alt":
+                allow_var.set(False)
+                on_ok(checked=True)
+            else:
+                _safe_grab(dlg)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def on_add_folder(self):
         m = self._mapping_dialog("folder")
@@ -9183,6 +9404,39 @@ def _raise_to_front(app):
         pass
 
 
+# Fichier où l'éditeur écrit, sur demande, où en est chacun de ses fils.
+TRACE_FILE = os.path.join(
+    (getattr(appconfig, "DATA_DIR", None) if _HAS_CONFIG else None)
+    or os.path.expanduser("~/.proton-drive-sync"), "editor-trace.txt")
+
+
+def _install_trace_on_signal(path=None):
+    """`kill -USR1 <pid>` (ou `pkill -USR1 -f proton_mapping_editor.py`) fait
+    écrire à l'éditeur, dans TRACE_FILE, la ligne où se trouve chacun de ses
+    fils — sans le fermer ni rien changer d'autre. Sert le jour où la fenêtre
+    se fige : un blocage rare s'examine alors sur place, sans avoir à le
+    reproduire (vécu le 14 déc. 2026 : un blocage jamais revu). Le fichier
+    est remis à neuf à chaque ouverture et reste ouvert tant que l'éditeur
+    tourne (faulthandler écrit directement dans son descripteur). Sans
+    signal USR1 (autre système), rien n'est fait."""
+    import faulthandler
+    import signal
+    if not hasattr(signal, "SIGUSR1"):
+        return None
+    path = path or TRACE_FILE
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        out = open(path, "w", encoding="utf-8")
+        out.write("proton_mapping_editor pid %d, started %s\n" % (
+            os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
+        out.flush()
+        faulthandler.register(signal.SIGUSR1, file=out, all_threads=True,
+                              chain=False)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return out
+
+
 def main():
     config_path = sys.argv[1] if len(sys.argv) > 1 else None
     # Instance unique : si une fenêtre est déjà ouverte, on lui demande de
@@ -9214,6 +9468,7 @@ def main():
     except Exception:
         first_run = False
     app = MappingEditor(config_path, first_run=first_run)
+    app._trace_file = _install_trace_on_signal()  # gardé ouvert
     app._singleton_srv = srv                     # garder la référence vivante
     _start_singleton_listener(app, srv)
     app.mainloop()
