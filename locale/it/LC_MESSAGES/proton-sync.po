@@ -5105,10 +5105,6 @@ msgstr "⇄ Sincronizzazione bidirezionale da Proton ripresa."
 msgid "⇄ Changes on Proton for the two-way mappings:"
 msgstr "⇄ Modifiche su Proton per le mappature bidirezionali:"
 
-#, python-brace-format
-msgid "… and {n} more"
-msgstr "… e altri {n}"
-
 msgid "two-way sync paused"
 msgstr "sincronizzazione bidirezionale in pausa"
 
@@ -6647,3 +6643,77 @@ msgstr "È già collegata a {u}."
 
 msgid "To check:"
 msgstr "Per verificare:"
+
+msgid "Checking the destination on Proton…"
+msgstr "Verifica della destinazione su Proton…"
+
+#, python-brace-format
+msgid ""
+"The Proton folder {p} could not be read, so whatever it may already hold "
+"could not be checked.\n"
+"\n"
+"If it already holds files that are not in your local folder, the first pass "
+"with deletion sends them to the trash on Proton.\n"
+"\n"
+"{e}"
+msgstr ""
+"Non è stato possibile leggere la cartella Proton {p}: ciò che forse contiene "
+"già non ha potuto essere verificato.\n"
+"\n"
+"Se contiene già file assenti dalla vostra cartella locale, il primo "
+"passaggio con eliminazione li sposta nel cestino di Proton.\n"
+"\n"
+"{e}"
+
+msgid "Save anyway?"
+msgstr "Salvare comunque?"
+
+msgid "Content already on Proton"
+msgstr "Contenuto già su Proton"
+
+msgid "Back"
+msgstr "Indietro"
+
+#, python-brace-format
+msgid "The Proton folder {p} already holds content."
+msgstr "La cartella Proton {p} contiene già qualcosa."
+
+msgid ""
+"Your local files are not touched, nor the rest of the Drive. To see "
+"everything that would go, run a pass with “Test (dry-run)” and “Propagate "
+"deletions” checked."
+msgstr ""
+"I vostri file locali non vengono toccati, né il resto del Drive. Per vedere "
+"tutto ciò che verrebbe tolto, avviate un passaggio con «Prova (dry-run)» e "
+"«Propaga eliminazioni» spuntati."
+
+msgid "Save without deletion"
+msgstr "Salva senza eliminazione"
+
+#, python-brace-format
+msgid "{n} item(s) there are not in your local folder:"
+msgstr "{n} elemento/i presenti lì mancano dalla vostra cartella locale:"
+
+msgid ""
+"With deletion enabled, the first pass sends them to the trash on Proton (the "
+"trash of the folder's owner), where they can be recovered until it is "
+"emptied."
+msgstr ""
+"Con l'eliminazione attivata, il primo passaggio li sposta nel cestino di "
+"Proton (quello del proprietario della cartella), dove restano recuperabili "
+"finché non viene svuotato."
+
+#, python-brace-format
+msgid "{n} subfolder(s) exist on both sides:"
+msgstr "{n} sottocartella/e esistono da entrambe le parti:"
+
+msgid ""
+"Their content was not checked: what they hold on Proton and is missing here "
+"goes to the trash as well."
+msgstr ""
+"Il loro contenuto non è stato verificato: ciò che contengono su Proton e che "
+"manca qui va anch'esso nel cestino."
+
+#, python-brace-format
+msgid "… and {n} more"
+msgstr "… e altri {n}"

@@ -5139,10 +5139,6 @@ msgstr "⇄ Zwei-Wege-Synchronisation von Proton wieder aufgenommen."
 msgid "⇄ Changes on Proton for the two-way mappings:"
 msgstr "⇄ Änderungen auf Proton für die Zwei-Wege-Zuordnungen:"
 
-#, python-brace-format
-msgid "… and {n} more"
-msgstr "… und {n} weitere"
-
 msgid "two-way sync paused"
 msgstr "Zwei-Wege-Synchronisation pausiert"
 
@@ -6682,3 +6678,77 @@ msgstr "Sie ist bereits bei {u} angemeldet."
 
 msgid "To check:"
 msgstr "Zur Überprüfung:"
+
+msgid "Checking the destination on Proton…"
+msgstr "Ziel auf Proton wird geprüft…"
+
+#, python-brace-format
+msgid ""
+"The Proton folder {p} could not be read, so whatever it may already hold "
+"could not be checked.\n"
+"\n"
+"If it already holds files that are not in your local folder, the first pass "
+"with deletion sends them to the trash on Proton.\n"
+"\n"
+"{e}"
+msgstr ""
+"Der Proton-Ordner {p} konnte nicht gelesen werden; was er bereits enthalten "
+"mag, konnte daher nicht geprüft werden.\n"
+"\n"
+"Enthält er bereits Dateien, die in Ihrem lokalen Ordner fehlen, verschiebt "
+"der erste Durchlauf mit Löschen sie in den Papierkorb auf Proton.\n"
+"\n"
+"{e}"
+
+msgid "Save anyway?"
+msgstr "Trotzdem speichern?"
+
+msgid "Content already on Proton"
+msgstr "Bereits Inhalt auf Proton"
+
+msgid "Back"
+msgstr "Zurück"
+
+#, python-brace-format
+msgid "The Proton folder {p} already holds content."
+msgstr "Der Proton-Ordner {p} enthält bereits Inhalt."
+
+msgid ""
+"Your local files are not touched, nor the rest of the Drive. To see "
+"everything that would go, run a pass with “Test (dry-run)” and “Propagate "
+"deletions” checked."
+msgstr ""
+"Ihre lokalen Dateien werden nicht angetastet, ebenso wenig der Rest des "
+"Drive. Um alles zu sehen, was entfernt würde, starten Sie einen Durchlauf "
+"mit „Test (dry-run)“ und „Löschungen übertragen“ angehakt."
+
+msgid "Save without deletion"
+msgstr "Ohne Löschen speichern"
+
+#, python-brace-format
+msgid "{n} item(s) there are not in your local folder:"
+msgstr "{n} Element(e) dort fehlen in Ihrem lokalen Ordner:"
+
+msgid ""
+"With deletion enabled, the first pass sends them to the trash on Proton (the "
+"trash of the folder's owner), where they can be recovered until it is "
+"emptied."
+msgstr ""
+"Bei aktiviertem Löschen verschiebt der erste Durchlauf sie in den Papierkorb "
+"auf Proton (den des Ordnereigentümers), wo sie wiederhergestellt werden "
+"können, bis er geleert wird."
+
+#, python-brace-format
+msgid "{n} subfolder(s) exist on both sides:"
+msgstr "{n} Unterordner gibt es auf beiden Seiten:"
+
+msgid ""
+"Their content was not checked: what they hold on Proton and is missing here "
+"goes to the trash as well."
+msgstr ""
+"Ihr Inhalt wurde nicht geprüft: Was sie auf Proton enthalten und hier fehlt, "
+"kommt ebenfalls in den Papierkorb."
+
+#, python-brace-format
+msgid "… and {n} more"
+msgstr "… und {n} weitere"

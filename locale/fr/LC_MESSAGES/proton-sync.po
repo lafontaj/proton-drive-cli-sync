@@ -6621,3 +6621,73 @@ msgstr "Elle est déjà connectée à {u}."
 
 msgid "To check:"
 msgstr "Pour vérifier :"
+
+msgid "Checking the destination on Proton…"
+msgstr "Vérification de la destination sur Proton…"
+
+#, python-brace-format
+msgid ""
+"The Proton folder {p} could not be read, so whatever it may already hold "
+"could not be checked.\n"
+"\n"
+"If it already holds files that are not in your local folder, the first pass "
+"with deletion sends them to the trash on Proton.\n"
+"\n"
+"{e}"
+msgstr ""
+"Le dossier Proton {p} n'a pas pu être lu : ce qu'il contient peut-être déjà "
+"n'a donc pas pu être vérifié.\n"
+"\n"
+"S'il contient déjà des fichiers absents de votre dossier local, le premier "
+"passage avec suppression les met à la corbeille de Proton.\n"
+"\n"
+"{e}"
+
+msgid "Save anyway?"
+msgstr "Enregistrer quand même ?"
+
+msgid "Content already on Proton"
+msgstr "Contenu déjà sur Proton"
+
+msgid "Back"
+msgstr "Revenir"
+
+#, python-brace-format
+msgid "The Proton folder {p} already holds content."
+msgstr "Le dossier Proton {p} contient déjà quelque chose."
+
+msgid ""
+"Your local files are not touched, nor the rest of the Drive. To see "
+"everything that would go, run a pass with “Test (dry-run)” and “Propagate "
+"deletions” checked."
+msgstr ""
+"Vos fichiers locaux ne sont pas touchés, ni le reste du Drive. Pour voir "
+"tout ce qui partirait, lancez un passage avec « Test (dry-run) » et "
+"« Propager suppressions » cochés."
+
+msgid "Save without deletion"
+msgstr "Enregistrer sans la suppression"
+
+#, python-brace-format
+msgid "{n} item(s) there are not in your local folder:"
+msgstr "{n} élément(s) qui s'y trouvent sont absents de votre dossier local :"
+
+msgid ""
+"With deletion enabled, the first pass sends them to the trash on Proton (the "
+"trash of the folder's owner), where they can be recovered until it is "
+"emptied."
+msgstr ""
+"Avec la suppression activée, le premier passage les met à la corbeille de "
+"Proton (celle du propriétaire du dossier), où ils restent récupérables tant "
+"qu'elle n'est pas vidée."
+
+#, python-brace-format
+msgid "{n} subfolder(s) exist on both sides:"
+msgstr "{n} sous-dossier(s) existent des deux côtés :"
+
+msgid ""
+"Their content was not checked: what they hold on Proton and is missing here "
+"goes to the trash as well."
+msgstr ""
+"Leur contenu n'a pas été vérifié : ce qu'ils contiennent sur Proton et qui "
+"manque ici part aussi à la corbeille."
