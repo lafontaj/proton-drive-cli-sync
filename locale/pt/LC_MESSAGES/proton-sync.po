@@ -6663,3 +6663,25 @@ msgstr ""
 
 msgid "Triggers the scheduled Proton Drive sync"
 msgstr "Aciona a sincronização agendada do Proton Drive"
+
+msgid ""
+"A sync is running. It keeps the exclusions it read when it started: these "
+"apply from the next pass, once the mappings file is saved."
+msgstr ""
+"Está em curso uma sincronização. Mantém as exclusões que leu ao começar: "
+"estas aplicam-se a partir da passagem seguinte, depois de guardado o "
+"ficheiro de mapeamentos."
+
+msgid "its exclusions changed since its last full listing"
+msgstr "as suas exclusões mudaram desde a última listagem completa"
+
+#, python-brace-format
+msgid ""
+"{p}: now excluded, still on Proton; it goes to the Proton trash on a pass "
+"with deletions."
+msgstr ""
+"{p}: agora excluído, ainda no Proton; vai para o lixo do Proton numa "
+"passagem com eliminações."
+
+msgid "now excluded: its copy goes to the Proton trash."
+msgstr "agora excluído: a sua cópia vai para o lixo do Proton."

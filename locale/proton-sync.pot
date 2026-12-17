@@ -5327,3 +5327,20 @@ msgstr ""
 
 msgid "Triggers the scheduled Proton Drive sync"
 msgstr ""
+
+msgid ""
+"A sync is running. It keeps the exclusions it read when it started: these "
+"apply from the next pass, once the mappings file is saved."
+msgstr ""
+
+msgid "its exclusions changed since its last full listing"
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"{p}: now excluded, still on Proton; it goes to the Proton trash on a pass "
+"with deletions."
+msgstr ""
+
+msgid "now excluded: its copy goes to the Proton trash."
+msgstr ""
