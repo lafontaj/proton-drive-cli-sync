@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 import hashlib
 import json
@@ -1391,6 +1391,24 @@ def _applied(config_path, mapping, upto):
             db.clear_twoway_changes(remote_folder(mapping), upto)
 
 
+def _exclusions_changed(cache, mapping, exclusions):
+    """True when the exclusions in force differ from those of the mapping's
+    last complete pass (the fingerprint the pass wrote in the cache entry of
+    its own folder). An ordinary pass looks only at the folders that changed:
+    the copies of a newly excluded name, already on Proton, would never be
+    seen. Nothing on record: False, the other rules decide."""
+    if cache is None or not mapping.get("source"):
+        return False
+    raw = cache.data.get(os.path.normpath(mapping["source"]))
+    if raw is None:
+        return False
+    sig, _synced = cache._entry(raw)
+    if not isinstance(sig, dict):
+        return False
+    current = exclusions.fingerprint() if exclusions else None
+    return sig.get("excl") != current
+
+
 def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                 verbose=False, allow_mass_delete=False, global_ex=None,
                 delete=False, full_check=False, local_dirs=None):
@@ -1493,6 +1511,8 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
     elif reason is None and not complete_picture:
         reason = _("the picture of its Proton folder is not complete (a "
                    "folder not read since the event stream has been followed)")
+    elif reason is None and _exclusions_changed(cache, mapping, exclusions):
+        reason = _("its exclusions changed since its last full listing")
     if reason is not None:
         if reason:
             _say(_("Listing the whole Proton side: {r}.").format(

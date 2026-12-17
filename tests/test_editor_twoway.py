@@ -392,7 +392,7 @@ def _has_text(dlg, text):
     return any(_text(w) == text for w in _walk(dlg))
 
 
-def test_dialog_greys_the_upload_only_controls_for_two_way(ed, host, monkeypatch, shown):
+def test_dialog_keeps_the_deletion_controls_for_two_way(ed, host, monkeypatch, shown):
     seen = {}
 
     def state(dlg, text):
@@ -416,13 +416,20 @@ def test_dialog_greys_the_upload_only_controls_for_two_way(ed, host, monkeypatch
         seen["twoway"] = snapshot(dlg)
         seen["twoway label"] = _has_text(
             dlg, "Allow this mapping to propagate deletions both ways")
+        allow.invoke()                  # deletions off: nothing to keep
+        dlg.update()
+        seen["twoway off"] = snapshot(dlg)
+        allow.invoke()
+        dlg.update()
         _find(dlg, "Upload").invoke()
         dlg.update()
         seen["back"] = snapshot(dlg)
     _drive(ed, monkeypatch, steps)
     host._mapping_dialog("folder")
     assert seen["upload"][_KEEP] == "normal"
-    assert seen["twoway"][_KEEP] == "disabled"
+    # Keeping a mapping's own exclusions on Proton holds in both modes.
+    assert seen["twoway"][_KEEP] == "normal"
+    assert seen["twoway off"][_KEEP] == "disabled"
     # allow_delete and the source kind stay available.
     for t in _KEPT_ACTIVE:
         assert seen["twoway"][t] == "normal"
@@ -892,3 +899,28 @@ def test_ready_column_survives_a_failing_probe_read(ed, host, monkeypatch, tmp_p
         raise OSError("unreadable")
     monkeypatch.setattr(ed._TW, "needs_reset", boom)
     assert host._mapping_state_symbol(m, {}) == "—"
+
+
+# ── Exclusions changed while a pass runs ─────────────────────────────────────
+
+
+class _Running:
+    def poll(self):
+        return None
+
+
+def test_changing_exclusions_during_a_pass_says_they_apply_next(
+        ed, host, monkeypatch, shown):
+    infos = []
+    monkeypatch.setattr(ed, "dlg_info", lambda *a, **k: infos.append(a[1]))
+    monkeypatch.setattr(host, "_lock_is_busy", lambda *a, **k: False)
+    host.sync_process = _Running()              # a pass of this window
+    host._warn_exclusions_during_pass()
+    assert len(infos) == 1 and "next pass" in infos[0]
+    host.sync_process = None                    # a pass from elsewhere: the lock
+    monkeypatch.setattr(host, "_lock_is_busy", lambda *a, **k: True)
+    host._warn_exclusions_during_pass()
+    assert len(infos) == 2
+    monkeypatch.setattr(host, "_lock_is_busy", lambda *a, **k: False)
+    host._warn_exclusions_during_pass()         # nothing running: silent
+    assert len(infos) == 2

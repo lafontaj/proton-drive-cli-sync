@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.11.0"
+__version__ = "1.12.0"
 
 import os
 import posixpath
@@ -1340,14 +1340,23 @@ def _remember_folder(local_dir, remote_folder, remote_info, ctx):
 def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
     gone = []
     restores = []
+    excluded = []
     ok = True
     for name, info in listing.items():
         if name in local_names:
             continue
         if _ps._name_excluded(ctx.exclusions, name):
-            # Two-way folder: the file may come from another device. An
-            # excluded name on Proton is neither downloaded nor trashed,
-            # whatever excluded_remote says.
+            # Never downloaded. Trashed on Proton only when the database knows
+            # it, i.e. it went through this mapping before being excluded, as
+            # an upload mapping prunes the copy of an excluded name; unless
+            # the mapping keeps its own exclusions on Proton (excluded_remote
+            # "keep", never for a global exclusion). A name the database does
+            # not know may come from another device: left alone.
+            local_path = os.path.join(local_dir, name)
+            if (not _ps._keep_excluded_remote(name, ctx.opts)
+                    and ctx.db.knows_tree(local_path)):
+                excluded.append(
+                    (local_path, remote_folder.rstrip("/") + "/" + name))
             continue
         local_path = os.path.join(local_dir, name)
         remote_path = remote_folder.rstrip("/") + "/" + name
@@ -1400,8 +1409,9 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
         else:
             restores.append((local_path, remote_path, info))
 
-    if _refusing_mass_delete(gone, listing, remote_folder, ctx):
-        _report_remote_refusal(len(gone), len(listing), remote_folder, ctx)
+    if _refusing_mass_delete(gone + excluded, listing, remote_folder, ctx):
+        _report_remote_refusal(len(gone) + len(excluded), len(listing),
+                               remote_folder, ctx)
         # The rows stay as they are (synced): the next pass decides again
         # from scratch, so a refused deletion is never turned into a restore.
         return False
@@ -1435,6 +1445,9 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
             _note_waiting(ctx, remote_folder)
             if ctx.opts.get("mount_lost"):
                 ok = False
+
+    if not _trash_excluded(excluded, remote_folder, ctx):
+        ok = False
 
     for local_path, remote_path, info in restores:
         if not _download_over(local_path, remote_path, info, ctx):
@@ -1760,6 +1773,35 @@ def _resolve_conflict(local_path, remote_folder, remote_info, row, ctx):
         return _upload(local_path, remote_folder, remote_info, ctx)
     # Proton changed again after the conflict. Keep that version too.
     return _write_conflict(local_path, remote_path, remote_info, row, ctx)
+
+
+def _trash_excluded(excluded, remote_folder, ctx):
+    """Send to the Proton trash the copies of names excluded after they were
+    synced. The local copy is never touched. Returns False when a trash
+    failed, or when the mount was lost."""
+    ok = True
+    for local_path, remote_path in excluded:
+        if _can_trash(ctx, remote_path):
+            # The reason, then the usual trash line, which names the path.
+            print("  ℹ  [excluded] " + _(
+                "now excluded: its copy goes to the Proton trash."))
+            if _ps.remote_trash(remote_path, permanent=False,
+                                dry_run=ctx.dry_run):
+                if not ctx.dry_run:
+                    ctx.db.forget_tree(local_path)
+            else:
+                ok = False
+        elif not _deletion_switched_on(ctx):
+            print("  ℹ  [excluded] " + _(
+                "{p}: now excluded, still on Proton; it goes to the Proton "
+                "trash on a pass with deletions.").format(p=remote_path))
+        else:
+            # A guard refused it: the row stays, the next pass decides again.
+            ctx.report["deletions_waiting"] = True
+            _note_waiting(ctx, remote_folder)
+            if ctx.opts.get("mount_lost"):
+                ok = False
+    return ok
 
 
 def _remote_gone(local_path, remote_folder, remote_info, row, ctx):

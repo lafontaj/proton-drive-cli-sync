@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.44.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.45.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -3710,15 +3710,14 @@ class MappingEditor(tk.Tk):
         def toggle_delete(probe=True):
             state = "normal" if allow_var.get() else "disabled"
             kind_state = "normal" if kind_needed() else "disabled"
-            # Le moteur ignore le mode de suppression et « garder les exclus »
-            # pour un mapping deux sens : grisés avec les autres. allow_delete
-            # et le type de source restent disponibles.
-            upload_state = ("normal" if allow_var.get() and sync_var.get() != "twoway"
-                            else "disabled")
+            # « Garder les exclus sur Proton » vaut pour les deux modes : sans
+            # elle, la copie Proton d'un nom exclu sur CE mapping part à la
+            # corbeille, en envoi comme en deux sens (twoway._trash_excluded).
+            # Grisée seulement quand la suppression n'est pas permise.
             # rb_perm retiré : le choix « définitif » n'est plus proposé.
             for w in (rb_nfs, rb_local):
                 w.config(state=kind_state)
-            keep_excluded_chk.config(state=upload_state)
+            keep_excluded_chk.config(state=state)
             show_trash_text()
             if kind_needed():
                 # probe=False : appel venu d'une TRACE de frappe
@@ -4942,6 +4941,7 @@ class MappingEditor(tk.Tk):
         self._update_excl_summary()
         self._refresh_state_column()   # les exclusions globales changent -> tous les états
         self.status.set(_("Global exclusions updated."))
+        self._warn_exclusions_during_pass()
 
     def on_edit_mapping_exclusions(self):
         idx = self._selected_index()
@@ -4964,6 +4964,22 @@ class MappingEditor(tk.Tk):
         self._set_dirty(True)
         self._refresh_tree()
         self.status.set(_("Mapping exclusions updated."))
+        self._warn_exclusions_during_pass()
+
+    def _warn_exclusions_during_pass(self):
+        """Un passage en cours garde les exclusions lues à son départ : les
+        nouvelles ne s'appliquent qu'au passage suivant, une fois le fichier
+        enregistré. Le dire tout de suite, plutôt que de laisser croire qu'il
+        en tient compte. Passage de cette fenêtre, ou d'ailleurs (temps réel,
+        planification) : le verrou du moteur."""
+        proc = getattr(self, "sync_process", None)
+        running = proc is not None and proc.poll() is None
+        if not running and not self._lock_is_busy():
+            return
+        dlg_info(self, _("A sync is running. It keeps the exclusions it read "
+                         "when it started: these apply from the next pass, "
+                         "once the mappings file is saved."),
+                 title=_("Sync in progress"))
 
     # ---------- Planification (systemd) ----------
     def on_edit_schedule(self):

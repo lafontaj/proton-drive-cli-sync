@@ -7,7 +7,7 @@ full listing: what is looked at, what is never lost, and every way the probe
 can fail.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 import json
 import os
@@ -1103,3 +1103,82 @@ def test_a_dry_run_with_verify_hash_notes_nothing(
     _events(engine, cfg, "--dry-run", "--verify-hash")
     path = engine.isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
     assert not path.exists() or str(src / "Docs") not in _verified(engine.isolated_home)
+
+
+# ── A name excluded after it was synced ──────────────────────────────────────
+# As for an upload mapping: its Proton copy goes to the trash on a pass with
+# deletions (the local copy stays), unless the mapping keeps its own exclusions
+# on Proton. A name the database never knew may come from another device and
+# is left alone. A change of exclusions makes the next pass list everything,
+# so an ordinary pass finds the copies without a new priming.
+
+
+def _exclude(write_mappings, src, exclusions, **extra):
+    return write_mappings([_mapping(src / "Docs", **extra)],
+                          exclusions=exclusions)
+
+
+def test_a_name_excluded_after_its_sync_goes_to_the_proton_trash(
+        fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    _exclude(write_mappings, src, {"names": ["sub"], "patterns": []})
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "its exclusions changed since its last full listing" in result.stdout
+    assert "now excluded: its copy goes to the Proton trash." in result.stdout
+    # One line names the path: the usual trash line.
+    assert sum(REMOTE + "/Docs/sub" in line
+               for line in result.stdout.splitlines()) == 1
+    assert fake_drive.trashed(REMOTE + "/Docs/sub")
+    assert not fake_drive.trashed(REMOTE + "/Docs/a.txt")
+    assert (src / "Docs" / "sub" / "b.txt").read_bytes() == b"BBBB"   # kept here
+    files, folders = _rows(isolated_home, cfg)
+    assert not any(p.startswith(str(src / "Docs" / "sub")) for p in files)
+    assert not any(p.startswith(str(src / "Docs" / "sub")) for p in folders)
+    # The new exclusions are now those of the last full listing.
+    _quiet(engine, fake_drive, probe, cfg)
+
+
+def test_without_deletions_the_copy_stays_and_the_line_says_so(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    _exclude(write_mappings, src, {"names": ["b.txt"], "patterns": []})
+    result = engine(cfg, full_check=False)            # no --delete
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "still on Proton" in result.stdout
+    assert not fake_drive.trashed(REMOTE + "/Docs/sub/b.txt")
+    assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"BBBB"
+
+
+def test_the_mapping_can_keep_its_own_exclusions_on_proton(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe,
+                        excluded_remote="keep")
+    write_mappings([_mapping(src / "Docs", excluded_remote="keep",
+                             exclusions={"names": ["b.txt"], "patterns": []})])
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[excluded]" not in result.stdout
+    assert not fake_drive.trashed(REMOTE + "/Docs/sub/b.txt")
+
+
+def test_a_global_exclusion_is_trashed_even_when_the_mapping_keeps(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe,
+                        excluded_remote="keep")
+    _exclude(write_mappings, src, {"names": ["b.txt"], "patterns": []},
+             excluded_remote="keep")
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert fake_drive.trashed(REMOTE + "/Docs/sub/b.txt")
+
+
+def test_an_excluded_name_that_never_went_through_the_mapping_is_left(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    _exclude(write_mappings, src, {"names": ["skip.tmp"], "patterns": []})
+    fake_drive.seed_file(REMOTE + "/Docs/sub/skip.tmp", b"JUNK")
+    result = engine(cfg, "--delete", full_check=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not fake_drive.trashed(REMOTE + "/Docs/sub/skip.tmp")
+    assert not (src / "Docs" / "sub" / "skip.tmp").exists()

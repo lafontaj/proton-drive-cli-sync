@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 import os
 import sqlite3
@@ -827,6 +827,22 @@ class SyncDB:
         """The time the mapping was last read in full, or None."""
         value = self.get_meta(NODES_COMPLETE_PREFIX + _remote_base(remote_root))
         return _optional_float(value)
+
+    def knows_tree(self, local_path):
+        """True when a file or folder row exists at or below ``local_path``:
+        the two sides were reconciled there at least once. Same whole-part
+        match as forget_tree."""
+        base = local_path.rstrip(os.sep)
+        prefix = base + os.sep
+        for table in ("files", "folders"):
+            row = self._conn.execute(
+                "SELECT 1 FROM {t} WHERE local_path = ? "
+                "OR substr(local_path, 1, ?) = ? LIMIT 1".format(t=table),
+                (base, len(prefix), prefix),
+            ).fetchone()
+            if row:
+                return True
+        return False
 
     def forget_tree(self, local_dir):
         """Drop every file and folder row at or below ``local_dir``.
