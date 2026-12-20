@@ -309,9 +309,12 @@ est installée et que le fichier a un mapping d'envoi de type dossier :
   l'application.
 
 La relève, comme les passages locaux, propage les suppressions des mappings dont
-la case de suppression du mapping (« Autoriser ce mapping à supprimer sur Proton ce qui a été supprimé localement » en envoi, « Autoriser ce mapping à propager les suppressions dans les deux sens » en bidirectionnel) est cochée ; la case de la
+la case de suppression (« Autoriser ce mapping à supprimer sur Proton ce qui a été supprimé localement » en envoi, « Autoriser ce mapping à propager les suppressions dans les deux sens » en bidirectionnel) est cochée ; la case de la
 fenêtre « ⏰ Planification… » ne règle que le passage planifié. Une relève calme ne laisse
-aucune trace dans le journal. Une pause (sonde absente, pas connectée, trousseau
+aucune trace dans le journal. Une lecture complète du côté Proton, longue et rare,
+y est toujours dite : la ligne « ▶ » du mapping relu, puis la ligne
+`[full-listing]` qui donne la raison ; pour un passage local, la raison suit la
+ligne « → synchro ». Une pause (sonde absente, pas connectée, trousseau
 verrouillé) ou un échec y est écrit une fois, et le retour à la normale aussi
 (« ⇄ Synchro bidirectionnelle depuis Proton reprise. ») ; après des échecs, la
 relève s'espace (jusqu'à environ 6 minutes et demie) puis reprend son rythme.
