@@ -308,8 +308,9 @@ est installée et que le fichier a un mapping d'envoi de type dossier :
   en place, et note les changements faits sur Proton par autre chose que
   l'application.
 
-La relève propage les suppressions **seulement si le passage planifié le fait**
-(case « Option B » de la fenêtre « ⏰ Planification… »). Une relève calme ne laisse
+La relève, comme les passages locaux, propage les suppressions des mappings dont
+la case de suppression du mapping (« Autoriser ce mapping à supprimer sur Proton ce qui a été supprimé localement » en envoi, « Autoriser ce mapping à propager les suppressions dans les deux sens » en bidirectionnel) est cochée ; la case de la
+fenêtre « ⏰ Planification… » ne règle que le passage planifié. Une relève calme ne laisse
 aucune trace dans le journal. Une pause (sonde absente, pas connectée, trousseau
 verrouillé) ou un échec y est écrit une fois, et le retour à la normale aussi
 (« ⇄ Synchro bidirectionnelle depuis Proton reprise. ») ; après des échecs, la

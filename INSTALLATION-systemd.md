@@ -334,8 +334,8 @@ trash, for each mapping that allows deletion, subject to the mount guard. Safety
 nets: the time before the pass to notice a mistake, and the Proton trash, which
 keeps items until you empty it.
 
-The same checkbox also decides whether the **two-way poll of real time** propagates
-deletions.
+This checkbox only governs the scheduled pass. In real time, each mapping decides
+through its own deletion checkbox — mapping's deletion checkbox ("Allow this mapping to delete on Proton what was deleted locally" in upload mode, "Allow this mapping to propagate deletions both ways" in two-way).
 
 **Before moving to Option B**:
 - run several manual passes with deletion, without surprises;

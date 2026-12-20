@@ -369,8 +369,9 @@ place, this pass is mostly a safety net and is often set to weekly.
   the next pass, for each mapping that allows it and subject to the guards.
 
 Start with Option A and run a few manual passes with deletion before moving to
-Option B. This checkbox also governs the two-way poll of real time (see below). It
-is set separately for each Linux user.
+Option B. This checkbox only governs the scheduled pass: in real time, each
+mapping's own checkbox decides (see "Real time"). It is set separately for each
+Linux user.
 
 The "📜 Run history…" button shows the last scheduled pass, or the one of a chosen
 day, with its result. Installation details, exit codes and the manual procedure are
@@ -825,6 +826,8 @@ realtime_manager.py  (local machine)  GUI backend: daemon install/control, confi
 
 A **marker** is a small JSON file `{"path": "...", "delete": bool}` written by a watcher when a folder changes. For a deletion, the marker points at the **parent folder**: the engine notices the absence during the pass, needing no information about the vanished file.
 
+**Deletions in real time: the mapping's checkbox decides.** Every real-time pass, local pass and poll alike, carries `--delete`; the engine applies it only to the mappings whose deletion checkbox is ticked — mapping's deletion checkbox ("Allow this mapping to delete on Proton what was deleted locally" in upload mode, "Allow this mapping to propagate deletions both ways" in two-way), subject to the usual guards. Neither the kind of marker nor the Schedule's checkbox plays any part. The real-time journal shows "[with deletions]" for a mapping that allows them. Reason: in two-way, a pass without deletions notes "to download again" a file just deleted here, and the next pass would bring it back. A pass asked for an excluded folder, or one inside an excluded folder (the file manager's trash, `.Trash-1000`, where a file "deleted" here goes), looks at nothing: one `[subpath-excluded]` line, as in upload mode.
+
 - Local queue (local machine): `~/.proton-drive-sync/queue/`
 - NAS queue: `/home/nasuser/proton-sync/queue/<account>/`, seen over NFS on the local machine as `/media/home_nas/proton-sync/queue/<account>/`
 
@@ -842,7 +845,7 @@ A marker is only deleted **after** a successful pass; a failure (typically the l
 
 For a two-way mapping, the consumer runs a pass of the mapping whose local side is limited to the reported folder (`--only-source <source> --twoway-local <folder>`).
 
-**The poll.** Every 30 s (spaced out more and more after failures), the consumer also runs `proton_sync.py <file> --twoway-poll` when the file has a two-way mapping, or when the probe is installed and the file has an upload folder mapping. It reads the event stream, syncs the two-way mappings from Proton, and checks that the Proton folder of each upload mapping is still in place. It propagates deletions only if the scheduled pass does (the "Option B" checkbox of the Schedule window). A quiet poll leaves no trace; a pause or a failure is reported once, and so is the return to normal.
+**The poll.** Every 30 s (spaced out more and more after failures), the consumer also runs `proton_sync.py <file> --twoway-poll` when the file has a two-way mapping, or when the probe is installed and the file has an upload folder mapping. It reads the event stream, syncs the two-way mappings from Proton, and checks that the Proton folder of each upload mapping is still in place. A quiet poll leaves no trace; a pause or a failure is reported once, and so is the return to normal.
 
 ### Pushing mappings to the NAS (+ version drift)
 

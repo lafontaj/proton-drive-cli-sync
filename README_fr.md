@@ -390,8 +390,9 @@ supprime :
   des garde-fous.
 
 Commencez par l'Option A et faites quelques passages manuels avec suppression
-avant de passer à l'Option B. Cette case règle aussi la relève bidirectionnelle du
-temps réel (voir plus bas). Elle se règle séparément pour chaque utilisateur Linux.
+avant de passer à l'Option B. Cette case ne règle que le passage planifié : en temps
+réel, c'est la case de chaque mapping qui décide (voir « Le temps réel »). Elle se
+règle séparément pour chaque utilisateur Linux.
 
 Le bouton « 📜 Journal des passages… » montre le dernier passage planifié, ou celui
 d'un jour choisi, avec son résultat. Le détail de l'installation, des codes de
@@ -850,6 +851,8 @@ realtime_manager.py  (machine locale)  backend GUI : install/contrôle des démo
 
 Un **marqueur** est un petit fichier JSON `{"path": "...", "delete": bool}` déposé par un watcher quand un dossier change. Pour une suppression, le marqueur pointe le **dossier parent** : le moteur constate l'absence au passage, sans avoir besoin d'information sur le fichier disparu.
 
+**Les suppressions en temps réel : la case du mapping décide.** Chaque passage du temps réel, passage local comme relève, porte `--delete` ; le moteur ne l'applique qu'aux mappings dont la case de suppression du mapping (« Autoriser ce mapping à supprimer sur Proton ce qui a été supprimé localement » en envoi, « Autoriser ce mapping à propager les suppressions dans les deux sens » en bidirectionnel) est cochée, sous réserve des garde-fous habituels. Ni le type de marqueur ni la case de la Planification n'entrent en jeu. Le journal du temps réel affiche « [avec suppressions] » pour un mapping qui les autorise. Raison : en bidirectionnel, un passage sans suppressions note « à retélécharger » un fichier qui vient d'être supprimé ici, et le passage suivant le ramènerait. Un passage demandé pour un dossier exclu, ou situé dans un dossier exclu (la corbeille du gestionnaire de fichiers, `.Trash-1000`, où va un fichier « supprimé » ici), ne regarde rien : une ligne `[subpath-excluded]`, comme en envoi seul.
+
 - File locale (machine locale) : `~/.proton-drive-sync/queue/`
 - File NAS : `/home/nasuser/proton-sync/queue/<compte>/`, vue en NFS sur la machine locale sous `/media/home_nas/proton-sync/queue/<compte>/`
 
@@ -867,7 +870,7 @@ Un marqueur n'est effacé qu'**après** un passage réussi ; un échec (typiquem
 
 Pour un mapping bidirectionnel, le consommateur lance un passage du mapping dont le côté local se limite au dossier signalé (`--only-source <source> --twoway-local <dossier>`).
 
-**La relève.** Toutes les 30 s (de plus en plus espacée après des échecs), le consommateur lance aussi `proton_sync.py <fichier> --twoway-poll` quand le fichier a un mapping bidirectionnel, ou quand la sonde est installée et qu'il a un mapping d'envoi de type dossier. Elle lit le flux d'événements, synchronise les mappings bidirectionnels depuis Proton, et vérifie que le dossier Proton de chaque mapping d'envoi est toujours en place. Elle propage les suppressions seulement si le passage planifié le fait (case « Option B » de la fenêtre Planification). Une relève calme ne laisse aucune trace ; une pause ou un échec est dit une fois, le retour à la normale aussi.
+**La relève.** Toutes les 30 s (de plus en plus espacée après des échecs), le consommateur lance aussi `proton_sync.py <fichier> --twoway-poll` quand le fichier a un mapping bidirectionnel, ou quand la sonde est installée et qu'il a un mapping d'envoi de type dossier. Elle lit le flux d'événements, synchronise les mappings bidirectionnels depuis Proton, et vérifie que le dossier Proton de chaque mapping d'envoi est toujours en place. Une relève calme ne laisse aucune trace ; une pause ou un échec est dit une fois, le retour à la normale aussi.
 
 ### Copie des mappings vers le NAS (+ dérive de version)
 

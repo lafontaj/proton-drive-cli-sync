@@ -298,8 +298,10 @@ folder mapping:
   place, and records the changes made on Proton by something else than the
   application.
 
-The poll propagates deletions **only if the scheduled pass does** (the "Option B"
-checkbox of the "⏰ Schedule…" window). A quiet poll leaves no trace in the journal.
+The poll, like the local passes, propagates the deletions of the mappings whose
+deletion checkbox is ticked — mapping's deletion checkbox ("Allow this mapping to delete on Proton what was deleted locally" in upload mode, "Allow this mapping to propagate deletions both ways" in two-way); the checkbox of the
+"⏰ Schedule…" window only governs the scheduled pass. A quiet poll leaves no trace in
+the journal.
 A pause (probe missing, not signed in, keyring locked) or a failure is written there
 once, and so is the return to normal ("⇄ Two-way sync from Proton resumed."); after
 failures, the poll spaces out (up to about six and a half minutes) then gets back to
