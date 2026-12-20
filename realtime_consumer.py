@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.12.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.13.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -1001,6 +1001,9 @@ def process_ready(state, target_dir, mappings, config_path, log, runner=None,
     markers = _move_markers_inflight(markers, log=log)
     code, output = run_engine_subpath(mapping, target_dir, config_path,
                                       want_delete=True, runner=runner)
+    # La ligne « → synchro » dit déjà quel mapping : la raison seule suffit.
+    for line in full_listing_lines(output, with_mapping=False):
+        log(line)
     if code == 0:
         # Succès : on nettoie les marqueurs traités.
         _cleanup(markers)
@@ -1197,6 +1200,30 @@ def wants_tick(mappings, probe=None):
     return probe_installed() if probe is None else probe
 
 
+# Ligne du moteur qui annonce une lecture complète du côté Proton et dit
+# pourquoi (étiquette FULL_LISTING_TAG de twoway_events.py, indépendante de la
+# langue). Rare et coûteuse : on la relaie toujours au journal.
+_FULL_LISTING_TAG = "[full-listing]"
+
+
+def full_listing_lines(output, with_mapping):
+    """Les lignes « lecture complète » d'une sortie du moteur, prêtes pour le
+    journal. Avec `with_mapping`, chacune est précédée de la ligne « ▶ … » du
+    mapping concerné : la relève passe sur tous les mappings du fichier, son
+    journal doit dire lequel est relu."""
+    lines, head = [], None
+    for line in output.splitlines():
+        text = line.strip()
+        if text.startswith("\u25b6"):
+            head = text
+        elif _FULL_LISTING_TAG in text:
+            if with_mapping and head:
+                lines.append(head)
+                head = None
+            lines.append("    " + text)
+    return lines
+
+
 # Lignes de la sortie d'une relève qui disent ce qui a changé sur le poste.
 _TICK_WORK = ("[download]", "\u2705", "\U0001f5d1", "[restore]", "[trash]")
 _TICK_WORK_LINES = 20
@@ -1235,6 +1262,8 @@ class TwowayTicker:
         for line in output.splitlines():
             if "[destination-" in line:
                 log(line.strip())
+        for line in full_listing_lines(output, with_mapping=True):
+            log(line)
         if code == 1:
             # Verrou tenu (un passage tourne) : on repasse au tick suivant,
             # sans rien dire et sans recul.

@@ -214,6 +214,46 @@ def test_a_poll_with_work_says_what_changed_here():
     assert not any("Two-way mapping" in line for line in logs)
 
 
+def test_a_poll_says_which_mapping_is_listed_in_full_and_why():
+    out = ("\n▶ Two-way mapping 1/2: /a  =>  /p\n"
+           "  ℹ  [events] 0 change(s) on Proton, 0 folder(s) looked at.\n"
+           "\n▶ Two-way mapping 2/2: /b  =>  /p\n"
+           "  ℹ  [full-listing] Listing the whole Proton side: its exclusions "
+           "changed since its last full listing.\n"
+           "Done.\n[run-result] {}\n")
+    ticker, _engine = _ticker((0, out))
+    logs = []
+    ticker.maybe_run("m.json", 0, logs.append)
+    assert logs == ["▶ Two-way mapping 2/2: /b  =>  /p",
+                    "    ℹ  [full-listing] Listing the whole Proton side: its "
+                    "exclusions changed since its last full listing."]
+
+
+def test_a_failed_poll_still_says_why_it_listed_in_full():
+    out = ("\n▶ Two-way mapping 1/1: /a  =>  /p\n"
+           "  ⚠  [full-listing] The events probe could not be used: x. Listing "
+           "the whole Proton side, as a full check was asked for.\n")
+    ticker, _engine = _ticker((2, out))
+    logs = []
+    ticker.maybe_run("m.json", 0, logs.append)
+    assert "▶ Two-way mapping 1/1: /a  =>  /p" in logs
+    assert any("[full-listing]" in line for line in logs)
+
+
+def test_a_local_pass_says_why_it_listed_in_full(tmp_path):
+    _source, target, _marker, state, mappings = _case(tmp_path)
+    out = ("\n▶ Two-way mapping 1/1: /a  =>  /p\n"
+           "  ℹ  [full-listing] Listing the whole Proton side: nothing is "
+           "recorded yet for this folder.\n")
+    logs = []
+    rc.process_ready(state, str(target), mappings, "m.json", logs.append,
+                     runner=lambda cmd: (0, out), now=0)
+    listed = [i for i, l in enumerate(logs) if "[full-listing]" in l]
+    assert len(listed) == 1
+    assert not any("Two-way mapping" in line for line in logs)
+    assert listed[0] < [i for i, l in enumerate(logs) if "✓ ok" in l][0]
+
+
 # ── The engine's own scratch folder ───────────────────────────────────────
 
 def test_the_engines_download_scratch_folder_makes_no_marker():

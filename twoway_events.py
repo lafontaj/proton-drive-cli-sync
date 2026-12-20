@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 import hashlib
 import json
@@ -1364,6 +1364,16 @@ def _warn(text):
     print("  ⚠  [events] " + text)
 
 
+# A full listing of the Proton side is long and rare: the line that says why
+# carries its own tag, so that the real-time consumer can relay it to its
+# journal whatever the language.
+FULL_LISTING_TAG = "[full-listing]"
+
+
+def _say_full(text, warn=False):
+    print("  " + ("⚠" if warn else "ℹ") + "  " + FULL_LISTING_TAG + " " + text)
+
+
 def _has_history(config_path, mapping):
     """True when the database holds a file or folder row inside the mapping."""
     prefix = (mapping.get("source") or "").rstrip(os.sep) + os.sep
@@ -1489,9 +1499,9 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
         # for a reset, which is the way out the line gives.
         reason = ""
     elif blocked is not None:
-        _warn(_("The events probe could not be used: {r}. Listing the whole "
-                "Proton side, as a full check was asked for.").format(
-                    r=blocked))
+        _say_full(_("The events probe could not be used: {r}. Listing the "
+                    "whole Proton side, as a full check was asked for.").format(
+                        r=blocked), warn=True)
         reason = ""
     elif place is not None and place.ok:
         # The folder is in place (brought back from the trash, say): a reset
@@ -1515,7 +1525,7 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
         reason = _("its exclusions changed since its last full listing")
     if reason is not None:
         if reason:
-            _say(_("Listing the whole Proton side: {r}.").format(
+            _say_full(_("Listing the whole Proton side: {r}.").format(
                 r=reason.rstrip(". ")))
         # Set before the listing, cleared only once it completed: a listing
         # that stops halfway must not be forgotten.

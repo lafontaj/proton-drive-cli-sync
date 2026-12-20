@@ -202,7 +202,7 @@ def test_first_run_lists_everything_then_a_quiet_pass_lists_nothing(
     fake_drive.seed_folder(REMOTE + "/Docs")
     result = _events(engine, cfg)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "ℹ  [events] Listing the whole Proton side: nothing is recorded " \
+    assert "ℹ  [full-listing] Listing the whole Proton side: nothing is recorded " \
         "yet for this folder" in result.stdout
     assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"BBBB"
     assert probe.count() == 1                 # the stream, read once
@@ -530,7 +530,7 @@ def test_a_full_check_with_a_failing_probe_still_lists_everything(
     result = engine(cfg, "--delete")                 # --twoway-full-check
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Two-way sync paused" not in result.stdout
-    assert "⚠  [events] The events probe could not be used" in result.stdout
+    assert "⚠  [full-listing] The events probe could not be used" in result.stdout
     assert (src / "Docs" / "sub" / "new.txt").read_bytes() == b"NEW"
     assert REMOTE + "/Docs/other" in _listed(fake_drive, start)
 

@@ -35,5 +35,5 @@ def test_the_detail_of_each_link_stays_in_verbose_mode():
 def test_the_two_way_info_lines_are_shown_by_default():
     # twoway.py and twoway_events.py indent them: "  ℹ  [events] ...".
     is_status = _line_is_status()
-    for tag in ("[events]", "[moved]", "[restore]"):
+    for tag in ("[events]", "[moved]", "[restore]", "[full-listing]"):
         assert is_status(("  ℹ  " + tag + " some text").strip())
