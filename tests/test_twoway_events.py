@@ -1025,7 +1025,7 @@ def test_a_local_deletion_without_delete_says_it_will_be_restored(
     assert first.returncode == 0, first.stdout + first.stderr
     assert "A deletion is waiting" not in first.stdout, first.stdout
     # Said at once, on the pass that sees the deletion, not only on the next.
-    now = "deleted here, but deletions are off; it is kept on Proton"
+    now = "deleted here, but deletions are off; it stays on Proton"
     assert first.stdout.count(now) == 1, first.stdout
     assert "b.txt" in [l for l in first.stdout.splitlines() if now in l][0]
     assert _meta(isolated_home, cfg, "events_waiting:") == {}

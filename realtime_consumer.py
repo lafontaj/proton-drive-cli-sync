@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.11.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.12.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -968,7 +968,6 @@ def process_ready(state, target_dir, mappings, config_path, log, runner=None,
     if now is None:
         now = time.monotonic()
     markers = state.markers_for(target_dir)
-    want_delete = state.want_delete_for(target_dir)
 
     # Dossier disparu entre-temps ? On nettoie et on ignore.
     # NOTE : avec l'option 1 (le producteur remonte au PARENT pour les
@@ -989,14 +988,19 @@ def process_ready(state, target_dir, mappings, config_path, log, runner=None,
         state.clear(target_dir)
         return False
 
-    flag = _(" [with deletions]") if want_delete else ""
+    # En temps réel, la case du mapping décide seule des suppressions : le
+    # passage porte toujours --delete, que le moteur n'applique qu'aux
+    # mappings qui les autorisent. Le type de marqueur ne décide plus : un
+    # passage sans suppressions, en deux sens, noterait « à retélécharger »
+    # un fichier supprimé ici, et le passage suivant le ramènerait.
+    flag = _(" [with deletions]") if mapping.get("allow_delete") else ""
     log(_("  → sync: {p}{f}").format(p=target_dir, f=flag))
     # Les marqueurs sortent de la file AVANT le lancement : un changement
     # survenant pendant la synchro dépose alors son propre marqueur au lieu
     # d'être écarté par le dédoublonnage (cf. _move_markers_inflight).
     markers = _move_markers_inflight(markers, log=log)
     code, output = run_engine_subpath(mapping, target_dir, config_path,
-                                      want_delete=want_delete, runner=runner)
+                                      want_delete=True, runner=runner)
     if code == 0:
         # Succès : on nettoie les marqueurs traités.
         _cleanup(markers)
@@ -1162,17 +1166,6 @@ def run_engine_poll(config_path, delete=False, runner=None):
         return 1, str(e)
 
 
-def _scheduled_delete():
-    """Le passage planifié propage-t-il les suppressions (--delete) ? La
-    relève suit le même interrupteur maître. Import tolérant : sans
-    schedule_manager, non."""
-    try:
-        import schedule_manager
-        return bool(schedule_manager.read_service_delete())
-    except Exception:
-        return False
-
-
 def probe_installed():
     """La sonde d'événements est-elle là ? Même règle que le moteur
     (paths.resolve_probe) : à côté des scripts, puis ~/.local/bin, puis le
@@ -1219,7 +1212,10 @@ class TwowayTicker:
         self.next_at = 0.0
         self.failures = 0
         self.said = None            # dernière raison journalisée
-        self._delete_check = delete_check or _scheduled_delete
+        # Toujours --delete, comme les passages locaux : la case de chaque
+        # mapping décide. La case de la Planification ne règle plus que le
+        # passage planifié.
+        self._delete_check = delete_check or (lambda: True)
         self._runner = runner
 
     def _schedule(self, now):

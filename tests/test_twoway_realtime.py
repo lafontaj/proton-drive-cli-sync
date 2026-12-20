@@ -146,3 +146,81 @@ def test_a_local_pass_when_two_way_sync_is_paused_exits_with_code_6(
                     "--twoway-local", str(src / "One"), full_check=False)
     assert result.returncode == 6, result.stdout + result.stderr
     assert fake_drive.content(REMOTE + "/One/x.txt") is None
+
+
+
+# ── A file put in the file manager's trash, inside the mapping ──────────────
+# The trash (.Trash-1000) is excluded. Moving a file there is a deletion. The
+# watchers name both folders: the pass for the trash must not look at the
+# parent on its behalf, and a file noted "to download again" by a pass without
+# deletions goes to the Proton trash on a pass with deletions.
+
+TRASH = ".Trash-1000"
+
+
+def _trash_case(local_tree, write_mappings, fake_drive, engine):
+    src = local_tree({"One/one.txt": (b"O", 1_000_000_000),
+                      "One/keep.txt": (b"K", 1_000_000_000)})
+    cfg = write_mappings([_mapping(src / "One")],
+                         exclusions={"names": [], "patterns": [".Trash-*"]})
+    fake_drive.seed_folder(REMOTE + "/One")
+    (src / "One" / TRASH / "files").mkdir(parents=True)
+    _settle(engine, cfg)
+    assert fake_drive.content(REMOTE + "/One/keep.txt") == b"K"
+    return src, cfg
+
+
+def _local(engine, cfg, src, folder, delete=True):
+    args = ["--only-source", str(src / "One"), "--twoway-local", str(folder)]
+    if delete:
+        args.insert(0, "--delete")
+    result = engine(cfg, *args, full_check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
+
+
+def test_a_file_put_in_the_trash_here_goes_to_the_proton_trash(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _trash_case(local_tree, write_mappings, fake_drive, engine)
+    os.rename(src / "One" / "keep.txt", src / "One" / TRASH / "files" / "keep.txt")
+    # The real-time order of the report: the trash's folder first.
+    first = _local(engine, cfg, src, src / "One" / TRASH / "files")
+    assert "[subpath-excluded]" in first.stdout
+    assert "[restore]" not in first.stdout
+    _local(engine, cfg, src, src / "One")
+    assert fake_drive.trashed(REMOTE + "/One/keep.txt")
+    assert not (src / "One" / "keep.txt").exists()
+    assert fake_drive.content(REMOTE + "/One/" + TRASH + "/files/keep.txt") is None
+
+
+def test_noted_to_download_again_then_a_pass_with_deletions_trashes_it(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _trash_case(local_tree, write_mappings, fake_drive, engine)
+    os.remove(src / "One" / "keep.txt")
+    first = _local(engine, cfg, src, src / "One", delete=False)
+    assert "a pass with deletions sends it to the Proton trash" in first.stdout
+    _local(engine, cfg, src, src / "One")
+    assert fake_drive.trashed(REMOTE + "/One/keep.txt")
+    assert not (src / "One" / "keep.txt").exists()
+
+
+def test_noted_to_download_again_then_a_pass_without_brings_it_back(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _trash_case(local_tree, write_mappings, fake_drive, engine)
+    os.remove(src / "One" / "keep.txt")
+    _local(engine, cfg, src, src / "One", delete=False)
+    second = _local(engine, cfg, src, src / "One", delete=False)
+    assert "[restore]" in second.stdout
+    assert (src / "One" / "keep.txt").read_bytes() == b"K"
+    assert not fake_drive.trashed(REMOTE + "/One/keep.txt")
+
+
+def test_noted_to_download_again_but_changed_on_proton_comes_back(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _trash_case(local_tree, write_mappings, fake_drive, engine)
+    os.remove(src / "One" / "keep.txt")
+    _local(engine, cfg, src, src / "One", delete=False)
+    fake_drive.seed_file(REMOTE + "/One/keep.txt", b"NEWER")
+    _local(engine, cfg, src, src / "One")
+    assert (src / "One" / "keep.txt").read_bytes() == b"NEWER"
+    assert not fake_drive.trashed(REMOTE + "/One/keep.txt")

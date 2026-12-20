@@ -140,10 +140,32 @@ def test_the_poll_has_its_own_fixed_pace():
     assert len(engine.cmds) == 2
 
 
-def test_the_poll_follows_the_scheduled_delete_switch():
-    ticker, engine = _ticker((0, ""), delete=True)
+def test_the_poll_always_carries_deletions():
+    """Each mapping's own box decides: the Schedule's box no longer does."""
+    engine = _Engine((0, ""))
+    ticker = rc.TwowayTicker(runner=engine)
     ticker.maybe_run("m.json", 0, lambda _m: None)
     assert "--delete" in engine.cmds[0]
+
+
+def test_a_local_pass_carries_deletions_whatever_its_markers_say(tmp_path):
+    """A marker left by an addition used to start a pass without deletions:
+    in two-way, it noted the files just deleted here "to download again"."""
+    source, target, _marker, state, mappings = _case(tmp_path, want_delete=False)
+    mappings[0]["allow_delete"] = True
+    seen, logs = [], []
+    rc.process_ready(state, str(target), mappings, "m.json", logs.append,
+                     runner=lambda cmd: seen.append(cmd) or (0, ""), now=0)
+    assert "--delete" in seen[0]
+    assert any("[with deletions]" in line for line in logs)
+
+
+def test_the_journal_says_with_deletions_only_when_the_mapping_allows(tmp_path):
+    _source, target, _marker, state, mappings = _case(tmp_path, want_delete=True)
+    logs = []
+    rc.process_ready(state, str(target), mappings, "m.json", logs.append,
+                     runner=lambda cmd: (0, ""), now=0)
+    assert not any("[with deletions]" in line for line in logs)
 
 
 def test_failures_space_the_polls_like_the_sdk_and_are_said_once():

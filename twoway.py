@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.12.0"
+__version__ = "1.13.0"
 
 import os
 import posixpath
@@ -467,8 +467,22 @@ def _local_named(ctx, local_dirs):
             dirty.add(os.path.dirname(row["local_path"]))
     for folder in local_dirs:
         folder = os.path.normpath(folder)
-        if _inside_or_root(ctx, folder):
-            dirty.add(folder)
+        if not _inside_or_root(ctx, folder):
+            continue
+        # A folder inside an excluded one (the file manager's .Trash-1000,
+        # where a file "deleted" here goes) is not looked at, nor are its
+        # parents on its behalf: a pass for it would otherwise see, in the
+        # parent, the files that just left, as for an upload mapping.
+        rel = os.path.relpath(folder, ctx.source_root)
+        segment = next((part for part in rel.split(os.sep)
+                        if part not in ("", ".") and _name_ignored(ctx, part)),
+                       None)
+        if segment is not None:
+            print("  🚫 [subpath-excluded] " + _(
+                "subpath excluded (“{s}” filtered), skipped: {p}").format(
+                    s=segment, p=folder))
+            continue
+        dirty.add(folder)
     return dirty
 
 
@@ -1393,11 +1407,19 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
                     "it again: {p}").format(p=local_path))
                 restores.append((local_path, remote_path, info))
         elif row and row.get("state") == "pending-down":
-            # Deleted here on an earlier pass that had deletions off.
-            print("  ℹ  [restore] " + _(
-                "{p}: deleted here, but deletions are off for this pass; it "
-                "is downloaded again from Proton.").format(p=local_path))
-            restores.append((local_path, remote_path, info))
+            # Deleted here on an earlier pass that had deletions off. A pass
+            # with deletions now sends it to the Proton trash, as it would
+            # have done then, provided the Proton copy did not change since
+            # (it would otherwise come back: the newer copy wins). Only a pass
+            # without deletions brings it back.
+            if (_deletion_switched_on(ctx)
+                    and _remote_changed_since(info, row) is False):
+                gone.append((local_path, remote_path, info, row))
+            else:
+                print("  ℹ  [restore] " + _(
+                    "{p}: deleted here, but deletions are off for this pass; "
+                    "it is downloaded again from Proton.").format(p=local_path))
+                restores.append((local_path, remote_path, info))
         elif row and row.get("state") == "conflict":
             # The original was removed during a conflict. The Proton version
             # comes back under the original name; any conflict copy stays.
@@ -1432,9 +1454,9 @@ def _remote_only(local_dir, remote_folder, listing, local_names, ctx):
             # Said now, not only when it comes back: whoever deleted it should
             # not wonder, until then, why Proton still has it.
             print("  ℹ  [restore] " + _(
-                "{p}: deleted here, but deletions are off; it is kept on "
-                "Proton and downloaded again on the next pass.").format(
-                    p=local_path))
+                "{p}: deleted here, but deletions are off; it stays on Proton: "
+                "a pass with deletions sends it to the Proton trash, a pass "
+                "without brings it back.").format(p=local_path))
             if ctx.opts.get("mount_lost"):
                 ok = False
         else:
