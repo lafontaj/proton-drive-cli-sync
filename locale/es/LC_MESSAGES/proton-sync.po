@@ -5513,14 +5513,6 @@ msgstr ""
 
 #, python-brace-format
 msgid ""
-"{p}: deleted here, but deletions are off; it is kept on Proton and "
-"downloaded again on the next pass."
-msgstr ""
-"{p}: eliminado aquí, pero las eliminaciones están desactivadas; se conserva "
-"en Proton y se descarga de nuevo en la próxima pasada."
-
-#, python-brace-format
-msgid ""
 "{p}: deleted here, but changed on Proton since; new or changed files are "
 "kept and the folder comes back."
 msgstr ""
@@ -6711,3 +6703,12 @@ msgstr ""
 
 msgid "now excluded: its copy goes to the Proton trash."
 msgstr "ahora excluido: su copia va a la papelera de Proton."
+
+#, python-brace-format
+msgid ""
+"{p}: deleted here, but deletions are off; it stays on Proton: a pass with "
+"deletions sends it to the Proton trash, a pass without brings it back."
+msgstr ""
+"{p}: eliminado aquí, pero las eliminaciones están desactivadas; sigue en "
+"Proton: una pasada con eliminaciones lo envía a la papelera de Proton, una "
+"pasada sin ellas lo trae de vuelta."
