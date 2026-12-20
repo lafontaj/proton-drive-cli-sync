@@ -335,7 +335,7 @@ nets: the time before the pass to notice a mistake, and the Proton trash, which
 keeps items until you empty it.
 
 This checkbox only governs the scheduled pass. In real time, each mapping decides
-through its own deletion checkbox — mapping's deletion checkbox ("Allow this mapping to delete on Proton what was deleted locally" in upload mode, "Allow this mapping to propagate deletions both ways" in two-way).
+through its own deletion checkbox ("Allow this mapping to delete on Proton what was deleted locally" in upload mode, "Allow this mapping to propagate deletions both ways" in two-way).
 
 **Before moving to Option B**:
 - run several manual passes with deletion, without surprises;

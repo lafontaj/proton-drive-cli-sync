@@ -344,7 +344,7 @@ du garde-fou de montage. Filets : le délai avant le passage pour remarquer une 
 et la corbeille Proton, qui conserve les éléments tant que vous ne la videz pas.
 
 Cette case ne règle que le passage planifié. En temps réel, chaque mapping décide par
-sa case de suppression du mapping (« Autoriser ce mapping à supprimer sur Proton ce qui a été supprimé localement » en envoi, « Autoriser ce mapping à propager les suppressions dans les deux sens » en bidirectionnel).
+sa propre case de suppression (« Autoriser ce mapping à supprimer sur Proton ce qui a été supprimé localement » en envoi, « Autoriser ce mapping à propager les suppressions dans les deux sens » en bidirectionnel).
 
 **Avant de passer à l'Option B** :
 - faites plusieurs passages manuels avec suppression, sans surprise ;
