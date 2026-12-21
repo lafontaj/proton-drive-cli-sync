@@ -38,7 +38,7 @@ from a deployment):
     except ImportError:
         appconfig = None   # callers fall back to their own built-in defaults
 """
-__version__ = "1.11.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.12.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import re
@@ -437,6 +437,18 @@ def account_name():
 
 def set_account_name(value):
     return _put("account_name", (value or "").strip() or None)
+
+
+def seen_news():
+    """Le niveau des nouveautés déjà montrées à ce compte (0 : aucune)."""
+    try:
+        return int(get("seen_news") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def set_seen_news(level):
+    return _put("seen_news", int(level))
 
 
 def tray_enabled():

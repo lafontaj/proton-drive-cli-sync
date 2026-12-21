@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.46.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.47.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -1792,9 +1792,13 @@ class MappingEditor(tk.Tk):
         # (ni synchro, ni connexion, ni amorçage) — mais l'édition des mappings
         # reste possible, donc on informe sans jamais fermer l'application.
         if self._first_run:
+            # Une installation neuve découvre tout par l'assistant : les
+            # nouveautés d'une mise à jour ne la concernent pas.
+            self._mark_news_seen()
             self.after(500, lambda: self.on_setup_wizard())
         else:
             self.after(400, self._check_cli_present_at_startup)
+            self.after(1500, self._maybe_show_news)
         # Ancienne unité sans RestartPreventExitStatus=5 : le contrôle est
         # différé comme la sonde CLI. Pas de lecture du fichier ni de
         # systemctl dans __init__.
@@ -2132,6 +2136,71 @@ class MappingEditor(tk.Tk):
                 # l'état de la session.
                 return False
         return self._cli_shared_delete
+
+    # ── Nouveautés d'une mise à jour ─────────────────────────────────────
+    # Montrées une fois à une installation EXISTANTE (réglages déjà présents)
+    # dont le niveau vu est plus ancien. Fermer la fenêtre la marque vue ; la
+    # ligne d'état de la sonde reste le rappel. Monter NEWS_LEVEL quand une
+    # version a de nouveau quelque chose à dire, et réécrire news_text().
+
+    NEWS_LEVEL = 1
+
+    @staticmethod
+    def news_text():
+        return "\n\n".join([
+            _("This version brings changes. Only one asks something of you: "
+              "connecting the events probe."),
+            _("The events probe\nA second program that reads what changes on "
+              "Proton. With it, the application knows which folders were "
+              "changed on Proton by something other than itself, from the web "
+              "site or another device: “🔎 Changes on Proton…” shows them. It "
+              "also knows when a mapping's Proton folder has gone. It signs in "
+              "to your account separately from the CLI, so Proton asks for "
+              "your credentials a second time. Without the probe, syncing "
+              "goes on as before, but without this information."),
+            _("One check per mapping, once\nOnce the probe is connected, each "
+              "mapping needs a full check of its Proton folder: in “🔎 Changes "
+              "on Proton…”, the “🔍 Check these folders” button. You can do it "
+              "mapping by mapping, whenever you like. It takes a few seconds "
+              "per folder."),
+            _("Two-way mappings\nA mapping can now sync both ways: what "
+              "changes on Proton comes back here. It is an option, chosen "
+              "mapping by mapping in “✏ Edit”. Your current mappings stay "
+              "upload-only. A two-way mapping needs the events probe. In real "
+              "time, a change of its exclusions is applied within a minute, "
+              "without priming again."),
+            _("The cache\nThe application's cache is now kept in its "
+              "database. It moves by itself at the first pass, with nothing "
+              "recomputed: your mappings keep their state."),
+        ])
+
+    def _mark_news_seen(self):
+        if _HAS_CONFIG:
+            try:
+                appconfig.set_seen_news(self.NEWS_LEVEL)
+            except Exception:
+                pass
+
+    def _maybe_show_news(self):
+        if not _HAS_CONFIG:
+            return
+        try:
+            if appconfig.seen_news() >= self.NEWS_LEVEL:
+                return
+        except Exception:
+            return
+        # Une autre boîte est ouverte (le CLI au démarrage, par exemple) :
+        # attendre qu'elle soit fermée plutôt que d'empiler les fenêtres.
+        if self.grab_current() is not None or any(
+                isinstance(w, tk.Toplevel) and w.state() != "withdrawn"
+                for w in self.winfo_children()):
+            self.after(1000, self._maybe_show_news)
+            return
+        self._mark_news_seen()
+        if dlg_confirm(self, self.news_text(), title=_("What's new in this version"),
+                       kind="info", ok_text=_("Connect the probe…"),
+                       cancel_text=_("Close")):
+            self.on_setup_wizard(start="probe")
 
     def on_setup_wizard(self, start="welcome"):
         """Ouvre l'assistant de démarrage (une seule fenêtre à la fois)."""
