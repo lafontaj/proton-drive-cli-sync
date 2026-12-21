@@ -206,8 +206,12 @@ def consume_faults(state, cmd, text):
     return fired
 
 
-def store_file(state, remote_path, data, mtime):
-    """Replace semantics: an existing file keeps its revision counter and bumps it."""
+def store_file(state, remote_path, data, mtime, new_node=False):
+    """Revision semantics: an existing file keeps its uid and its revision
+    counter, bumped. ``new_node``: replace semantics of the real CLI, the
+    old node is gone and the file gets a new uid (given by assign_uids); the
+    counter, which the tests read as the number of writes at this path, is
+    bumped all the same."""
     remote_path = normalize(remote_path)
     ensure_folders(state, remote_path)
     previous = state["nodes"].get(remote_path)
@@ -215,6 +219,8 @@ def store_file(state, remote_path, data, mtime):
     if isinstance(previous, dict) and previous.get("type") == "file":
         revisions = int(previous.get("revisions") or 1) + 1
     uid = previous.get("uid") if isinstance(previous, dict) else None
+    if new_node and isinstance(previous, dict) and not previous.get("trashed"):
+        uid = None      # the counter still counts the writes at this path
     state["nodes"][remote_path] = {
         "type": "file",
         "uid": uid,
@@ -223,6 +229,8 @@ def store_file(state, remote_path, data, mtime):
         "revisions": revisions,
         "trashed": False,
     }
+    if new_node:
+        assign_uids(state)      # the new node has its id as soon as it exists
     state.setdefault("uploads", []).append(remote_path)
     return remote_path
 

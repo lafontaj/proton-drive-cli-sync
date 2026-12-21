@@ -50,7 +50,7 @@ Test controls, all in the environment:
                       the fake Drive just before that run
 """
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 import base64
 import hashlib
@@ -275,9 +275,13 @@ def _stream(argv):
             if u in old and any(now[u].get(k) != old[u].get(k) for k in (
                     "path", "trashed", "sha1", "size", "revisions")):
                 events.append(("node_updated", now[u]))
-        for u in old:
-            if u not in now:
-                events.append(("node_deleted", old[u]))
+        deleted = [("node_deleted", old[u]) for u in old if u not in now]
+        if os.environ.get("FAKE_PROBE_REMOVED_FIRST"):
+            # The old node leaves before the new one is reported: the order
+            # the alerts found in production on replaced files imply.
+            events = deleted + events
+        else:
+            events += deleted
         for number, (kind, item) in enumerate(events, 1):
             scope["eventsRead"] += 1
             event = {"eventId": "%s.%d" % (last, number), "type": kind,

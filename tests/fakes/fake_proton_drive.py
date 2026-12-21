@@ -129,11 +129,14 @@ def _upload(state, args):
     if unknown:
         return _unknown_option(unknown)
     options, _rest, _u = _split_options(args)
+    file_strategy = None
     for k in range(0, len(options)):
         if options[k] in ("-f", "-d") and k + 1 < len(options):
             error = _check_strategy("upload", options[k], options[k + 1])
             if error:
                 return _fail(error, 1)
+            if options[k] == "-f":
+                file_strategy = options[k + 1]
     if not names or not remote_parent:
         return _fail("fake: unsupported command", 2)
     remote_parent = remote_state.normalize(remote_parent)
@@ -204,8 +207,12 @@ def _upload(state, args):
             print("- {name}: {exc}".format(name=stored, exc=exc))
             failed.append(stored)
             continue
+        # « replace » trashes the existing file and creates a new node, under
+        # a new uid, like the real CLI (seen in production: the probe then
+        # reports the old node gone). « create-new-revision » keeps the node.
         remote_state.store_file(
-            state, remote_parent.rstrip("/") + "/" + stored, data, mtime)
+            state, remote_parent.rstrip("/") + "/" + stored, data, mtime,
+            new_node=(file_strategy == "replace"))
     if failed:
         print(
             "{n} item(s) failed to upload".format(n=len(failed)),

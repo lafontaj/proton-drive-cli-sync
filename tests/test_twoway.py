@@ -280,8 +280,10 @@ def test_failed_call_on_top_folder_is_not_a_missing_folder(
     with syncdb.SyncDB(_db(isolated_home, cfg)) as database:
         before = database.get_folder(local_dir)
     assert before["remote_seen"] == 1
+    # Twice: the rows know their node ids after the first pass, so the walk
+    # lists the folder before the pass does, and both readings must fail.
     fake_drive.add_fault(
-        cmd=cmd, match="/my-files/Backups/Docs", mode="fail", times=1,
+        cmd=cmd, match="/my-files/Backups/Docs", mode="fail", times=2,
         stderr="Error: network unreachable")
     result = engine(cfg, "--delete")
     assert "[folder-missing] " not in result.stdout, result.stdout
@@ -307,8 +309,10 @@ def test_failed_listing_does_not_update_the_sync_row(
     assert before["state"] == "synced"
     assert before["sha1"]
     local_tree.write("Docs/a.txt", b"BBBB", 1_000_000_100)
+    # Twice: the walk lists the folder before the pass does (the row knows
+    # its node id), and both readings must fail.
     fake_drive.add_fault(
-        cmd="list", match="/my-files/Backups/Docs", mode="fail", times=1,
+        cmd="list", match="/my-files/Backups/Docs", mode="fail", times=2,
         stderr="Error: network unreachable")
     failed = engine(cfg)
     assert failed.returncode == 5, failed.stdout + failed.stderr

@@ -51,18 +51,19 @@ def test_the_stream_starts_and_the_root_is_known(
         assert root is not None and root["type"] == "folder"
 
 
-def test_what_the_engine_sent_becomes_known_through_the_stream(
+def test_what_the_engine_sent_is_known_as_soon_as_it_is_sent(
         probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
-    """The listing comes before the send: the stream brings the sent file."""
+    """The folder is read again after the send: the sent file is known with
+    the id it carries on Proton, before the stream brings its creation."""
     src, cfg = _setup(local_tree, write_mappings)
     _passes(engine, cfg)
     (src / "Up" / "new.txt").write_bytes(b"NEW")
     _passes(engine, cfg, 1)                     # sends new.txt
-    assert _known(isolated_home, cfg, DEST + "/new.txt") is None
-    _passes(engine, cfg, 1)                     # the stream says it was created
     node = _known(isolated_home, cfg, DEST + "/new.txt")
     assert node is not None and node["claimed_size"] == 3
     assert node["sha1"] and node["revision_uid"]
+    _passes(engine, cfg, 1)                     # the stream says it was created
+    assert _known(isolated_home, cfg, DEST + "/new.txt")["uid"] == node["uid"]
 
 
 def test_a_file_added_on_proton_is_recorded(

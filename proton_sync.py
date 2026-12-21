@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.37.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.37.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -2511,8 +2511,27 @@ def _cli_local_args(local_paths):
     return parent, [_glob_escape_local_path(os.path.basename(p)) for p in local_paths]
 
 
+def _relist_after_upload(remote_parent):
+    """Relire le dossier Proton qui vient de recevoir un envoi, pour que la
+    mémoire des nœuds (syncdb) tienne les identifiants qu'il porte MAINTENANT.
+
+    En mode « Remplacer », le CLI met l'ancien fichier à la corbeille et en crée
+    un nouveau, sous un autre identifiant. Sans relecture, la base gardait
+    l'ancien : la sonde voyait ensuite cet ancien fichier partir à la corbeille,
+    le croyait encore à sa place, et signalait « Retiré de Proton » un fichier
+    que le moteur venait lui-même de remplacer (constaté en production).
+
+    Une relecture ratée n'est pas un échec de l'envoi : les fichiers sont
+    montés ; seule la mémoire des nœuds attend la prochaine lecture du dossier.
+    Renvoie la relecture (un RemoteListing), ou None si elle a levé."""
+    try:
+        return get_remote_listing(remote_parent, verbose=False)
+    except Exception:
+        return None
+
+
 def upload_batch(local_paths, remote_parent, dry_run=False, verbose=False,
-                 conflict_mode="replace"):
+                 conflict_mode="replace", relist=True):
     """Retourne True si tout s'est bien passé (y compris si la liste est vide ou en
     dry-run), False en cas d'échec d'upload.
 
@@ -2522,7 +2541,12 @@ def upload_batch(local_paths, remote_parent, dry_run=False, verbose=False,
     encore. Les fichiers déjà montés par le lot sont sautés (pas de renvoi inutile).
     Chaque échec résiduel est nommé précisément (chemin + raison du CLI), affiché
     ET consigné dans le journal dédié (option #2). Un fichier qui repasse au
-    ré-essai individuel est réellement monté (pas juste diagnostiqué)."""
+    ré-essai individuel est réellement monté (pas juste diagnostiqué).
+
+    ``relist`` : après un envoi réel, le dossier Proton est relu pour que la
+    mémoire des nœuds suive (voir _relist_after_upload). L'appelant qui envoie
+    un fichier à la fois dans un même dossier passe False et relit le dossier
+    une seule fois, à la fin."""
     if not local_paths:
         return True
     if dry_run:
@@ -2582,6 +2606,8 @@ def upload_batch(local_paths, remote_parent, dry_run=False, verbose=False,
         print(_("    ✅ {n} file(s) sent to {p}").format(n=len(local_paths), p=remote_parent))
         if verbose and res.stdout.strip():
             print("      " + res.stdout.strip().replace("\n", "\n      "))
+        if relist:
+            _relist_after_upload(remote_parent)
         return True
 
     # ── Le lot a échoué : isolation par fichier (option #1) ────────────────
@@ -2662,6 +2688,10 @@ def upload_batch(local_paths, remote_parent, dry_run=False, verbose=False,
                 e=_failure_reason(why) or _("(no message from the CLI)")))
             log_failure(p, remote_parent, why)   # le journal garde TOUT le texte
 
+    # La relecture faite avant les ré-essais tient déjà ce que le lot a monté ;
+    # ce que les ré-essais ont monté ensuite demande une nouvelle lecture.
+    if relist and (recovered or no_thumb):
+        _relist_after_upload(remote_parent)
     if recovered:
         print(_("    ✅ {n} file(s) recovered on individual retry.").format(n=recovered))
     if no_thumb:

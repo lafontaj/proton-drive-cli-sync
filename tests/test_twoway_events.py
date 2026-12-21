@@ -7,7 +7,7 @@ full listing: what is looked at, what is never lost, and every way the probe
 can fail.
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 import json
 import os
@@ -397,6 +397,33 @@ def test_a_file_moved_on_proton_is_moved_here_without_a_transfer(
     assert after[str(src / "Docs" / "sub" / "a.txt")]["remote_node_id"] == \
         row["remote_node_id"]
     assert "[moved]" in result.stdout
+
+
+def test_a_file_sent_again_here_then_moved_on_proton_is_moved_without_a_transfer(
+        fake_drive, local_tree, write_mappings, engine, probe, isolated_home,
+        monkeypatch):
+    """« Replace » gives the sent file a new id on Proton: the row takes it
+    from the listing made after the send, and the move is recognised."""
+    monkeypatch.setenv("FAKE_PROBE_REMOVED_FIRST", "1")
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    local_tree.write("Docs/a.txt", b"A NEW TEXT", 1_000_000_500)
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    new_uid = fake_drive._load()["nodes"][REMOTE + "/Docs/a.txt"]["uid"]
+    rows, _folders = _rows(isolated_home, cfg)
+    assert rows[str(src / "Docs" / "a.txt")]["remote_node_id"] == new_uid
+
+    def mutate(state):
+        remote_state.ensure_folders(state, REMOTE + "/Docs/sub/a.txt")
+        remote_state.relocate(state, REMOTE + "/Docs/a.txt",
+                              REMOTE + "/Docs/sub/a.txt")
+    fake_drive._update(mutate)
+    start = len(fake_drive.calls())
+    result = _events(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _transfers(fake_drive, start) == []
+    assert not (src / "Docs" / "a.txt").exists()
+    assert (src / "Docs" / "sub" / "a.txt").read_bytes() == b"A NEW TEXT"
 
 
 def test_a_file_moved_from_another_folder_into_a_new_folder_is_not_downloaded(

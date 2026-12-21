@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.13.0"
+__version__ = "1.13.1"
 
 import os
 import posixpath
@@ -98,18 +98,24 @@ def sync_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                        verbose, allow_mass_delete, source_root=os.path.dirname(source),
                        global_ex=global_ex, delete=delete)
         with ctx.db:
-            return _sync_file(source, mapping.get("dest_parent") or "", ctx)
+            try:
+                return _sync_file(source, mapping.get("dest_parent") or "", ctx)
+            finally:
+                _relist_sent(ctx)
     ctx = _context(mapping, config_path, cache, exclusions, dry_run,
                    verbose, allow_mass_delete, source_root=source,
                    global_ex=global_ex, delete=delete)
     ctx.report = report if report is not None else {}
     with ctx.db:
-        if changes is not None:
-            return _sync_changes(ctx, source, mapping.get("dest_parent") or "",
-                                 changes, events_read, extra_folders,
-                                 local_dirs)
-        _apply_moves(ctx, _remote_folder(source, mapping.get("dest_parent") or "", ctx))
-        return _sync_dir(source, mapping.get("dest_parent") or "", ctx)
+        try:
+            if changes is not None:
+                return _sync_changes(ctx, source, mapping.get("dest_parent") or "",
+                                     changes, events_read, extra_folders,
+                                     local_dirs)
+            _apply_moves(ctx, _remote_folder(source, mapping.get("dest_parent") or "", ctx))
+            return _sync_dir(source, mapping.get("dest_parent") or "", ctx)
+        finally:
+            _relist_sent(ctx)
 
 
 _CONFLICT_TEXT = {
@@ -280,7 +286,10 @@ def sync_tree(mapping, local_dir, remote_parent, config_path, cache, exclusions,
                    source_root=mapping.get("source") or local_dir,
                    global_ex=global_ex, delete=delete)
     with ctx.db:
-        return _sync_dir(local_dir, remote_parent, ctx)
+        try:
+            return _sync_dir(local_dir, remote_parent, ctx)
+        finally:
+            _relist_sent(ctx)
 
 
 # ── Scoped pass (events trigger) ─────────────────────────────────────────────
@@ -554,6 +563,9 @@ class _Ctx:
         # Local folders deleted here and brought back this pass because
         # deletions are off: what they held comes back in the same pass.
         self.restored_dirs = set()
+        # Proton folder -> local files sent into it this pass: each folder is
+        # listed once at the end (see _relist_sent).
+        self.sent_to = {}
 
 
 def _context(mapping, config_path, cache, exclusions, dry_run, verbose,
@@ -1621,13 +1633,52 @@ def _upload(local_path, remote_folder, remote_info, ctx):
     _remember(local_path, remote_path, "pending-up", ctx)
     ok = _ps.upload_batch(
         [local_path], remote_folder, dry_run=ctx.dry_run, verbose=ctx.verbose,
-        conflict_mode=ctx.mapping.get("conflict_mode", "replace"))
+        conflict_mode=ctx.mapping.get("conflict_mode", "replace"), relist=False)
+    if not ctx.dry_run:
+        ctx.sent_to.setdefault(remote_folder, set()).add(local_path)
     if not ok:
         _remember(local_path, remote_path, "error", ctx)
         return False
     if not ctx.dry_run:
         _save_synced(local_path, remote_path, remote_info, ctx)
     return True
+
+
+def _relist_sent(ctx):
+    """List once each Proton folder that received a file this pass, so the
+    memory of nodes holds the ids those files carry now. A replaced file is a
+    new node on Proton: without this, the probe later saw the old one go to
+    the trash and took it for a removal made elsewhere. Files are sent one at
+    a time here, so the listing waits for the end of the pass instead of
+    following each send.
+
+    The rows take the ids the listing gives: the files sent (a new file has
+    no id before the send, a replaced one gets a new one), and the folders
+    listed there whose row has none yet (made by this pass). The moves made
+    on Proton are recognised by those ids; without the listing, they came
+    from the stream, which now sees the engine's own items as known."""
+    sent, ctx.sent_to = ctx.sent_to, {}
+    for folder in sorted(sent):
+        listing = _ps._relist_after_upload(folder)
+        if listing is None or not listing.ok:
+            continue
+        local_dir = os.path.dirname(next(iter(sent[folder])))
+        for local_path in sorted(sent[folder]):
+            row = ctx.db.get(local_path)
+            info = listing.get(os.path.basename(local_path))
+            node_id = info.get("node_id") if isinstance(info, dict) else None
+            if row and node_id and row.get("remote_node_id") != node_id:
+                row = dict(row)
+                row["remote_node_id"] = node_id
+                ctx.db.upsert(row)
+        for name, info in listing.items():
+            if not isinstance(info, dict) or info.get("type") != "folder":
+                continue
+            row = ctx.db.get_folder(os.path.join(local_dir, name))
+            if row and not row.get("remote_node_id") and info.get("node_id"):
+                row = dict(row)
+                row["remote_node_id"] = info["node_id"]
+                ctx.db.upsert_folder(row)
 
 
 def _download_over(local_path, remote_path, remote_info, ctx):

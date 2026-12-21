@@ -137,6 +137,34 @@ def test_the_engines_own_work_raises_nothing(
     assert _alerts(isolated_home, cfg) == []
 
 
+def _uid(fake_drive, path):
+    return fake_drive._load()["nodes"][remote_state.normalize(path)]["uid"]
+
+
+def test_a_file_the_engine_replaces_raises_nothing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home,
+        monkeypatch):
+    """« Replace » sends the file as a new node and puts the old one in the
+    trash. The folder is read again after the send, so the base already holds
+    the new node when the stream reports the old one gone (found in
+    production: each replaced file was signalled « removed from Proton »)."""
+    monkeypatch.setenv("FAKE_PROBE_REMOVED_FIRST", "1")
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    old_uid = _uid(fake_drive, DEST + "/u.txt")
+    (src / "Up" / "u.txt").write_bytes(b"CHANGED HERE")
+    _run(engine, cfg)                                     # the replace
+    new_uid = _uid(fake_drive, DEST + "/u.txt")
+    assert new_uid != old_uid
+    with _db(isolated_home, cfg) as db:
+        assert db.node_at(DEST + "/u.txt")["uid"] == new_uid
+        assert db.node(old_uid) is None
+    _run(engine, cfg)                                     # the stream
+    _run(engine, cfg, "--twoway-poll")
+    assert _alerts(isolated_home, cfg) == []
+    assert fake_drive.content(DEST + "/u.txt") == b"CHANGED HERE"
+
+
 def test_a_local_file_newer_than_proton_is_a_send_to_come(
         probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
     """An older date on Proton with another size: the local file changed after
