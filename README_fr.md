@@ -435,7 +435,8 @@ setup_wizard.py             <- assistant de démarrage
 proton_sync.py              <- moteur (passages complets, --subpath, ligne de commande)
 twoway.py                   <- moteur des mappings bidirectionnels
 twoway_events.py            <- lecture du flux d'événements par la sonde, installation de la sonde
-syncdb.py                   <- base de synchronisation (SQLite) du bidirectionnel et du suivi
+syncdb.py                   <- base de synchronisation (SQLite) : bidirectionnel, suivi, cache local
+local_cache.py              <- où vit le cache local ; sa lecture par la fenêtre
 mount_check.py              <- garde-fou de montage (obligatoire pour les suppressions)
 mapping_keys.py             <- clés et chevauchements des mappings (obligatoire pour les suppressions)
 config.py, paths.py, i18n.py <- réglages, chemins, traduction
@@ -455,8 +456,8 @@ proton-nas-watch.service    <- service du NAS (fabriqué par l'application, pos�
 ~/.config/proton-drive-cli-sync/settings.json  <- réglages
 ~/.proton-drive-sync/       <- dossier de données (créé seul, un par utilisateur)
     proton_sync.lock        <- verrou
-    cache/                  <- empreintes de dossiers (par fichier de mappings)
-    *.sync.sqlite           <- base de synchronisation (par fichier de mappings)
+    cache/                  <- *.cache.pre-migration seulement : l'ancien fichier cache, gardé 30 jours
+    *.sync.sqlite           <- base de synchronisation (par fichier de mappings), cache local compris
     queue/                  <- file de marqueurs temps réel (locale)
     realtime.conf           <- réglages temps réel, écrits par l'interface
     status.json, health.json, last-run.json, failures.log
@@ -590,15 +591,25 @@ Le SHA1 ne se calcule donc que pour les fichiers dont la date a changé sans que
 
 **Problème résolu** : sans cache, le moteur fait un appel `filesystem list` par dossier visité, à ~1-2 s chacun. Sur une arborescence de quelques milliers de dossiers, un passage « rien à faire » prendrait des dizaines de minutes à plusieurs heures.
 
-**Solution** : `~/.proton-drive-sync/cache/<nom_du_mapping>.cache` (JSON). Pour chaque dossier synchronisé avec succès, on stocke une empreinte : mtime du dossier + liste triée des (nom, taille, mtime) de ses fichiers directs. Au passage suivant, si l'empreinte locale est identique -> on **saute complètement l'appel CLI** (« ⚡ cache valide ») et on descend juste dans les sous-dossiers. Résultat : un passage sans changement passe de plusieurs heures à quelques secondes.
+**Solution** : un cache tenu dans la base de synchronisation de chaque fichier de mappings (`~/.proton-drive-sync/<nom>.sync.sqlite`, table `local_folders`). Pour chaque dossier synchronisé avec succès, on stocke une empreinte : mtime du dossier + liste triée des (nom, taille, mtime) de ses fichiers directs. Au passage suivant, si l'empreinte locale est identique -> on **saute complètement l'appel CLI** (« ⚡ cache valide ») et on descend juste dans les sous-dossiers. Résultat : un passage sans changement passe de plusieurs heures à quelques secondes.
 
 **Garde-fous** :
 
-- Le cache n'est JAMAIS une source de vérité, juste un raccourci. Le supprimer force un re-scan complet.
+- Le cache n'est JAMAIS une source de vérité, juste un raccourci. *♻ Réinitialiser le mapping* oublie les entrées d'un mapping, ce qui force son re-scan complet.
 - Un dossier dont un upload a échoué n'est PAS mis en cache -> automatiquement réessayé au prochain passage.
 - Le `--dry-run` ne touche jamais au cache.
-- Écriture atomique (tmp + rename) -> jamais de cache corrompu, même en cas de crash.
+- Chaque écriture est une transaction de la base, et seuls les dossiers qui ont changé sont écrits -> jamais de cache corrompu, même en cas de crash. Un changement fait par la fenêtre pendant un passage (un mapping remis à ⏳) est conservé : le moteur n'écrit pas par-dessus les entrées qu'il n'a pas changées.
 - `--ignore-cache` force un passage complet (et reconstruit le cache au fil de l'eau, entrée par entrée).
+
+**L'ancien fichier cache.** Jusqu'à cette version, le cache était un fichier JSON, `~/.proton-drive-sync/cache/<nom>.cache`. Le premier vrai passage du moteur le verse dans la base de synchronisation, en une transaction vérifiée entrée par entrée avant que rien ne soit gardé, et écrit `ℹ [cache] Cache versé dans la base de synchro : N dossier(s).` Rien n'est recalculé : les mappings restent ✅, aucun n'est à réamorcer. Le fichier est renommé `<nom>.cache.pre-migration`, n'est plus jamais lu, et il est effacé 30 jours plus tard. Si le versement échoue, rien ne change : le passage utilise le fichier, et le versement est retenté au passage suivant.
+
+**Revenir à une version antérieure.** Avant de l'installer, réécrire le cache dans son fichier :
+
+```bash
+python3 proton_sync.py <fichier de mappings> --export-cache-json
+```
+
+La version antérieure retrouve alors un cache à jour. Si cette version est réinstallée, son prochain passage reverse le fichier dans la base.
 
 ### Checkpoints et persistance progressive
 
@@ -1124,7 +1135,7 @@ L'application est traduite en **six langues** (anglais, français, allemand, esp
 - `proton_mapping_editor.py` — l'interface : le seul script à lancer
 - `setup_wizard.py` — assistant de démarrage
 - `proton_sync.py` — moteur et ligne de commande
-- `twoway.py`, `twoway_events.py`, `syncdb.py` — mode bidirectionnel, sonde des événements, base de synchronisation
+- `twoway.py`, `twoway_events.py`, `syncdb.py`, `local_cache.py` — mode bidirectionnel, sonde des événements, base de synchronisation et cache local qu'elle contient
 - `mount_check.py`, `mapping_keys.py` — **obligatoires à côté de `proton_sync.py`** : sans eux, toutes les suppressions sont refusées
 - `config.py`, `paths.py`, `i18n.py`, `code_update.py` — réglages, chemins, traduction, relance après mise à jour (**requis à côté des autres `.py`**, `config.py`, `paths.py` et `i18n.py` aussi sur le NAS)
 - `schedule_manager.py` — unités systemd de la planification

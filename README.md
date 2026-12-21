@@ -413,7 +413,8 @@ setup_wizard.py             <- setup assistant
 proton_sync.py              <- engine (full passes, --subpath, command line)
 twoway.py                   <- engine of the two-way mappings
 twoway_events.py            <- reading the event stream through the probe, installing the probe
-syncdb.py                   <- sync database (SQLite) for two-way and tracking
+syncdb.py                   <- sync database (SQLite): two-way, tracking, local cache
+local_cache.py              <- where the local cache lives; how the window reads it
 mount_check.py              <- mount guard (required for deletions)
 mapping_keys.py             <- mapping keys and overlaps (required for deletions)
 config.py, paths.py, i18n.py <- settings, paths, translation
@@ -433,8 +434,8 @@ proton-nas-watch.service    <- the NAS service (built by the application, placed
 ~/.config/proton-drive-cli-sync/settings.json  <- settings
 ~/.proton-drive-sync/       <- data folder (created automatically, one per user)
     proton_sync.lock        <- lock
-    cache/                  <- folder fingerprints (per mappings file)
-    *.sync.sqlite           <- sync database (per mappings file)
+    cache/                  <- *.cache.pre-migration only: the old cache file, kept 30 days
+    *.sync.sqlite           <- sync database (per mappings file), local cache included
     queue/                  <- real-time marker queue (local)
     realtime.conf           <- real-time settings, written by the interface
     status.json, health.json, last-run.json, failures.log
@@ -568,15 +569,25 @@ So the SHA1 is computed only for files whose date changed while their size did n
 
 **Problem solved**: without a cache, the engine makes one `filesystem list` call per visited folder, at ~1-2 s each. On a tree of a few thousand folders, a "nothing to do" pass would take tens of minutes to several hours.
 
-**Solution**: `~/.proton-drive-sync/cache/<mapping_name>.cache` (JSON). For each successfully synced folder, we store a fingerprint: the folder's mtime + the sorted list of (name, size, mtime) of its direct files. On the next pass, if the local fingerprint is identical -> we **skip the CLI call entirely** ("⚡ cache valid") and just descend into subfolders. Result: a no-change pass drops from hours to seconds.
+**Solution**: a cache kept in the sync database of each mappings file (`~/.proton-drive-sync/<name>.sync.sqlite`, table `local_folders`). For each successfully synced folder, we store a fingerprint: the folder's mtime + the sorted list of (name, size, mtime) of its direct files. On the next pass, if the local fingerprint is identical -> we **skip the CLI call entirely** ("⚡ cache valid") and just descend into subfolders. Result: a no-change pass drops from hours to seconds.
 
 **Safeguards**:
 
-- The cache is NEVER a source of truth, just a shortcut. Deleting it forces a full re-scan.
+- The cache is NEVER a source of truth, just a shortcut. *♻ Reset mapping* forgets a mapping's entries, which forces a full re-scan of it.
 - A folder with a failed upload is NOT cached -> automatically retried at the next pass.
 - `--dry-run` never touches the cache.
-- Atomic writes (tmp + rename) -> never a corrupted cache, even on a crash.
+- Each write is one database transaction, and only the folders that changed are written -> never a corrupted cache, even on a crash. A change the window makes during a pass (a mapping put back to ⏳) is kept: the engine does not write over entries it did not change.
 - `--ignore-cache` forces a full pass (and rebuilds the cache on the fly, entry by entry).
+
+**The old cache file.** Up to this version, the cache was a JSON file, `~/.proton-drive-sync/cache/<name>.cache`. The first real pass of the engine moves it into the sync database, in one transaction checked entry by entry before anything is kept, and writes `ℹ [cache] Cache moved into the sync database: N folder(s).` Nothing is recomputed: the mappings stay ✅, none needs priming again. The file is renamed `<name>.cache.pre-migration`, never read again, and deleted 30 days later. If the move fails, nothing changes: the pass uses the file, and the move is tried again at the next pass.
+
+**Going back to an older version.** Before installing it, write the cache back to its file:
+
+```bash
+python3 proton_sync.py <mappings file> --export-cache-json
+```
+
+The older version then finds an up-to-date cache. If this version is installed again, its next pass moves the file into the database again.
 
 ### Checkpoints and progressive persistence
 
@@ -1101,7 +1112,7 @@ The application is translated into **six languages** (English, French, German, S
 - `proton_mapping_editor.py` — the interface: the only script to run
 - `setup_wizard.py` — setup assistant
 - `proton_sync.py` — engine and command line
-- `twoway.py`, `twoway_events.py`, `syncdb.py` — two-way mode, events probe, sync database
+- `twoway.py`, `twoway_events.py`, `syncdb.py`, `local_cache.py` — two-way mode, events probe, sync database and the local cache it holds
 - `mount_check.py`, `mapping_keys.py` — **required next to `proton_sync.py`**: without them, every deletion is refused
 - `config.py`, `paths.py`, `i18n.py`, `code_update.py` — settings, paths, translation, restart after an update (**required next to the other `.py` files**; `config.py`, `paths.py` and `i18n.py` on the NAS too)
 - `schedule_manager.py` — systemd units of the schedule
