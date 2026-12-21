@@ -2,6 +2,10 @@
 
 # Synchro Proton Drive via CLI officiel (Linux)
 
+> **Mise à jour vers la version bidirectionnelle : à lire si vous avez adapté l'application.**
+> Cette version change la mécanique interne. Si vous utilisez l'application telle quelle, rien n'est à faire : la mise à jour se fait seule, vos mappings gardent leur état, et une fenêtre vous présente les nouveautés au premier lancement.
+> En revanche, lisez « [Mise à jour depuis une version antérieure](#mise-à-jour-depuis-une-version-antérieure) » avant de mettre à jour si vous avez modifié le code, si un script à vous lit ou écrit le fichier cache (`~/.proton-drive-sync/cache/*.cache`), ou si plusieurs comptes partagent un NAS. Le cache quitte ce fichier pour la base de synchronisation. Un retour à une version antérieure reste possible avec `--export-cache-json`.
+
 **Deux modes, au choix pour chaque mapping.**
 
 - **Envoi** (par défaut) : sauvegarde à sens unique. Le logiciel envoie vos
@@ -342,14 +346,52 @@ La colonne *Prêt* dit où en est chaque mapping :
   affiche la date dans la barre d'état). Un mapping d'envoi l'obtient après son
   premier passage, puis après chaque passage « Vérif. SHA1 » ; un mapping
   bidirectionnel, dès qu'il est amorcé, puis après chaque vérification complète ;
-- **⏳** : à amorcer — jamais analysé, ou ses exclusions ont changé depuis ;
+- **⏳** : à amorcer — jamais analysé ou, pour un mapping d'envoi, ses exclusions ont changé depuis ;
 - **♻** : son dossier Proton a disparu, été mis à la corbeille ou déplacé ; la barre
   d'état dit quoi faire, et *♻ Réinitialiser le mapping* le recrée à partir des
   fichiers d'ici ;
 - **—** : mapping de type fichier, sans arbre à analyser.
 
-Modifier une exclusion fait repasser le mapping de ✅ à ⏳ : c'est le rappel qu'il
-doit être amorcé de nouveau.
+Deux couleurs de ligne signalent ce qui demande votre attention : **jaune**, des
+changements faits sur Proton par autre chose que l'application (*🔎 Changements
+sur Proton…* les liste) ; **rouge pâle**, un mapping marqué ♻, dont le dossier
+Proton a disparu.
+
+Modifier une exclusion fait repasser un mapping d'envoi de ✅ à ⏳ : c'est le rappel
+qu'il doit être amorcé de nouveau pour que les nouvelles exclusions s'appliquent.
+Revenir aux exclusions d'avant le remet à ✅ sans rien relancer. Un mapping
+bidirectionnel, lui, n'est pas à réamorcer (voir ci-dessous).
+
+### Les mappings bidirectionnels
+
+Un mapping bidirectionnel (dossiers seulement, **expérimental**) garde un dossier
+local et son dossier Proton identiques : ce qui change d'un côté est reporté de
+l'autre. Il demande la sonde des événements ; sans elle, il est mis en pause, sans
+rien perdre, et retenté au passage suivant.
+
+- **Le premier passage** rapproche les deux côtés sans rien supprimer : ce qui n'est
+  que d'un côté est copié de l'autre. Un fichier présent des deux côtés avec un
+  contenu différent est traité comme un conflit.
+- **Les conflits.** Quand un fichier a changé des deux côtés, votre fichier est
+  gardé et la version de Proton est enregistrée à côté, sous le nom
+  « … (proton conflict) ». Gardez la version voulue sous le nom d'origine et
+  supprimez la copie : le passage suivant envoie votre choix.
+- **Les suppressions** suivent la case du mapping, dans les deux sens. Ce qui est
+  supprimé ici part à la corbeille de Proton. Ce qui est supprimé sur Proton est
+  supprimé ici, mais seulement si le fichier local n'a pas changé depuis la dernière
+  synchronisation ; sa version reste dans la corbeille de Proton. Sans la case, rien
+  n'est supprimé : un fichier supprimé ici revient de Proton.
+- **Les renommages et déplacements** sont reportés de l'autre côté, sans renvoi ni
+  retéléchargement.
+- **Les exclusions.** Un nom exclu n'est synchronisé dans aucun sens. Sa copie sur
+  Proton, si l'application l'y a envoyée elle-même, part à la corbeille de Proton
+  au passage suivant avec suppressions ; la case « Conserver sur Proton les
+  fichiers et dossiers déjà envoyés, une fois exclus » la garde, pour les
+  exclusions du mapping seulement. Un changement d'exclusions est appliqué au
+  passage suivant, qui relit tout le côté Proton ; en temps réel, dans la minute,
+  sans réamorçage.
+
+Le détail est dans le [guide technique](#mappings-bidirectionnels-sync_mappings).
 
 ### Lancer une synchro à la main
 
@@ -410,6 +452,16 @@ envoyé qu'une fois l'activité calmée. L'installation complète, NAS compris, 
 Le temps réel ne bâtit jamais un gros arbre inconnu : un dossier qui n'a pas encore
 été analysé est laissé au passage planifié, ce qui est l'une des raisons de garder
 une planification active.
+
+**Les suppressions en temps réel.** C'est la case de suppression de chaque mapping
+qui décide, et elle seule : la case « Option B » de la Planification ne règle que le
+passage planifié. Le journal du temps réel affiche « [avec suppressions] » pour un
+mapping qui les autorise.
+
+**La relève.** Toutes les 30 s, le temps réel interroge aussi la sonde des
+événements : un mapping bidirectionnel reçoit ce qui a changé sur Proton, et celui
+dont les exclusions ont changé est relu. Le journal dit chaque fois qu'un mapping
+est relu en entier, et pourquoi.
 
 ### La configuration
 
@@ -691,7 +743,7 @@ Le tableau des mappings affiche une colonne d'état :
 
 Pour un mapping bidirectionnel, ✅ veut dire que la base de synchronisation le connaît, et ✅✅ qu'une vérification complète s'est terminée sans échec.
 
-L'indicateur **recalcule l'empreinte d'exclusions effective courante** (globales + propres au mapping, via la classe `Exclusions` du moteur réutilisée) et la compare à celle du cache. Ainsi, **modifier une exclusion fait immédiatement repasser un mapping de ✅ à ⏳** : c'est un rappel visuel qu'il doit être ré-amorcé. Le rafraîchissement se fait sur les événements clés (édition mapping, ajout/retrait d'exclusion globale ou du mapping, ajout/suppression de mapping), **pendant l'amorçage** (les mappings passent à ✅ un par un — indicateur d'avancement mapping par mapping), et par un timer lent (~30 s) pour capter les consolidations survenues hors GUI (planification, temps réel).
+L'indicateur **recalcule l'empreinte d'exclusions effective courante** (globales + propres au mapping, via la classe `Exclusions` du moteur réutilisée) et la compare à celle du cache. Ainsi, **modifier une exclusion fait immédiatement repasser un mapping d'envoi de ✅ à ⏳** : c'est un rappel visuel qu'il doit être ré-amorcé. C'est une comparaison, pas une écriture : revenir aux exclusions d'avant le remet à ✅. Le rafraîchissement se fait sur les événements clés (édition mapping, ajout/retrait d'exclusion globale ou du mapping, ajout/suppression de mapping), **pendant l'amorçage** (les mappings passent à ✅ un par un — indicateur d'avancement mapping par mapping), et par un timer lent (~30 s) pour capter les consolidations survenues hors GUI (planification, temps réel).
 
 ### Dédoublonnage des marqueurs à l'écriture
 
@@ -759,6 +811,8 @@ Par défaut, le moteur est **additif** : il envoie les nouveautés et modificati
 2. **`allow_delete: true` sur le mapping** (dans le JSON, réglé via le GUI). Sans ça, ce mapping reste additif même avec `--delete`.
 
 Ce double niveau est délibéré : le JSON déclare l'intention, la ligne de commande active la mécanique. Ça évite qu'une suppression parte par accident (ex. un passage planifié de routine).
+
+Qui passe `--delete` : un passage manuel avec *Propager suppressions* cochée, le passage planifié quand la case « Option B » est cochée, et chaque passage du temps réel, où la case du mapping décide donc seule.
 
 **Un dossier Proton qui contient déjà quelque chose.** Le premier passage d'un miroir met à la corbeille de Proton tout ce que son dossier Proton contient et qui manque en local. Aussi, quand un mapping d'envoi de type dossier est enregistré avec suppression (mapping nouveau, suppression tout juste cochée, ou source ou destination changée), l'éditeur lit ce dossier Proton une fois, au premier niveau seulement, et le compare au dossier local selon la règle du moteur. Si quelque chose partirait, la boîte *Contenu déjà sur Proton* le liste, un nom par ligne, avec les sous-dossiers présents des deux côtés (leur contenu n'est pas lu : ce qu'ils contiennent sur Proton et qui manque en local part aussi). *Activer quand même* enregistre le mapping en miroir, *Enregistrer sans la suppression* l'enregistre en additif, *Revenir* ramène à la fenêtre. Rien n'est dit quand le dossier n'existe pas encore, est vide, ou ne contient rien qui manque en local ; une lecture qui échoue ne bloque pas l'enregistrement. Pour la liste complète, lancez un passage avec *Test (dry-run)* et *Propager suppressions* cochés.
 
@@ -875,7 +929,7 @@ Tourne en boucle (cycle ~30 s) :
 
 - relit sa config `~/.proton-drive-sync/realtime.conf` (JSON `debounce_seconds`, `cycle_seconds`) **à chaque cycle** → réglage à chaud, sans redémarrage ;
 - regroupe les marqueurs par dossier, applique le **debounce** (laisse retomber les rafales d'écritures avant d'agir), fusionne les conflits avec la règle **`delete=true` l'emporte** ;
-- lance le moteur sur le seul sous-dossier mûr via `--subpath <dossier> --mapping-source <source>` (et `--delete` si le mapping l'autorise) — donc pas de balayage complet, juste ce qui a bougé.
+- lance le moteur sur le seul sous-dossier mûr via `--subpath <dossier> --mapping-source <source> --delete` — donc pas de balayage complet, juste ce qui a bougé. Le moteur n'applique les suppressions qu'aux mappings qui les autorisent.
 
 Un marqueur n'est effacé qu'**après** un passage réussi ; un échec (typiquement le verrou tenu par un passage manuel) **conserve** le marqueur pour réessai au cycle suivant.
 
@@ -965,11 +1019,12 @@ Tout ce qui varie d'une installation à l'autre est dans `settings.json`. Le fic
 | `max_delete_ratio` | `0.5` | Garde-fou allumé : part de ce que ce dossier contient sur Proton au-delà de laquelle le passage n'envoie rien à la corbeille. Stockée en fraction (0 à 1) ; ⚙ Configuration l'affiche et la saisit en pourcentage entier (50). Une mauvaise valeur retombe sur 0,5. S'applique à tous les mappings |
 | `create_thumbnails` | `true` | Le CLI crée une vignette quand il envoie un fichier qu'il sait prévisualiser (une image, par exemple). `false` = chaque envoi passe `--skip-thumbnails` (⚙ Configuration : « Créer les vignettes à l'envoi »). Les fichiers déjà sur Proton ne sont pas touchés |
 | `tray_enabled` | `false` | Icône d'état dans la barre des tâches (voir ci-dessous) |
+| `seen_news` | `0` | Interne : le niveau des nouveautés déjà montrées par l'éditeur. La fenêtre « Nouveautés de cette version » s'ouvre une fois quand il est plus ancien que celui du code, sur une installation existante seulement |
 | `nas_service_account` | `""` | Compte du NAS sous lequel tourne le watcher NAS. Renseigné, « 💾 Installer / Mettre à jour » fabrique pour lui le fichier `proton-nas-watch.service` et le dépose avec les scripts. Vide = rien n'est fabriqué : un fichier de service écrit à la main n'est pas touché |
 
 Les changements s'appliquent au **prochain lancement** du GUI et au **prochain redémarrage** des démons (comme la langue). Le fichier est écrit de façon atomique et **préserve les clés inconnues**.
 
-**Dossier de données.** Le cache, la base de synchronisation, la file temps réel et les journaux vivent sous `~/.proton-drive-sync/` (`cache/`, `queue/`, `realtime.conf`, `failures.log`, `renamed-extensions.log`, `proton_sync.lock`).
+**Dossier de données.** La base de synchronisation (cache local compris), la file temps réel et les journaux vivent sous `~/.proton-drive-sync/` (`<nom>.sync.sqlite`, `queue/`, `realtime.conf`, `failures.log`, `renamed-extensions.log`, `proton_sync.lock`). `cache/` ne garde plus que l'ancien fichier cache versé dans la base, 30 jours.
 
 **Hygiène des chemins.** Les emplacements des scripts eux-mêmes (moteur, watchers, logs de passage) ne sont **pas** des réglages : chaque fichier les dérive de son propre emplacement (`__file__`, comme `i18n.py` l'a toujours fait). Installer le dossier complet ailleurs (`/opt/…`, un autre home) fonctionne sans rien configurer.
 
@@ -981,7 +1036,7 @@ Les changements s'appliquent au **prochain lancement** du GUI et au **prochain r
 
 **Changement de fichier actif (garde-fou).** À « Installer/Mettre à jour », si le fichier diffère de celui des unités, **tout changement demande confirmation** (des billets peuvent arriver à tout instant — pas d'exemption « zéro billet ») : le dialogue chiffre les billets en attente, **dont ceux visant des dossiers NON couverts par le nouveau fichier** — ceux-là seront écartés (lignes « ⊘ » au journal) et ne sont rattrapables qu'en rechargeant l'ancien fichier pour un passage manuel ou planifié. Deux issues : *Confirmer le changement* ou *Annuler (garder le fichier en cours)*. La file locale s'auto-nettoie (marqueur sans mapping → ignoré, ligne « ⊘ » visible) ; au démarrage, le watcher NAS signale (sans y toucher) toute file orpheline contenant des marqueurs — résidu historique éventuel.
 
-**Synchro automatique des scripts vers le NAS.** À chaque « Installer/Mettre à jour » du temps réel, le poste pousse vers `proton-sync/` sur le NAS les fichiers dont le watcher NAS dépend (`nas_watcher.py`, `local_watcher.py`, `config.py`, `i18n.py`, `paths.py`, `mount_check.py`, `nas_selftest.py`, `nas_selftest_watcher.py` + `locale/`), en copie différentielle (seuls les fichiers modifiés), et y écrit `settings.json` avec la langue de l'interface (le seul réglage que le NAS lit). Cela évite le piège du déploiement partiel — un `config.py` périmé côté NAS met le service en échec silencieux. Quand `nas_service_account` est renseigné, il **fabrique** aussi le fichier `proton-nas-watch.service` pour ce compte et ce dossier (chemin vu du NAS, lu dans le montage NFS) et le dépose à côté des scripts. Il n'est jamais installé à distance (cela demande sudo) : quand son contenu change, le message d'installation donne la commande complète à lancer sur le NAS (copie dans `/etc/systemd/system/`, `daemon-reload`, `enable`, `restart`).
+**Synchro automatique des scripts vers le NAS.** À chaque « Installer/Mettre à jour » du temps réel, le poste pousse vers `proton-sync/` sur le NAS les fichiers dont le watcher NAS dépend (`nas_watcher.py`, `local_watcher.py`, `config.py`, `i18n.py`, `paths.py`, `mount_check.py`, `nas_selftest.py`, `nas_selftest_watcher.py`, `mapping_keys.py` + `locale/`), en copie différentielle (seuls les fichiers modifiés), et y écrit `settings.json` avec la langue de l'interface (le seul réglage que le NAS lit). Cela évite le piège du déploiement partiel — un `config.py` périmé côté NAS met le service en échec silencieux. Quand `nas_service_account` est renseigné, il **fabrique** aussi le fichier `proton-nas-watch.service` pour ce compte et ce dossier (chemin vu du NAS, lu dans le montage NFS) et le dépose à côté des scripts. Il n'est jamais installé à distance (cela demande sudo) : quand son contenu change, le message d'installation donne la commande complète à lancer sur le NAS (copie dans `/etc/systemd/system/`, `daemon-reload`, `enable`, `restart`).
 
 **Alerte d'écart de scripts NAS.** « Installer/Mettre à jour » ne sert pas au quotidien (les démons se rechargent seuls) : sans alerte, le NAS pourrait garder du code périmé sans que rien le dise. Le consommateur compare donc périodiquement (au démarrage puis toutes les ~5 min, uniquement si le NAS est joignable) les scripts et catalogues du poste à leurs copies sur le NAS — par sha256, sur exactement les mêmes fichiers que ceux que le push copierait — et inscrit le verdict dans `status.json`. En cas d'écart : l'**icône de la barre des tâches** passe au motif violet avec un **badge « ! » ambré**, et la **fenêtre temps réel** affiche un avertissement en section 4 (« ⚠ Scripts NAS obsolètes — lancez Installer/Mettre à jour pour les pousser, puis redémarrez le watcher NAS »). Les deux affichages lisent le **même champ** (une seule source de vérité). Un seul clic sur **Installer/Mettre à jour** pousse les fichiers ; le contrôle suivant, les voyant concordants, **efface l'alerte de lui-même** (le push a lieu **avant** le redémarrage des démons, pour que le contrôle au démarrage du consommateur voie déjà le NAS à jour). L'alerte ne s'allume jamais en mode local seul ni quand le NAS est absent — rien à pousser par conception.
 
@@ -1016,6 +1071,7 @@ Options :
 - `--reset-source <source>` : réinitialise ces mappings (répétable) : purge leurs entrées de cache, puis les reconstruit par un passage `--delete` ciblé, comme un amorçage. `--wipe-remote`, avec lui seulement, met d'abord leur dossier Proton à la corbeille.
 - `--accept-account-change` : accepte un changement de compte Proton (voir « Changement de compte Proton »). L'amorçage et la réinitialisation le passent d'eux-mêmes.
 - `--check-lock` : dit seulement si un autre passage tient le verrou — code 0 = libre, code 1 = tenu.
+- `--export-cache-json` : avant de revenir à une version antérieure, réécrit le fichier cache JSON depuis la base et retire la marque de versement (voir « [Cache local](#cache-local-optimisation-majeure) »). Ne synchronise rien.
 - `--twoway-reset` : avec `--only-source`, oublie ce dont se souviennent ces mappings bidirectionnels, puis les rapproche comme au premier passage : ce qui n'est qu'ici est envoyé, ce qui n'est que sur Proton est téléchargé, rien n'est supprimé.
 - `--twoway-poll` et `--twoway-local <dossier>` : utilisés par le consommateur temps réel (relève, et passage bidirectionnel limité à un dossier local).
 
@@ -1156,6 +1212,16 @@ L'application est traduite en **six langues** (anglais, français, allemand, esp
 ## Mise à jour depuis une version antérieure
 
 Ces points ne concernent qu'une installation existante, mise à jour depuis une version plus ancienne que celle indiquée.
+
+**Vers la version bidirectionnelle** (la première qui contient les mappings bidirectionnels et la sonde des événements) :
+
+- **Le cache quitte son fichier.** Le premier vrai passage verse `~/.proton-drive-sync/cache/<nom>.cache` dans la base `~/.proton-drive-sync/<nom>.sync.sqlite` (table `local_folders`, une ligne par dossier, l'entrée telle qu'elle était dans le fichier ; l'ancienne clé `__meta__` sous `local:meta` dans la table `meta`). Le fichier est renommé `<nom>.cache.pre-migration`, n'est plus jamais lu ni écrit, et il est effacé 30 jours plus tard. Un script à vous qui lisait le fichier doit lire la base, par exemple avec `local_cache.read_all()`, qui rend le même dictionnaire qu'avant. Un script qui l'écrivait n'aurait plus d'effet. Le détail est dans « [Cache local](#cache-local-optimisation-majeure) ».
+- **Le code modifié à la main est remplacé.** La mise à jour touche le moteur, l'éditeur et la plupart des modules, et en ajoute de nouveaux (`local_cache.py`, `twoway.py`, `twoway_events.py`, `syncdb.py`). Reportez vos changements sur les nouveaux fichiers plutôt que l'inverse.
+- **Plusieurs comptes sur un même NAS.** « 💾 Installer / Mettre à jour » pousse les scripts du NAS, communs à tous les comptes qui s'en servent. Si un compte reste sur une version antérieure, son éditeur signale des scripts du NAS différents des siens, et les pousser de nouveau remettrait l'ancienne version sur le NAS pour tout le monde. Mettez à jour tous les comptes, puis poussez une fois.
+- **La sonde demande sa propre connexion.** Au premier lancement, la fenêtre « Nouveautés de cette version » propose de l'installer et de la connecter : Proton demande vos identifiants une seconde fois. La colonne *Suivi* passe ensuite à ⏳ jusqu'à la vérification de chaque mapping (*🔍 Vérifier ces dossiers*, environ 4 s par dossier).
+- **Revenir en arrière.** Avant de réinstaller une version antérieure, lancez `python3 proton_sync.py <fichier de mappings> --export-cache-json` : la version antérieure retrouve un cache à jour.
+
+**Versions plus anciennes :**
 
 - **Avant la v1.17.0 : lancer une fois une vérification SHA1.** Ces versions s'arrêtaient à la taille : un fichier modifié à taille égale n'était pas envoyé, et son dossier était quand même inscrit au cache comme synchronisé. Ces copies périmées restent sur Proton tant que le fichier ne change pas de nouveau. Lancez une fois un passage avec « Vérif. SHA1 » cochée et « Test (dry-run) » décochée, sur l'ensemble des mappings. Le mapping affiche ensuite ✅✅ dans *Prêt*. Les vérifications faites avant que cette note existe sont reprises une fois dans les journaux de la fenêtre (`logs/`, passages du 3 octobre 2026 ou après, terminés sans échec).
 - **Avant la v1.18.0 : relancer à la main une fois.** La relance automatique après une mise à jour du code n'existe pas encore : après avoir installé une version plus récente, faites une fois « 💾 Installer / Mettre à jour » et relancez l'icône de la barre des tâches.

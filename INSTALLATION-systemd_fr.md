@@ -46,7 +46,7 @@ le champ de la fenêtre Configuration.
 > les unités systemd embarquent le chemin **au moment de leur création** et
 > continueraient sinon à pointer sur l'ancien emplacement.
 
-La sonde des événements, elle, est cherchée à côté des scripts, puis sur le `PATH`.
+La sonde des événements, elle, est cherchée à côté des scripts, puis dans `~/.local/bin`, puis sur le `PATH`. `~/.local/bin` est regardé par son nom, parce qu'un service lancé avant l'ouverture de la session ne l'a pas toujours sur son `PATH`.
 
 ---
 

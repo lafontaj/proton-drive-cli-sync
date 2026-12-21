@@ -43,7 +43,7 @@ it on the system (`PATH`). To keep it elsewhere, fill in the Configuration field
 > units embed the path **when they are created** and would otherwise keep pointing
 > at the old location.
 
-The events probe is looked for next to the scripts, then on the `PATH`.
+The events probe is looked for next to the scripts, then in `~/.local/bin`, then on the `PATH`. `~/.local/bin` is looked at by name, because a service started before the session opens does not always have it on its `PATH`.
 
 ---
 
