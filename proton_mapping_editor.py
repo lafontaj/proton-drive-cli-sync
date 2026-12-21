@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.47.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.47.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -2161,8 +2161,9 @@ class MappingEditor(tk.Tk):
             _("One check per mapping, once\nOnce the probe is connected, each "
               "mapping needs a full check of its Proton folder: in “🔎 Changes "
               "on Proton…”, the “🔍 Check these folders” button. You can do it "
-              "mapping by mapping, whenever you like. It takes a few seconds "
-              "per folder."),
+              "mapping by mapping, whenever you like. It takes about 4 seconds "
+              "per folder: under 10 minutes for a hundred folders, close to an "
+              "hour for 800."),
             _("Two-way mappings\nA mapping can now sync both ways: what "
               "changes on Proton comes back here. It is an option, chosen "
               "mapping by mapping in “✏ Edit”. Your current mappings stay "
@@ -5286,7 +5287,7 @@ class MappingEditor(tk.Tk):
             if doc is not None:
                 self._paint_probe_line(doc)
 
-    def on_install_probe(self, parent=None, on_done=None):
+    def on_install_probe(self, parent=None, on_done=None, sign_in_here=False):
         """« Installer la sonde » : la télécharge depuis la release du projet,
         en vérifie l'empreinte et la version, la met en place (le même geste
         que --install-probe). Le téléchargement tourne dans un fil ; la barre
@@ -5335,7 +5336,7 @@ class MappingEditor(tk.Tk):
                 # La barre d'état reste courte ; le chemin est dans la boîte.
                 self.status.set(_("Events probe {v} installed.").format(
                     v=_TWE.PROBE_VERSION))
-                advice = self._probe_install_advice(doc)
+                advice = self._probe_install_advice(doc, sign_in_here)
                 dlg_success(parent, message + ("\n\n" + advice if advice
                                                else ""),
                             title=_("Install the events probe"))
@@ -5347,13 +5348,21 @@ class MappingEditor(tk.Tk):
                 on_done(ok)
         threading.Thread(target=work, daemon=True).start()
 
-    def _probe_install_advice(self, doc):
+    def _probe_install_advice(self, doc, sign_in_here=False):
         """La phrase qui suit « installée » : déjà connectée, à connecter, ou
         rien quand sa session n'a pas pu être lue (la ligne de la sonde dit
-        alors pourquoi)."""
+        alors pourquoi). `sign_in_here` : l'installation vient de la page de
+        l'assistant, dont le bouton est « Se connecter… »."""
         if not isinstance(doc, dict):
             return ""
         if self._probe_needs_login(doc):
+            if sign_in_here:
+                if doc.get("state") == "signed-in":
+                    return _("It is signed in to another account ({u}): sign "
+                             "it in with the CLI's account, “Sign in…” on this "
+                             "page.").format(u=doc.get("primary") or "")
+                return _("Next, sign it in to your Proton account: “Sign in…” "
+                         "on this page.")
             if doc.get("state") == "signed-in":
                 return _("It is signed in to another account ({u}): sign it "
                          "in with the CLI's account, “🔑 Sign in to Proton” "

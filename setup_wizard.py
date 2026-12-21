@@ -19,7 +19,7 @@ Ouverture : seul au premier lancement (aucun settings.json), sinon par le
 bouton « Setup assistant… » de l'éditeur, ou proposé aux pages du NAS quand
 on coche « Use a NAS » dans la Configuration.
 """
-__version__ = "1.3.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.3.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import getpass
 import os
@@ -576,7 +576,7 @@ class SetupWizard(tk.Toplevel):
         def done(_ok):
             self._check_probe()
         # Le geste de l'éditeur, tel quel : confirmation, fil, empreinte.
-        self.app.on_install_probe(parent=self, on_done=done)
+        self.app.on_install_probe(parent=self, on_done=done, sign_in_here=True)
 
     def _probe_login(self):
         if twoway_events is None:

@@ -234,3 +234,15 @@ def test_the_engine_says_when_the_probe_is_already_signed_in(
     assert "It is already signed in to a@b." in result.stdout
     assert "auth login" not in result.stdout
     assert "auth status" in result.stdout
+
+
+def test_the_path_note_starts_its_own_paragraph(where, expect):
+    """The folder is followed by the note on the PATH on a paragraph of its
+    own: run together, the path and the next sentence read as one."""
+    data = _binary()
+    expect(data)
+    ok, message, path = twoway_events.install_probe(
+        target_dir=str(where), opener=_opener(data))
+    assert ok, message
+    assert message.endswith(".")
+    assert path + "\n\nThis folder is not on the PATH" in message

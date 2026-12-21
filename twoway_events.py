@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.7.0"
+__version__ = "2.7.1"
 
 import hashlib
 import json
@@ -1058,7 +1058,7 @@ def install_probe(progress=None, url=None, target_dir=None, opener=None):
     if shutil.which(PROBE_NAME) != target:
         # ~/.local/bin, not on the PATH of this session. The engine finds the
         # probe there by name; only a command typed by hand would not.
-        message += " " + _("This folder is not on the PATH: the application "
+        message += "\n\n" + _("This folder is not on the PATH: the application "
                            "finds the probe there, but to run it yourself in a "
                            "terminal, type its full path.")
     return True, message, target

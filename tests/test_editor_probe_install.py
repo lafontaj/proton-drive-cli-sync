@@ -91,6 +91,23 @@ def test_after_installing_the_dialog_says_what_is_left_to_do(ed):
     assert advice(None) == ""
 
 
+def test_from_the_assistant_the_advice_names_the_button_of_its_page(ed):
+    """The assistant's probe page has its own “Sign in…” button; the line of
+    the probe in the editor is not on screen there."""
+    E = ed.MappingEditor
+    host = types.SimpleNamespace()
+    host._probe_needs_login = lambda doc: E._probe_needs_login(host, doc)
+    here = lambda doc: E._probe_install_advice(host, doc, True)
+    assert here({"state": "signed-out"}) == (
+        "Next, sign it in to your Proton account: “Sign in…” on this page.")
+    other = here({"state": "signed-in", "primary": "x@y",
+                  "same_account": False})
+    assert "x@y" in other and "“Sign in…” on this page" in other
+    assert "line of the probe" not in other
+    assert "a@b" in here({"state": "signed-in", "primary": "a@b",
+                          "same_account": True})
+
+
 def test_the_status_bar_stays_short(ed, monkeypatch):
     import tkinter as tk
     try:
@@ -105,7 +122,7 @@ def test_the_status_bar_stays_short(ed, monkeypatch):
         host._ui = lambda fn: fn()
         host._refresh_probe_line = lambda force=False: None
         host._probe_install_advice = (
-            lambda doc: E._probe_install_advice(host, doc))
+            lambda doc, here=False: E._probe_install_advice(host, doc, here))
         shown = {}
         monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: True)
         monkeypatch.setattr(ed, "dlg_success",
