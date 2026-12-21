@@ -8,8 +8,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import syncdb  # noqa: E402
+import twoway_events  # noqa: E402
 from test_twoway_events import (  # noqa: E402,F401  (fixtures)
-    REMOTE, _mapping, probe, write_mappings)
+    REMOTE, _mapping, _meta, probe, write_mappings)
 from test_twoway_shared import _settle, _two  # noqa: E402
 
 
@@ -224,3 +226,72 @@ def test_noted_to_download_again_but_changed_on_proton_comes_back(
     _local(engine, cfg, src, src / "One")
     assert (src / "One" / "keep.txt").read_bytes() == b"NEWER"
     assert not fake_drive.trashed(REMOTE + "/One/keep.txt")
+
+
+# ── Exclusions changed with nothing new on Proton ──────────────────────────
+# A one-way mapping whose exclusions change waits for its priming, which
+# applies them at once. A two-way mapping has its pass list the whole Proton
+# side: the poll runs it as soon as the exclusions of the mappings file differ
+# from those its last pass left in force, with no event needed.
+
+def _excl_case(local_tree, write_mappings, fake_drive, engine):
+    src = local_tree({"One/one.txt": (b"O", 1_000_000_000),
+                      "One/old.log": (b"L", 1_000_000_000)})
+    cfg = write_mappings([_mapping(src / "One")])
+    fake_drive.seed_folder(REMOTE + "/One")
+    _settle(engine, cfg)
+    assert fake_drive.content(REMOTE + "/One/old.log") == b"L"
+    return src, cfg
+
+
+def _exclude_logs(write_mappings, src):
+    return write_mappings([_mapping(src / "One")],
+                          exclusions={"names": [], "patterns": ["*.log"]})
+
+
+def test_changed_exclusions_are_applied_by_the_next_poll(
+        fake_drive, local_tree, write_mappings, engine, probe):
+    src, cfg = _excl_case(local_tree, write_mappings, fake_drive, engine)
+    _exclude_logs(write_mappings, src)
+    result = _poll(engine, cfg)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[full-listing]" in result.stdout, result.stdout
+    assert "exclusions changed" in result.stdout, result.stdout
+    assert fake_drive.content(REMOTE + "/One/old.log") is None
+    assert (src / "One" / "old.log").exists()
+    # Then calm again.
+    assert _poll(engine, cfg).stdout.strip() == ""
+
+
+def test_a_mapping_with_no_copy_yet_leaves_the_poll_calm(
+        fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
+    src, cfg = _excl_case(local_tree, write_mappings, fake_drive, engine)
+    assert _meta(isolated_home, cfg, "excl_applied:", drop=True)
+    _exclude_logs(write_mappings, src)
+    assert _poll(engine, cfg).stdout.strip() == ""
+    assert fake_drive.content(REMOTE + "/One/old.log") == b"L"
+
+
+def test_an_unfinished_full_listing_is_not_run_again_by_the_poll(
+        fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
+    src, cfg = _excl_case(local_tree, write_mappings, fake_drive, engine)
+    path = syncdb.database_path(
+        os.path.basename(str(cfg)),
+        data_dir=str(isolated_home / ".proton-drive-sync"))
+    with syncdb.SyncDB(path) as database:
+        database.set_meta(twoway_events._flag_key(_mapping(src / "One")), "1")
+    _exclude_logs(write_mappings, src)
+    assert _poll(engine, cfg).stdout.strip() == ""
+    assert fake_drive.content(REMOTE + "/One/old.log") == b"L"
+
+
+def test_a_pass_keeps_the_copy_of_the_exclusions_in_step(
+        fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
+    src, cfg = _excl_case(local_tree, write_mappings, fake_drive, engine)
+    before = _meta(isolated_home, cfg, "excl_applied:")
+    assert list(before.values()) == [""]
+    _exclude_logs(write_mappings, src)
+    _settle(engine, cfg, passes=1)
+    after = _meta(isolated_home, cfg, "excl_applied:")
+    assert list(after.values()) != [""]
+    assert _poll(engine, cfg).stdout.strip() == ""

@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.35.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.36.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -4537,9 +4537,10 @@ def main():
     # faite et sans parcours du côté local (les veilleurs s'en chargent).
     if args.twoway_poll:
         import twoway_events
-        _poll_uploads = load_config(args.config)[0]
+        _poll_uploads, _poll_global_ex = load_config(args.config)
         _poll_sources, _poll_pause, _poll_checks = twoway_events.poll(
-            args.config, load_sync_mappings(args.config), _poll_uploads)
+            args.config, load_sync_mappings(args.config), _poll_uploads,
+            global_ex=_poll_global_ex)
         if _poll_checks:
             # Les dossiers Proton des mappings à sens unique, vérifiés dans la
             # même lecture : la marque ♻ suit, et les passages du temps réel

@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 
 import hashlib
 import json
@@ -788,7 +788,7 @@ def describe_missing(source, remote, missing, now_at, refused):
     return " ".join([_("{p}: {w}").format(p=source, w=what), refused] + ways)
 
 
-def poll(config_path, sync_mappings, upload_mappings):
+def poll(config_path, sync_mappings, upload_mappings, global_ex=None):
     """The real-time poll (``--twoway-poll``): one run of the probe for every
     folder mapping (``stream_check``): the place of their Proton folders, and
     the event stream applied to the sync database. Returns (sources, reason,
@@ -801,6 +801,12 @@ def poll(config_path, sync_mappings, upload_mappings):
 
     A two-way mapping whose picture of Proton is not complete is left to the
     scheduled pass, which lists its whole Proton side (not every 30 s).
+
+    A two-way mapping whose exclusions changed since its last pass is run too,
+    with no event: its pass lists the whole Proton side once, and the new
+    exclusions apply within a poll, as a priming applies them for a one-way
+    mapping. ``global_ex`` are the file's global exclusions; None skips this
+    check.
 
     Without a usable probe, nothing is checked and the one-way mappings say
     nothing: their passes run as before (only the two-way ones pause)."""
@@ -833,7 +839,9 @@ def poll(config_path, sync_mappings, upload_mappings):
             waiting = db.twoway_waiting()
             for m in wanted:
                 root = remote_folder(m)
-                if (found[root].ok and waiting.get(root)
+                if (found[root].ok
+                        and (waiting.get(root)
+                             or _exclusions_moved(db, m, global_ex))
                         and picture_complete(db, m, config_path)
                         and not db.get_meta(_flag_key(m))):
                     ready.append(m["source"])
@@ -1374,6 +1382,40 @@ def _say_full(text, warn=False):
     print("  " + ("⚠" if warn else "ℹ") + "  " + FULL_LISTING_TAG + " " + text)
 
 
+# The fingerprint of the exclusions the mapping's last pass left in force (the
+# one its cache entry holds), copied to the database at the end of every
+# completed pass. The real-time poll compares it with the exclusions of the
+# mappings file without loading the cache. Copied after EVERY completed pass,
+# full listing or not, so that it never lags behind the cache: a copy that
+# could only lag would make the poll run the same mapping every 30 s.
+def _excl_key(mapping):
+    return "excl_applied:" + mapping_id(mapping)
+
+
+def _copy_applied_exclusions(config_path, mapping, cache):
+    if cache is None or not mapping.get("source"):
+        return
+    raw = cache.data.get(os.path.normpath(mapping["source"]))
+    if raw is None:
+        return
+    sig, _synced = cache._entry(raw)
+    if isinstance(sig, dict):
+        _meta(config_path, _excl_key(mapping), sig.get("excl") or "")
+
+
+def _exclusions_moved(db, mapping, global_ex):
+    """True when the exclusions of the mappings file differ from those the
+    mapping's last pass left in force. No copy yet (no pass since this check
+    exists) or no global exclusions given: False."""
+    if global_ex is None:
+        return False
+    applied = db.get_meta(_excl_key(mapping))
+    if applied is None:
+        return False
+    current = twoway._ps.mapping_exclusions(mapping, global_ex)
+    return (current.fingerprint() if current else "") != applied
+
+
 def _has_history(config_path, mapping):
     """True when the database holds a file or folder row inside the mapping."""
     prefix = (mapping.get("source") or "").rstrip(os.sep) + os.sep
@@ -1448,6 +1490,8 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                     still if complete else still | held)
         if complete and report.get("deletions_waiting"):
             _waiting()
+        if complete:
+            _copy_applied_exclusions(config_path, mapping, cache)
 
     if mapping.get("type") == "file":
         _say(_("Listing the Proton side: a single-file mapping has no folder "
