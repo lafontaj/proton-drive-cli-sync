@@ -5344,3 +5344,34 @@ msgid ""
 "{p}: deleted here, but deletions are off; it stays on Proton: a pass with "
 "deletions sends it to the Proton trash, a pass without brings it back."
 msgstr ""
+
+#, python-brace-format
+msgid ""
+"The cache file could not be moved into the sync database ({e}): nothing "
+"changed, this pass uses the file; it will be tried again."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The sync database cannot be used for the cache ({e}): this pass goes on "
+"without it."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"Cache written to {p}: {n} folder(s). It will be moved into the sync database "
+"again at the next pass of this version."
+msgstr ""
+
+#, python-brace-format
+msgid ""
+"The cache file kept since its move into the sync database was deleted ({d} "
+"days)."
+msgstr ""
+
+msgid "the file does not hold a cache"
+msgstr ""
+
+#, python-brace-format
+msgid "Cache moved into the sync database: {n} folder(s)."
+msgstr ""

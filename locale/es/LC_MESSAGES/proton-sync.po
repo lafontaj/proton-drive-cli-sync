@@ -6712,3 +6712,42 @@ msgstr ""
 "{p}: eliminado aquí, pero las eliminaciones están desactivadas; sigue en "
 "Proton: una pasada con eliminaciones lo envía a la papelera de Proton, una "
 "pasada sin ellas lo trae de vuelta."
+
+#, python-brace-format
+msgid ""
+"The cache file could not be moved into the sync database ({e}): nothing "
+"changed, this pass uses the file; it will be tried again."
+msgstr ""
+"No se pudo trasladar el archivo de caché a la base de sincronización ({e}): "
+"no ha cambiado nada, esta pasada usa el archivo; se volverá a intentar."
+
+#, python-brace-format
+msgid ""
+"The sync database cannot be used for the cache ({e}): this pass goes on "
+"without it."
+msgstr ""
+"La base de sincronización no puede usarse para la caché ({e}): esta pasada "
+"continúa sin ella."
+
+#, python-brace-format
+msgid ""
+"Cache written to {p}: {n} folder(s). It will be moved into the sync database "
+"again at the next pass of this version."
+msgstr ""
+"Caché escrita en {p}: {n} carpeta(s). Se volverá a trasladar a la base de "
+"sincronización en la próxima pasada de esta versión."
+
+#, python-brace-format
+msgid ""
+"The cache file kept since its move into the sync database was deleted ({d} "
+"days)."
+msgstr ""
+"Se eliminó el archivo de caché conservado desde su traslado a la base de "
+"sincronización ({d} días)."
+
+msgid "the file does not hold a cache"
+msgstr "el archivo no contiene una caché"
+
+#, python-brace-format
+msgid "Cache moved into the sync database: {n} folder(s)."
+msgstr "Caché trasladada a la base de sincronización: {n} carpeta(s)."

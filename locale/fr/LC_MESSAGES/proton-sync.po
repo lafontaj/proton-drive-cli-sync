@@ -6722,3 +6722,42 @@ msgstr ""
 "{p} : supprimé ici, mais les suppressions sont désactivées ; il reste sur "
 "Proton : un passage avec suppressions l'envoie à la corbeille Proton, un "
 "passage sans suppressions le ramène."
+
+#, python-brace-format
+msgid ""
+"The cache file could not be moved into the sync database ({e}): nothing "
+"changed, this pass uses the file; it will be tried again."
+msgstr ""
+"Le fichier cache n'a pas pu être versé dans la base de synchro ({e}) : rien "
+"n'a changé, ce passage utilise le fichier ; un nouvel essai sera fait."
+
+#, python-brace-format
+msgid ""
+"The sync database cannot be used for the cache ({e}): this pass goes on "
+"without it."
+msgstr ""
+"La base de synchro ne peut pas servir au cache ({e}) : ce passage continue "
+"sans elle."
+
+#, python-brace-format
+msgid ""
+"Cache written to {p}: {n} folder(s). It will be moved into the sync database "
+"again at the next pass of this version."
+msgstr ""
+"Cache écrit dans {p} : {n} dossier(s). Il sera reversé dans la base de "
+"synchro au prochain passage de cette version."
+
+#, python-brace-format
+msgid ""
+"The cache file kept since its move into the sync database was deleted ({d} "
+"days)."
+msgstr ""
+"Le fichier cache gardé depuis son versement dans la base de synchro a été "
+"effacé ({d} jours)."
+
+msgid "the file does not hold a cache"
+msgstr "le fichier ne contient pas de cache"
+
+#, python-brace-format
+msgid "Cache moved into the sync database: {n} folder(s)."
+msgstr "Cache versé dans la base de synchro : {n} dossier(s)."

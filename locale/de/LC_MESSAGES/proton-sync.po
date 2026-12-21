@@ -6785,3 +6785,43 @@ msgstr ""
 "{p}: hier gelöscht, aber Löschungen sind deaktiviert; es bleibt auf Proton: "
 "Ein Durchlauf mit Löschungen verschiebt es in den Proton-Papierkorb, ein "
 "Durchlauf ohne holt es zurück."
+
+#, python-brace-format
+msgid ""
+"The cache file could not be moved into the sync database ({e}): nothing "
+"changed, this pass uses the file; it will be tried again."
+msgstr ""
+"Die Cache-Datei konnte nicht in die Synchronisationsdatenbank übernommen "
+"werden ({e}): nichts wurde geändert, dieser Durchlauf verwendet die Datei; "
+"es wird erneut versucht."
+
+#, python-brace-format
+msgid ""
+"The sync database cannot be used for the cache ({e}): this pass goes on "
+"without it."
+msgstr ""
+"Die Synchronisationsdatenbank kann nicht für den Cache verwendet werden "
+"({e}): dieser Durchlauf läuft ohne sie weiter."
+
+#, python-brace-format
+msgid ""
+"Cache written to {p}: {n} folder(s). It will be moved into the sync database "
+"again at the next pass of this version."
+msgstr ""
+"Cache in {p} geschrieben: {n} Ordner. Er wird beim nächsten Durchlauf dieser "
+"Version wieder in die Synchronisationsdatenbank übernommen."
+
+#, python-brace-format
+msgid ""
+"The cache file kept since its move into the sync database was deleted ({d} "
+"days)."
+msgstr ""
+"Die seit der Übernahme in die Synchronisationsdatenbank aufbewahrte Cache-"
+"Datei wurde gelöscht ({d} Tage)."
+
+msgid "the file does not hold a cache"
+msgstr "die Datei enthält keinen Cache"
+
+#, python-brace-format
+msgid "Cache moved into the sync database: {n} folder(s)."
+msgstr "Cache in die Synchronisationsdatenbank übernommen: {n} Ordner."
