@@ -1062,8 +1062,8 @@ def test_a_local_folder_deletion_without_delete_says_it_will_be_restored(
 
 
 def _verified(isolated_home):
-    path = isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    import cache_on_disk
+    data = cache_on_disk.read(isolated_home, "mappings.json") or {}
     return data.get("__meta__", {}).get("sha1_verified", {})
 
 
@@ -1101,8 +1101,7 @@ def test_a_dry_run_with_verify_hash_notes_nothing(
     cfg = write_mappings([_mapping(src / "Docs")])
     fake_drive.seed_folder(REMOTE + "/Docs")
     _events(engine, cfg, "--dry-run", "--verify-hash")
-    path = engine.isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
-    assert not path.exists() or str(src / "Docs") not in _verified(engine.isolated_home)
+    assert str(src / "Docs") not in _verified(engine.isolated_home)
 
 
 # ── A name excluded after it was synced ──────────────────────────────────────

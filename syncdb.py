@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.9.0"
+__version__ = "1.10.0"
 
 import os
 import sqlite3
@@ -119,6 +119,10 @@ CREATE TABLE IF NOT EXISTS twoway_changes (
     seen_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS twoway_changes_by_root ON twoway_changes (root, seq);
+CREATE TABLE IF NOT EXISTS local_folders (
+    local_path TEXT PRIMARY KEY,
+    entry TEXT NOT NULL
+);
 """
 
 _NODE_COLUMNS = (
@@ -144,6 +148,15 @@ STREAM_BOOKMARK_PREFIX = "stream_bookmark:"
 STREAM_SINCE_PREFIX = "stream_since:"
 # The volume of each mapping's Proton folder (its remote root follows).
 ROOT_SCOPE_PREFIX = "root_scope:"
+# The engine's local cache (one entry per local folder: its signature and
+# marks), moved here from the JSON cache file. ``entry`` is the JSON of the
+# entry exactly as the file held it, so nothing is recomputed. The file's
+# reserved "__meta__" entry is kept whole under LOCAL_META; LOCAL_MIGRATED says
+# the file was moved in (JSON: when, how many entries); LOCAL_WRITTEN counts
+# the writes, so that a reader can tell whether anything changed.
+LOCAL_META = "local:meta"
+LOCAL_MIGRATED = "local:migrated"
+LOCAL_WRITTEN = "local:written"
 # What was changed on Proton by something else than the engine (see
 # SyncDB.add_alert): an item added, modified, removed or renamed.
 ALERT_KINDS = ("added", "modified", "removed", "renamed")
@@ -373,6 +386,103 @@ class SyncDB:
     def delete_meta(self, key):
         self._conn.execute("DELETE FROM meta WHERE key = ?", (key,))
         self._conn.commit()
+
+    # ── The local cache ─────────────────────────────────────────────────
+    # Every write is one transaction and adds one to LOCAL_WRITTEN.
+
+    def local_migrated(self):
+        """The migration mark (its JSON text), or None."""
+        return self.get_meta(LOCAL_MIGRATED)
+
+    def local_written(self):
+        return self.get_meta(LOCAL_WRITTEN)
+
+    def local_entries(self):
+        """{local path: entry JSON text} of every local folder."""
+        return dict(self._conn.execute(
+            "SELECT local_path, entry FROM local_folders"))
+
+    def local_entry(self, local_path):
+        """The entry JSON text of one local folder, or None."""
+        row = self._conn.execute(
+            "SELECT entry FROM local_folders WHERE local_path = ?",
+            (local_path,)).fetchone()
+        return None if row is None else row[0]
+
+    def local_meta(self):
+        """The JSON text of the cache's "__meta__" entry, or None."""
+        return self.get_meta(LOCAL_META)
+
+    def _bump_written(self):
+        row = self._conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (LOCAL_WRITTEN,)).fetchone()
+        try:
+            count = int(row[0]) + 1 if row else 1
+        except ValueError:
+            count = 1
+        self._conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (LOCAL_WRITTEN, str(count)))
+
+    def local_apply(self, upserts=None, deletes=(), meta=None, drop_meta=False):
+        """Write entries (``upserts``: {path: entry JSON text}), remove others,
+        and set (``meta``: JSON text) or remove (``drop_meta``) the "__meta__"
+        entry, in one transaction."""
+        with self._conn:
+            for path in deletes:
+                self._conn.execute(
+                    "DELETE FROM local_folders WHERE local_path = ?", (path,))
+            for path, text in (upserts or {}).items():
+                self._conn.execute(
+                    "INSERT INTO local_folders (local_path, entry) VALUES (?, ?) "
+                    "ON CONFLICT(local_path) DO UPDATE SET entry = excluded.entry",
+                    (path, text))
+            if meta is not None:
+                self._conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (LOCAL_META, meta))
+            elif drop_meta:
+                self._conn.execute("DELETE FROM meta WHERE key = ?",
+                                   (LOCAL_META,))
+            self._bump_written()
+
+    def local_replace_all(self, entries, meta, mark):
+        """Replace the whole local cache by ``entries`` ({path: entry JSON
+        text}) and ``meta`` (JSON text or None), read everything back, and set
+        the migration mark ``mark`` — in ONE transaction. If what is read back
+        differs in any way from what was given, nothing is kept and
+        ValueError is raised."""
+        with self._conn:
+            self._conn.execute("DELETE FROM local_folders")
+            self._conn.executemany(
+                "INSERT INTO local_folders (local_path, entry) VALUES (?, ?)",
+                list(entries.items()))
+            if meta is None:
+                self._conn.execute("DELETE FROM meta WHERE key = ?",
+                                   (LOCAL_META,))
+            else:
+                self._conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (LOCAL_META, meta))
+            back = dict(self._conn.execute(
+                "SELECT local_path, entry FROM local_folders"))
+            row = self._conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (LOCAL_META,)).fetchone()
+            if back != entries or (row[0] if row else None) != meta:
+                raise ValueError("the local cache read back differs from "
+                                 "what was written")
+            if mark is None:
+                self._conn.execute("DELETE FROM meta WHERE key = ?",
+                                   (LOCAL_MIGRATED,))
+            else:
+                self._conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (LOCAL_MIGRATED, mark))
+            self._bump_written()
 
     def delete(self, local_path):
         self._conn.execute(

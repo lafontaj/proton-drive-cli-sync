@@ -181,11 +181,10 @@ def test_accepted_account_change_forgets_the_two_way_mappings(
     assert engine(cfg, "--delete").returncode == 0
     files, _folders = _rows(isolated_home, cfg, src / "Docs")
     assert files
-    cache = (isolated_home / ".proton-drive-sync" / "cache"
-             / (os.path.basename(str(cfg))[:-5] + ".cache"))
-    doc = json.loads(cache.read_text(encoding="utf-8"))
+    import cache_on_disk
+    doc = cache_on_disk.read(isolated_home, cfg)
     doc["__meta__"]["account"] = "other@example.com"
-    cache.write_text(json.dumps(doc), encoding="utf-8")
+    cache_on_disk.write(isolated_home, cfg, doc)
     refused = engine(cfg, "--delete")
     assert refused.returncode == 4, refused.stdout + refused.stderr
     assert _rows(isolated_home, cfg, src / "Docs")[0], "refused: nothing forgotten"

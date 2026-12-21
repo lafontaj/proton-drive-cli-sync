@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.36.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.37.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -367,6 +367,19 @@ def _normalize_uppercase_ext(local_dir, entries, exclusions, dry_run=False, verb
     return renamed
 
 
+def _cache_file(config_path):
+    """Le fichier cache JSON d'un fichier de mappings (indexé par son nom sans
+    son chemin : déplacer le JSON ne casse pas le cache)."""
+    return os.path.join(CACHE_DIR, os.path.basename(config_path).replace(
+        ".json", "") + ".cache")
+
+
+def _cache_db(config_path):
+    """La base de synchro où le cache vit désormais (voir local_cache.py)."""
+    import local_cache
+    return local_cache.db_path(config_path, CACHE_DIR)
+
+
 class Cache:
     """Cache des empreintes de dossiers déjà synchronisés avec succès.
 
@@ -402,16 +415,30 @@ class Cache:
     sauvegarde — aucun ré-amorçage requis. Voir le garde-fou de changement de
     compte dans main().
 
-    Le cache n'est JAMAIS une source de vérité — juste un raccourci. En cas de
-    doute, le supprimer force un re-scan complet.
+    Le cache n'est JAMAIS une source de vérité — juste un raccourci.
+
+    OÙ IL VIT : dans la base de synchro du fichier de mappings (table
+    `local_folders`, voir local_cache.py), depuis que le moteur y a versé
+    l'ancien fichier JSON. Avec `db_path`, le constructeur verse le fichier
+    dans la base au premier passage (`migrate=True`, sous le verrou du moteur
+    seulement) puis lit la base. Le travail se fait en mémoire, comme avant ;
+    save() n'écrit que les entrées qui ont changé depuis la dernière lecture
+    ou écriture, dans une transaction. Sans `db_path`, le fichier JSON seul
+    (outils et tests qui lisent un fichier donné).
     """
 
-    def __init__(self, path):
+    def __init__(self, path, db_path=None, migrate=False):
         self.path = path
+        self.db_path = db_path
         self.data = {}
         self.dirty = False
         self._last_save = 0.0   # horodatage de la dernière écriture disque
-        self._load()
+        self._stored = {}       # {clé: texte} tel que la base le contient
+        self._backend = "json"
+        if db_path is None:
+            self._load()
+        else:
+            self._open_database(migrate)
 
     def _load(self):
         if not os.path.exists(self.path):
@@ -423,8 +450,109 @@ class Cache:
             print(_("⚠  Cache corrupted or unreadable ({e}) — starting fresh.").format(e=e))
             self.data = {}
 
+    # ── La base ──────────────────────────────────────────────────────────
+
+    def _open_database(self, migrate):
+        import local_cache
+        import syncdb
+        try:
+            with syncdb.SyncDB(self.db_path) as db:
+                mark = db.local_migrated()
+                if mark is None and migrate:
+                    self._migrate(db)
+                    mark = db.local_migrated()
+                if mark is None:
+                    self._load()            # pas encore versé : le fichier
+                    return
+                self._backend = "db"
+                self._stored = dict(db.local_entries())
+                meta = db.local_meta()
+                if meta is not None:
+                    self._stored[self.META_KEY] = meta
+                self.data = {}
+                for key, text in self._stored.items():
+                    try:
+                        self.data[key] = json.loads(text)
+                    except ValueError:
+                        continue
+                if migrate:
+                    self._tidy_files(mark, local_cache)
+        except Exception as e:
+            # La base est inutilisable. Le fichier, s'il est encore là, n'a
+            # pas été versé : on s'en sert. Sinon, un cache vide en mémoire,
+            # jamais écrit : le passage revérifie tout, il n'écrase rien.
+            self._backend = "json" if os.path.exists(self.path) else "none"
+            print("⚠ [cache] " + _("The sync database cannot be used for the "
+                  "cache ({e}): this pass goes on without it.").format(e=e))
+            if self._backend == "json":
+                self._load()
+            else:
+                self.data = {}
+
+    def _migrate(self, db):
+        """Verse le fichier JSON dans la base, en une transaction vérifiée.
+        Sans fichier : un cache vide dans la base. Un échec n'arrête rien :
+        rien n'est gardé, et le passage continue avec le fichier."""
+        import local_cache
+        if not os.path.exists(self.path):
+            db.local_replace_all({}, None, json.dumps(
+                {"at": time.time(), "entries": 0}))
+            return
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError(_("the file does not hold a cache"))
+            entries = {k: local_cache.dumps(v) for k, v in data.items()
+                       if k != self.META_KEY}
+            meta = data.get(self.META_KEY)
+            meta = None if meta is None else local_cache.dumps(meta)
+            # Relecture complète AVANT de garder quoi que ce soit : chaque
+            # entrée relue doit redonner exactement celle du fichier.
+            for key, text in entries.items():
+                if json.loads(text) != data[key]:
+                    raise ValueError(key)
+            db.local_replace_all(entries, meta, json.dumps(
+                {"at": time.time(), "entries": len(entries)}))
+        except Exception as e:
+            print("⚠ [cache] " + _("The cache file could not be moved into the "
+                  "sync database ({e}): nothing changed, this pass uses the "
+                  "file; it will be tried again.").format(e=e))
+            return
+        print("ℹ [cache] " + _("Cache moved into the sync database: {n} "
+              "folder(s).").format(n=len(entries)))
+
+    def _tidy_files(self, mark, local_cache):
+        """Après le versement : le fichier JSON est mis de côté (jamais relu),
+        puis effacé BACKUP_DAYS jours après le versement."""
+        backup = self.path + local_cache.BACKUP_SUFFIX
+        try:
+            if os.path.exists(self.path):
+                os.replace(self.path, backup)
+        except OSError:
+            pass
+        try:
+            when = float(json.loads(mark).get("at"))
+        except (ValueError, TypeError, AttributeError):
+            return
+        if (os.path.exists(backup)
+                and time.time() - when > local_cache.BACKUP_DAYS * 86400):
+            try:
+                os.remove(backup)
+                print("ℹ [cache] " + _("The cache file kept since its move into "
+                      "the sync database was deleted ({d} days).").format(
+                          d=local_cache.BACKUP_DAYS))
+            except OSError:
+                pass
+
     def save(self):
         if not self.dirty:
+            return
+        if self._backend == "none":
+            self.dirty = False
+            return
+        if self._backend == "db":
+            self._save_database()
             return
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"
@@ -433,6 +561,43 @@ class Cache:
         os.replace(tmp, self.path)
         self.dirty = False
         self._last_save = time.monotonic()
+
+    def _save_database(self):
+        """N'écrit que ce qui a changé depuis la dernière lecture ou écriture :
+        une entrée que l'éditeur a changée entre-temps, et que ce passage n'a
+        pas touchée, garde la valeur de l'éditeur."""
+        import local_cache
+        import syncdb
+        texts = {k: local_cache.dumps(v) for k, v in self.data.items()}
+        upserts = {k: t for k, t in texts.items()
+                   if k != self.META_KEY and self._stored.get(k) != t}
+        deletes = [k for k in self._stored
+                   if k != self.META_KEY and k not in texts]
+        meta = texts.get(self.META_KEY)
+        meta_changed = meta != self._stored.get(self.META_KEY)
+        if upserts or deletes or meta_changed:
+            with syncdb.SyncDB(self.db_path) as db:
+                db.local_apply(upserts, deletes,
+                               meta=meta if meta_changed else None,
+                               drop_meta=meta_changed and meta is None)
+        self._stored = texts
+        self.dirty = False
+        self._last_save = time.monotonic()
+
+    def export_json(self):
+        """Retour arrière : réécrit le fichier JSON depuis la base et retire la
+        marque de versement. Une version antérieure retrouve ainsi un cache à
+        jour ; celle-ci reversera le fichier à son prochain passage. Renvoie
+        le nombre d'entrées écrites."""
+        import syncdb
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)
+        with syncdb.SyncDB(self.db_path) as db:
+            db.local_replace_all({}, None, None)
+        return sum(1 for k in self.data if k != self.META_KEY)
 
     def maybe_save(self, min_interval=10.0):
         """Écrit le cache sur disque SI au moins `min_interval` secondes se sont
@@ -4410,6 +4575,15 @@ def main():
              "accessible en écriture). Ne synchronise rien. Ensuite : "
              "proton-sync-events auth login.",
     )
+    parser.add_argument(
+        "--export-cache-json", action="store_true",
+        help="Retour arrière avant de réinstaller une version antérieure : "
+             "réécrit le fichier cache JSON de ce fichier de mappings depuis "
+             "la base de synchro, où le cache vit désormais, et retire la "
+             "marque de versement. Ne synchronise rien. Une version antérieure "
+             "retrouve un cache à jour ; celle-ci le reversera dans la base à "
+             "son prochain passage.",
+    )
     args = parser.parse_args()
     # True : garde-fou coupé partout ; sinon les dossiers distants autorisés.
     allow_mass = (True if args.allow_mass_delete
@@ -4523,6 +4697,14 @@ def main():
         print(_("   Lock: {p}").format(p=LOCK_FILE))
         print(_("   (If you are sure no other instance is running, delete this file.)"))
         sys.exit(1)
+
+    if args.export_cache_json:
+        _exported = Cache(_cache_file(args.config), db_path=_cache_db(args.config))
+        _n = _exported.export_json()
+        print(_("Cache written to {p}: {n} folder(s). It will be moved into the "
+                "sync database again at the next pass of this version.").format(
+                    p=_exported.path, n=_n))
+        sys.exit(0)
     nodes_begin(args.config, args.dry_run)
 
     # Horloge du passage : sert à last-run.json, y compris si l'auth échoue
@@ -4546,8 +4728,8 @@ def main():
             # même lecture : la marque ♻ suit, et les passages du temps réel
             # (--subpath) la respectent. Sous le verrou du moteur, comme tout
             # passage : le cache n'a qu'un écrivain à la fois.
-            _pc = Cache(os.path.join(CACHE_DIR, os.path.basename(
-                args.config).replace(".json", "") + ".cache"))
+            _pc = Cache(_cache_file(args.config), db_path=_cache_db(args.config),
+                        migrate=not args.dry_run)
             _apply_destination_checks(
                 [m for m in _poll_uploads if isinstance(m, dict)
                  and m.get("type") == "folder" and m.get("source")
@@ -4622,9 +4804,11 @@ def main():
 
     # Le cache est indexé par le nom du fichier de mappings (sans son chemin).
     # Comme ça, déplacer le JSON ne casse pas le cache.
-    cache_name = os.path.basename(args.config).replace(".json", "") + ".cache"
-    cache_path = os.path.join(CACHE_DIR, cache_name)
-    cache = Cache(cache_path)
+    cache_path = _cache_file(args.config)
+    # Le versement dans la base attend un vrai passage : un essai à blanc ne
+    # déplace rien.
+    cache = Cache(cache_path, db_path=_cache_db(args.config),
+                  migrate=not args.dry_run)
     # Sauvegarder le cache à la sortie (normale, Ctrl+C, exception non gérée).
     # En cas de kill -9 on perd les màj de ce passage, mais le cache du passage
     # précédent reste intact (écriture atomique via tmp+rename).
@@ -4785,7 +4969,11 @@ def main():
                         ).format(n=_n_rev, v=_vmin))
 
     n_known = sum(1 for k in cache.data if k != Cache.META_KEY)
-    print(_("   Cache: {p} ({n} known folder(s))").format(p=cache_path, n=n_known))
+    # Où le cache vit réellement : la base une fois le fichier versé. (La
+    # reprise des vérifications SHA1 d'après les journaux ne lit que des
+    # journaux antérieurs, qui nomment encore le fichier.)
+    print(_("   Cache: {p} ({n} known folder(s))").format(
+        p=cache.db_path if cache._backend == "db" else cache_path, n=n_known))
     if args.verify_hash and not args.dry_run:
         # En vérification SHA1, aucun dossier n'est sauté : annoncer un passage
         # long plutôt que la « reprise » rassurante d'un passage ordinaire.

@@ -625,8 +625,9 @@ def _ready_to_move(host, monkeypatch, ed, tmp_path, dest_doc, mappings):
     host.status = types.SimpleNamespace(set=lambda *_a: None)
     # Caches live beside the test files, and the destination's names the same
     # account, so the identity check passes and no real cache is touched.
-    host._cache_path_for = lambda p: str(tmp_path / (os.path.basename(p) + ".cache"))
-    (tmp_path / "dest.json.cache").write_text(
+    host._cache_dir = lambda: str(tmp_path / "cache")
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "dest.cache").write_text(
         json.dumps({"__meta__": {"account": "me@proton.me"}}), encoding="utf-8")
     monkeypatch.setattr(ed, "pick_move_target", lambda *a, **k: str(dest))
     monkeypatch.setattr(ed, "dlg_confirm", lambda *a, **k: True)

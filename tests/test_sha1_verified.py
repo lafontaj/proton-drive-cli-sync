@@ -7,8 +7,13 @@ know. Checks made before this record existed are taken, once, from the
 logs the window writes.
 """
 import json
+import os
+import sys
 
-import proton_sync
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import cache_on_disk  # noqa: E402
+import proton_sync  # noqa: E402
 
 
 def _mapping(source):
@@ -16,8 +21,7 @@ def _mapping(source):
 
 
 def _cache(isolated_home):
-    path = isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
-    return json.loads(path.read_text(encoding="utf-8"))
+    return cache_on_disk.read(isolated_home, "mappings.json") or {}
 
 
 def _verified(isolated_home):
@@ -41,8 +45,7 @@ def test_an_ordinary_pass_on_a_known_mapping_adds_nothing(
     # Same cache, but as an older engine would have left it: no record.
     data = _cache(isolated_home)
     data["__meta__"].pop("sha1_verified")
-    path = isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
-    path.write_text(json.dumps(data), encoding="utf-8")
+    cache_on_disk.write(isolated_home, cfg, data)
     result = engine(cfg)
     assert result.returncode == 0, result.stdout + result.stderr
     assert _verified(isolated_home) == {}
@@ -184,11 +187,10 @@ def test_a_restricted_pass_reads_the_logs_for_every_mapping(
     # A cache as v1.18.0 left it: both mappings known, no record, logs
     # flagged as read by the faulty version (True).
     assert engine(cfg).returncode == 0
-    path = isolated_home / ".proton-drive-sync" / "cache" / "mappings.cache"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = _cache(isolated_home)
     data["__meta__"]["sha1_verified"] = {}
     data["__meta__"]["sha1_logs_read"] = True
-    path.write_text(json.dumps(data), encoding="utf-8")
+    cache_on_disk.write(isolated_home, cfg, data)
     logs = pathlib.Path(proton_sync.__file__).resolve().parent / "logs"
     created = not logs.exists()
     logs.mkdir(exist_ok=True)

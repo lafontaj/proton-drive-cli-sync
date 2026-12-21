@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.6.0"
+__version__ = "2.7.0"
 
 import hashlib
 import json
@@ -1382,38 +1382,31 @@ def _say_full(text, warn=False):
     print("  " + ("⚠" if warn else "ℹ") + "  " + FULL_LISTING_TAG + " " + text)
 
 
-# The fingerprint of the exclusions the mapping's last pass left in force (the
-# one its cache entry holds), copied to the database at the end of every
-# completed pass. The real-time poll compares it with the exclusions of the
-# mappings file without loading the cache. Copied after EVERY completed pass,
-# full listing or not, so that it never lags behind the cache: a copy that
-# could only lag would make the poll run the same mapping every 30 s.
-def _excl_key(mapping):
-    return "excl_applied:" + mapping_id(mapping)
-
-
-def _copy_applied_exclusions(config_path, mapping, cache):
-    if cache is None or not mapping.get("source"):
-        return
-    raw = cache.data.get(os.path.normpath(mapping["source"]))
-    if raw is None:
-        return
-    sig, _synced = cache._entry(raw)
-    if isinstance(sig, dict):
-        _meta(config_path, _excl_key(mapping), sig.get("excl") or "")
-
-
+# The real-time poll compares the exclusions of the mappings file with those
+# the mapping's last pass left in force — the fingerprint its cache entry
+# holds — read from the database, where the cache lives (local_cache.py),
+# without loading the whole cache.
 def _exclusions_moved(db, mapping, global_ex):
     """True when the exclusions of the mappings file differ from those the
-    mapping's last pass left in force. No copy yet (no pass since this check
-    exists) or no global exclusions given: False."""
-    if global_ex is None:
+    mapping's last pass left in force. Cache not yet in the database (no pass
+    of this version yet), no entry for the mapping's folder, or no global
+    exclusions given: False."""
+    if global_ex is None or not mapping.get("source"):
         return False
-    applied = db.get_meta(_excl_key(mapping))
-    if applied is None:
+    try:
+        if db.local_migrated() is None:
+            return False
+        text = db.local_entry(os.path.normpath(mapping["source"]))
+        if text is None:
+            return False
+        sig, _synced = twoway._ps.Cache._entry(json.loads(text))
+    except (ValueError, AttributeError):
+        return False
+    if not isinstance(sig, dict):
         return False
     current = twoway._ps.mapping_exclusions(mapping, global_ex)
-    return (current.fingerprint() if current else "") != applied
+    return ((current.fingerprint() if current else None)
+            != sig.get("excl"))
 
 
 def _has_history(config_path, mapping):
@@ -1490,8 +1483,7 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
                     still if complete else still | held)
         if complete and report.get("deletions_waiting"):
             _waiting()
-        if complete:
-            _copy_applied_exclusions(config_path, mapping, cache)
+
 
     if mapping.get("type") == "file":
         _say(_("Listing the Proton side: a single-file mapping has no folder "

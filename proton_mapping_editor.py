@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.45.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.46.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -123,6 +123,11 @@ try:
     import syncdb as _SDB
 except Exception:
     _SDB = None
+
+# Le cache local du moteur : la base de synchro, ou le fichier JSON tant que
+# le moteur ne l'y a pas versé. Toutes les lectures et écritures de l'éditeur
+# passent par ce module.
+import local_cache
 
 
 def TWO_SIGN_INS_TEXT():
@@ -2740,32 +2745,30 @@ class MappingEditor(tk.Tk):
 
     def _read_cache_data(self):
         """Contenu du cache du fichier de mappings actif (dict), ou {} si absent.
-        MÉMOÏSÉ par mtime : on ne re-parse le fichier QUE s'il a changé sur disque.
+        MÉMOÏSÉ par le compteur d'écritures du cache (local_cache.change_stamp) :
+        on ne relit QUE si le moteur ou l'éditeur a écrit depuis.
         Crucial pendant l'amorçage — sinon un json.load du gros cache à chaque tick
         (1,5 s) sur le thread principal fige l'UI (sortie qui ne défile plus). Le
         moteur écrit le cache ~toutes les 10 s (atomique), donc en pratique on ne
         parse plus qu'~1×/10 s au lieu de 2×/1,5 s."""
         if not self.config_path:
             return {}
-        cache_dir = appconfig.CACHE_DIR if _HAS_CONFIG else os.path.expanduser("~/.proton-drive-sync/cache")
-        name = os.path.basename(self.config_path).replace(".json", "") + ".cache"
-        path = os.path.join(cache_dir, name)
-        try:
-            mtime = os.path.getmtime(path)
-        except OSError:
+        path = self.config_path
+        stamp = local_cache.change_stamp(path, self._cache_dir())
+        if stamp is None:
             self._cache_memo = None
             return {}
         memo = getattr(self, "_cache_memo", None)
-        if memo is not None and memo[0] == path and memo[1] == mtime:
+        if memo is not None and memo[0] == path and memo[1] == stamp:
             return memo[2]
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            data = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            data = {}
-        self._cache_memo = (path, mtime, data)
+        data = local_cache.read_all(path, self._cache_dir()) or {}
+        self._cache_memo = (path, stamp, data)
         return data
+
+    @staticmethod
+    def _cache_dir():
+        return (appconfig.CACHE_DIR if _HAS_CONFIG
+                else os.path.expanduser("~/.proton-drive-sync/cache"))
 
     def _effective_excl_fingerprint(self, mapping):
         """Empreinte d'exclusions EFFECTIVE COURANTE (globales + propres au mapping),
@@ -4347,56 +4350,21 @@ class MappingEditor(tk.Tk):
         reste du cache (les autres mappings). Écriture atomique."""
         if not self.config_path or mapping.get("type") != "folder":
             return
-        cache_dir = (appconfig.CACHE_DIR if _HAS_CONFIG
-                     else os.path.expanduser("~/.proton-drive-sync/cache"))
-        name = os.path.basename(self.config_path).replace(".json", "") + ".cache"
-        path = os.path.join(cache_dir, name)
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                return
-        except (OSError, ValueError):
-            return
-        src = os.path.normpath(mapping.get("source", ""))
-        prefix = src + os.sep
-        changed = False
-        for key in list(data.keys()):
-            if key == "__meta__":
-                continue
-            if key == src or key.startswith(prefix):
-                del data[key]
-                changed = True
-        if not changed:
-            return
-        try:
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-            os.replace(tmp, path)
-            self._cache_memo = None   # forcer la relecture
-        except OSError:
+            if local_cache.forget_subtree(self.config_path,
+                                          mapping.get("source", ""),
+                                          self._cache_dir()):
+                self._cache_memo = None   # forcer la relecture
+        except Exception:
             pass
 
     # ── Transfert d'un mapping vers un AUTRE fichier de mappings ────────────
-    @staticmethod
-    def _cache_path_for(config_path):
-        """Chemin du fichier cache associé à un fichier de mappings quelconque
-        (même règle que le moteur : CACHE_DIR/<nom sans .json>.cache)."""
-        cache_dir = (appconfig.CACHE_DIR if _HAS_CONFIG
-                     else os.path.expanduser("~/.proton-drive-sync/cache"))
-        name = os.path.basename(config_path).replace(".json", "") + ".cache"
-        return os.path.join(cache_dir, name)
-
-    @staticmethod
-    def _read_cache_file(path):
-        """Lit un fichier cache (dict) ou renvoie None s'il n'existe pas / illisible.
-        None signifie « pas de cache » (jamais amorcé) — distinct d'un cache vide."""
+    def _read_cache_for(self, config_path):
+        """Le cache d'un fichier de mappings quelconque (dict, base ou fichier),
+        ou None s'il n'en a pas — jamais amorcé, distinct d'un cache vide."""
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else None
-        except (OSError, ValueError):
+            return local_cache.read_all(config_path, self._cache_dir())
+        except Exception:
             return None
 
     @staticmethod
@@ -4406,21 +4374,6 @@ class MappingEditor(tk.Tk):
             return None
         m = cache_data.get("__meta__")
         return m.get("account") if isinstance(m, dict) else None
-
-    @staticmethod
-    def _subtree_keys(cache_data, source):
-        """Clés de cache appartenant au sous-arbre `source` (racine + descendants),
-        par préfixe de chemin — même logique que Cache.purge_subtree du moteur."""
-        base = os.path.normpath(source)
-        prefix = base.rstrip("/") + "/"
-        out = []
-        for k in cache_data:
-            if k == "__meta__":
-                continue
-            nk = os.path.normpath(k)
-            if nk == base or (nk + "/").startswith(prefix):
-                out.append(k)
-        return out
 
     def _file_has_mappings(self, config_path):
         """True si le fichier de mappings destination contient déjà ≥1 mapping.
@@ -4479,9 +4432,8 @@ class MappingEditor(tk.Tk):
             return
 
         # ── Vérification d'identité Proton (stricte) ───────────────────────
-        src_cache = self._read_cache_file(self._cache_path_for(self.config_path))
-        dst_cache_path = self._cache_path_for(dest)
-        dst_cache = self._read_cache_file(dst_cache_path)
+        src_cache = self._read_cache_for(self.config_path)
+        dst_cache = self._read_cache_for(dest)
         src_account = self._cache_account(src_cache)
         dst_account = self._cache_account(dst_cache)
         dest_exists = os.path.exists(dest)
@@ -4691,7 +4643,7 @@ class MappingEditor(tk.Tk):
         PLUS sous les nouvelles globales. Un mapping qui a déjà les bons filtres
         (empreinte inchangée) n'est PAS listé — on ne l'invalidera pas. Ne modifie
         rien (simulation)."""
-        cache = self._read_cache_file(self._cache_path_for(config_path))
+        cache = self._read_cache_for(config_path)
         if not cache:
             return []
         try:
@@ -4731,25 +4683,10 @@ class MappingEditor(tk.Tk):
                           config_path, new_globals, exclude_source))
         if not targets:
             return
-        cache_path = self._cache_path_for(config_path)
-        cache = self._read_cache_file(cache_path)
-        if not cache:
-            return
-        changed = False
-        for tgt in targets:
-            for k in self._subtree_keys(cache, tgt):
-                entry = cache.get(k)
-                if isinstance(entry, dict) and entry.get("subtree_complete"):
-                    entry["subtree_complete"] = False
-                    changed = True
-        if not changed:
-            return
         try:
-            tmp = cache_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(cache, f, ensure_ascii=False)
-            os.replace(tmp, cache_path)
-        except OSError:
+            local_cache.clear_complete(config_path, sorted(targets),
+                                       self._cache_dir())
+        except Exception:
             pass
 
     def _read_global_exclusions(self, config_path):
@@ -4826,34 +4763,11 @@ class MappingEditor(tk.Tk):
         #    complet).
         if mapping.get("type") != "folder" or sync_mode(mapping) == "twoway":
             return
-        src_cache_path = self._cache_path_for(self.config_path)
-        src_cache = self._read_cache_file(src_cache_path)
-        if not src_cache:
-            return
-        keys = self._subtree_keys(src_cache, source)
-        if not keys:
-            return
-        # Cache destination : charger l'existant ou créer, en estampillant le compte.
-        dst_cache_path = self._cache_path_for(dest)
-        dst_cache = self._read_cache_file(dst_cache_path)
-        if dst_cache is None:
-            dst_cache = {}
-        if src_account and "__meta__" not in dst_cache:
-            dst_cache["__meta__"] = {"account": src_account}
-        for k in keys:
-            dst_cache[k] = src_cache[k]
-        tmp = dst_cache_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(dst_cache, f, ensure_ascii=False)
-        os.replace(tmp, dst_cache_path)
-        # Purger le sous-arbre du cache source.
-        for k in keys:
-            del src_cache[k]
-        tmp = src_cache_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(src_cache, f, ensure_ascii=False)
-        os.replace(tmp, src_cache_path)
-        self._cache_memo = None
+        # Copie vers le cache de B (estampillé avec le compte s'il est neuf),
+        # puis retrait du cache de A — base ou fichier, selon où chacun vit.
+        if local_cache.move_subtree(self.config_path, dest, source,
+                                    src_account, self._cache_dir()):
+            self._cache_memo = None
 
     def on_remove(self):
         idx = self._selected_index()

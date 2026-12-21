@@ -162,8 +162,8 @@ def test_a_renamed_parent_names_the_new_place_and_the_destination_to_set(
     assert len(fake_drive.uploads()) == sent
     assert not _live(fake_drive, DEST)
     # The mark of the old destination went too.
-    cache = json.loads(next((engine.isolated_home / ".proton-drive-sync"
-                             / "cache").glob("*.cache")).read_text())
+    import cache_on_disk
+    cache = cache_on_disk.read(engine.isolated_home, cfg)
     assert not cache.get("__meta__", {}).get("dest_missing")
 
 

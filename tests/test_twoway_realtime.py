@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import syncdb  # noqa: E402
 import twoway_events  # noqa: E402
 from test_twoway_events import (  # noqa: E402,F401  (fixtures)
-    REMOTE, _mapping, _meta, probe, write_mappings)
+    REMOTE, _mapping, probe, write_mappings)
 from test_twoway_shared import _settle, _two  # noqa: E402
 
 
@@ -263,10 +263,14 @@ def test_changed_exclusions_are_applied_by_the_next_poll(
     assert _poll(engine, cfg).stdout.strip() == ""
 
 
-def test_a_mapping_with_no_copy_yet_leaves_the_poll_calm(
+def test_a_cache_not_yet_in_the_database_leaves_the_poll_calm(
         fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
+    """The poll reads the exclusions in force from the database. A cache
+    still in its file (written back by --export-cache-json, as an older
+    version would leave it) is not read: the poll stays calm."""
     src, cfg = _excl_case(local_tree, write_mappings, fake_drive, engine)
-    assert _meta(isolated_home, cfg, "excl_applied:", drop=True)
+    result = engine(cfg, "--export-cache-json", full_check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
     _exclude_logs(write_mappings, src)
     assert _poll(engine, cfg).stdout.strip() == ""
     assert fake_drive.content(REMOTE + "/One/old.log") == b"L"
@@ -283,15 +287,3 @@ def test_an_unfinished_full_listing_is_not_run_again_by_the_poll(
     _exclude_logs(write_mappings, src)
     assert _poll(engine, cfg).stdout.strip() == ""
     assert fake_drive.content(REMOTE + "/One/old.log") == b"L"
-
-
-def test_a_pass_keeps_the_copy_of_the_exclusions_in_step(
-        fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
-    src, cfg = _excl_case(local_tree, write_mappings, fake_drive, engine)
-    before = _meta(isolated_home, cfg, "excl_applied:")
-    assert list(before.values()) == [""]
-    _exclude_logs(write_mappings, src)
-    _settle(engine, cfg, passes=1)
-    after = _meta(isolated_home, cfg, "excl_applied:")
-    assert list(after.values()) != [""]
-    assert _poll(engine, cfg).stdout.strip() == ""

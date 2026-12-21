@@ -24,7 +24,7 @@ Tout est centré sur l'utilisateur courant et son fichier de mappings actif.
 Conçu pour tourner SANS privilèges (session utilisateur). Le linger (sudo) est
 seulement LU et rappelé, jamais modifié ici.
 """
-__version__ = "1.11.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.12.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import re
@@ -1118,16 +1118,16 @@ def mappings_ready_count(mappings_path):
             pass        # sans le module, aucun n'est compté prêt
     if not upload:
         return (ready, total)
-    # Cache correspondant.
+    # Cache correspondant (la base, ou le fichier avant son versement) : les
+    # seules entrées des racines, sans tout charger.
     cache_dir = (appconfig.CACHE_DIR if _HAS_CONFIG
                  else os.path.expanduser("~/.proton-drive-sync/cache"))
-    name = os.path.basename(mappings_path).replace(".json", "") + ".cache"
     try:
-        with open(os.path.join(cache_dir, name), "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return (ready, total)
-    if not isinstance(data, dict):
+        import local_cache
+        data = local_cache.entries(
+            mappings_path, [os.path.normpath(m["source"]) for m in upload],
+            directory=cache_dir)
+    except Exception:
         return (ready, total)
     for m in upload:
         entry = data.get(os.path.normpath(m["source"]))
