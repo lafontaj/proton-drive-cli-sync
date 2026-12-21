@@ -303,7 +303,9 @@ deletion checkbox is ticked ("Allow this mapping to delete on Proton what was de
 "⏰ Schedule…" window only governs the scheduled pass. A quiet poll leaves no trace in
 the journal. A full listing of the Proton side, long and rare, is always written
 there: the "▶" line of the mapping listed, then the `[full-listing]` line giving
-the reason; for a local pass, the reason follows the "→ sync" line.
+the reason; for a local pass, the reason follows the "→ sync" line. The poll also runs by
+itself the pass of a two-way mapping whose exclusions changed, without waiting for
+a change here or on Proton: the new exclusions apply within a minute.
 A pause (probe missing, not signed in, keyring locked) or a failure is written there
 once, and so is the return to normal ("⇄ Two-way sync from Proton resumed."); after
 failures, the poll spaces out (up to about six and a half minutes) then gets back to

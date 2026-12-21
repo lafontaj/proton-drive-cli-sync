@@ -314,7 +314,9 @@ fenêtre « ⏰ Planification… » ne règle que le passage planifié. Une rel�
 aucune trace dans le journal. Une lecture complète du côté Proton, longue et rare,
 y est toujours dite : la ligne « ▶ » du mapping relu, puis la ligne
 `[full-listing]` qui donne la raison ; pour un passage local, la raison suit la
-ligne « → synchro ». Une pause (sonde absente, pas connectée, trousseau
+ligne « → synchro ». La relève lance aussi d'elle-même le passage d'un mapping
+bidirectionnel dont les exclusions ont changé, sans attendre un changement ici ou
+sur Proton : les nouvelles exclusions s'appliquent en moins d'une minute. Une pause (sonde absente, pas connectée, trousseau
 verrouillé) ou un échec y est écrit une fois, et le retour à la normale aussi
 (« ⇄ Synchro bidirectionnelle depuis Proton reprise. ») ; après des échecs, la
 relève s'espace (jusqu'à environ 6 minutes et demie) puis reprend son rythme.
