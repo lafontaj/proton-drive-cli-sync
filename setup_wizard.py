@@ -19,7 +19,7 @@ Ouverture : seul au premier lancement (aucun settings.json), sinon par le
 bouton « Setup assistant… » de l'éditeur, ou proposé aux pages du NAS quand
 on coche « Use a NAS » dans la Configuration.
 """
-__version__ = "1.3.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.4.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import getpass
 import os
@@ -54,6 +54,12 @@ MUTED = "#555577"
 PAGES = ["welcome", "cli", "login", "probe", "mode", "shared", "pairs",
          "watcher", "services", "done"]
 START_AT = {"welcome": "welcome", "nas": "shared"}
+# Pages ouvertes SEULES (depuis la fenêtre des nouveautés, après une mise à
+# jour) : ni « Précédent », ni « Suivant », ni « Fermer », ni compteur
+# d'étapes ; un seul bouton « Terminer » qui ferme. Le reste de l'assistant
+# n'a rien à faire sur une installation qui fonctionne, et des boutons qui
+# mènent ailleurs laissaient l'utilisateur deviner lequel presser.
+SINGLE_PAGE = ("probe",)
 
 
 def default_mappings_path():
@@ -123,6 +129,7 @@ class SetupWizard(tk.Toplevel):
         self.transient(app)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._busy = False
+        self._single = start in SINGLE_PAGE
         self._page_ok = {}            # page -> la vérification a réussi
         # Fichier de mappings : celui des services DÉJÀ installés s'il y en a
         # un. Relancer l'assistant ne doit jamais faire basculer en silence la
@@ -165,6 +172,9 @@ class SetupWizard(tk.Toplevel):
         self.btn_next.pack(side="right")
         self.btn_back = ttk.Button(nav, text=_("‹ Back"), command=self._back)
         self.btn_back.pack(side="right", padx=(0, 6))
+        if self._single:
+            self.btn_cancel.pack_forget()
+            self.btn_back.pack_forget()
         ttk.Separator(self, orient="horizontal").pack(side="bottom", fill="x")
 
         # Corps défilant : une page trop haute pour un petit écran défile au
@@ -282,13 +292,18 @@ class SetupWizard(tk.Toplevel):
         steps = len(PAGES) - 2
         self.head_step.configure(
             text=_("Step {n} of {t}").format(n=self._index, t=steps)
-            if 0 < self._index <= steps else "")
+            if 0 < self._index <= steps and not self._single else "")
         enter = getattr(self, f"_enter_{name}", None)
         if enter:
             enter()
         self._refresh_nav()
 
     def _refresh_nav(self):
+        if self._single:
+            # Toujours actif : ce que la page installe ou connecte est déjà
+            # enregistré ; partir sans l'avoir fait reste permis.
+            self.btn_next.configure(text=_("Finish"), state="normal")
+            return
         name = self._page_name()
         self.btn_back.configure(
             state="normal" if self._index > 0 and not self._busy else "disabled")
@@ -307,6 +322,9 @@ class SetupWizard(tk.Toplevel):
         self._refresh_nav()
 
     def _next(self):
+        if self._single:
+            self._close()
+            return
         name = self._page_name()
         if name == "done":
             self._finish()
@@ -549,10 +567,14 @@ class SetupWizard(tk.Toplevel):
             "expects. It signs in on its own, with the same Proton account: a "
             "browser window opens again."), muted=True)
         self.probe_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f, text=_("Use the events probe (recommended)"),
-                        variable=self.probe_var,
-                        command=self._refresh_nav).pack(anchor="w",
-                                                        pady=(0, 6))
+        # La case ne sert qu'à l'assistant complet : elle décide si « Suivant »
+        # attend une sonde qui fonctionne. Elle n'est mémorisée nulle part ;
+        # page ouverte seule, elle n'aurait aucun effet et n'est pas montrée.
+        self.probe_check = ttk.Checkbutton(
+            f, text=_("Use the events probe (recommended)"),
+            variable=self.probe_var, command=self._refresh_nav)
+        if not self._single:
+            self.probe_check.pack(anchor="w", pady=(0, 6))
         row = ttk.Frame(f)
         row.pack(anchor="w", pady=(0, 6))
         self.probe_install_btn = ttk.Button(
