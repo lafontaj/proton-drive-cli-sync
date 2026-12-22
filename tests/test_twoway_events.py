@@ -7,7 +7,7 @@ full listing: what is looked at, what is never lost, and every way the probe
 can fail.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import json
 import os
@@ -223,6 +223,27 @@ def test_a_new_mapping_whose_proton_folder_is_missing_creates_it_then_uses_the_p
     for _ in range(3):                        # now the probe starts and settles
         assert _events(engine, cfg).returncode == 0
     _quiet(engine, fake_drive, probe, cfg)
+
+
+def test_a_new_mapping_is_ready_at_the_end_of_the_pass_that_creates_its_folder(
+        fake_drive, local_tree, write_mappings, engine, probe, isolated_home,
+        monkeypatch):
+    """The probe is asked about the Proton folder at the start of the pass,
+    before the pass creates it: it is asked again at its end, so the mapping
+    is ready for real time at once when the stream of its volume is already
+    followed (found in production: after priming a new mapping beside the
+    others, the count said it was not ready until the next poll)."""
+    src = local_tree(dict(FILES, **{"New/n.txt": (b"N", 1_000_000_000)}))
+    cfg = write_mappings([_mapping(src / "Docs"), _mapping(src / "New")])
+    fake_drive.seed_folder(REMOTE + "/Docs")    # the other mapping's folder
+    monkeypatch.setattr("config.DATA_DIR",
+                        str(isolated_home / ".proton-drive-sync"))
+    result = _events(engine, cfg)             # no folder for « New » yet
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "its folder does not exist yet" in result.stdout
+    assert fake_drive.content(REMOTE + "/New/n.txt") == b"N"
+    assert probe.count() == 2                 # at the start, then at the end
+    assert twoway_events.has_state(_mapping(src / "New"), str(cfg))
 
 
 def test_a_missing_proton_folder_with_history_is_refused_and_noted(

@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.7.2"
+__version__ = "2.8.0"
 
 import hashlib
 import json
@@ -1540,6 +1540,7 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
         _meta(config_path, twoway.needs_reset_key(source), "1")
         twoway._ps._RUN.add("destinations_missing")
         return False
+    created_here = False
     if place is not None and not place.ok and place.folder_missing:
         if not _has_history(config_path, mapping):
             # A new mapping whose Proton folder is not there yet: there is
@@ -1547,6 +1548,7 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
             # create it.
             _say(_("Listing the Proton side: its folder does not exist yet, "
                    "so this pass creates it."))
+            created_here = True
         # Otherwise the mapping's own folder is gone from Proton. The listing
         # below finds it missing: the pass is refused and the mapping noted
         # for a reset, which is the way out the line gives.
@@ -1594,12 +1596,27 @@ def run_mapping(mapping, config_path, cache, exclusions, dry_run=False,
             # its last sync by SHA-1: the editor shows ✅✅, as for a one-way
             # mapping after a SHA1 check.
             cache.mark_sha1_verified(mapping["source"], time.time())
+        if created_here:
+            _follow_created(mapping, config_path)
         return complete
     complete = run(changes, len(changes), held)
     store(complete)
     if complete:
         _applied(config_path, mapping, upto)
     return complete
+
+
+def _follow_created(mapping, config_path):
+    """The probe was asked about the mapping's Proton folder at the start of
+    the pass, before this pass created it: it is asked again now, so that it
+    follows the folder from the end of this pass. The mapping is then ready
+    for real time at once; the count shown after a priming said otherwise
+    until the next poll, half a minute later (found in production). A probe
+    that does not answer changes nothing: the next poll does it."""
+    try:
+        stream_check([mapping], config_path)
+    except Exception:
+        pass
 
 
 def _pause(why, mapping):
