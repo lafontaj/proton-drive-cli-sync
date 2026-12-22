@@ -191,6 +191,26 @@ def test_a_file_sent_in_a_folder_the_base_knows_only_by_its_listing(
         assert db.node_at(DEST + "/sub/v.txt") is not None
 
 
+def test_a_folder_the_engine_creates_then_renamed_here_raises_nothing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """A folder made here is created on Proton by the real-time pass, then
+    renamed here (« Nouveau dossier », renamed at once) before the stream
+    reports its creation. The engine records the folder it creates, so the
+    stream does not take it for one added elsewhere (found in production)."""
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    made = src / "Up" / "Nouveau dossier"
+    made.mkdir()
+    _run(engine, cfg, "--subpath", str(made), "--mapping-source", str(src / "Up"))
+    assert "Nouveau dossier" in fake_drive.listing(DEST)
+    with _db(isolated_home, cfg) as db:
+        node = db.node_at(DEST + "/Nouveau dossier")
+        assert node is not None and node["type"] == "folder"
+    made.rename(src / "Up" / "Photos 2026")
+    _run(engine, cfg, "--twoway-poll")
+    assert _alerts(isolated_home, cfg) == []
+
+
 def test_a_local_file_newer_than_proton_is_a_send_to_come(
         probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
     """An older date on Proton with another size: the local file changed after

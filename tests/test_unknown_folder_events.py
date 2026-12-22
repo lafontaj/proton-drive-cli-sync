@@ -96,3 +96,16 @@ def test_a_trashed_item_is_forgotten_even_in_an_unknown_folder(tmp_path):
         event["node"]["trashed"] = True
         twoway_events._apply_event(db, event, 200.0)
         assert db.node("u1") is None
+
+
+def test_a_known_item_missing_here_is_only_signalled_for_new_content():
+    """An item the base knew at that place, now missing here, was not added
+    on Proton: only another content (revision or SHA-1) is worth a signal."""
+    before = {"type": "file", "revision_uid": "r1", "sha1": "aa"}
+    same = {"type": "file", "revision_uid": "r1", "sha1": "aa"}
+    assert not twoway_events._content_changed(before, same)
+    assert twoway_events._content_changed(before, dict(same, revision_uid="r2"))
+    assert twoway_events._content_changed(before, dict(same, sha1="bb"))
+    assert not twoway_events._content_changed(before, {"type": "file"})
+    assert not twoway_events._content_changed(
+        {"type": "folder"}, {"type": "folder", "revision_uid": "x"})

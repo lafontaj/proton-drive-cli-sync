@@ -267,7 +267,7 @@ def _info(state, path):
     return 0
 
 
-def _create_folder(state, parent, name):
+def _create_folder(state, parent, name, as_json=False):
     parent = remote_state.normalize(parent)
     name = remote_state.unescape_glob(name)
     if parent != "/" and parent not in state["nodes"]:
@@ -279,6 +279,14 @@ def _create_folder(state, parent, name):
     if path in state["nodes"] and not state["nodes"][path].get("trashed"):
         return _fail("already exists", 1)
     state["nodes"][path] = {"type": "folder"}
+    if as_json:
+        # As the real CLI with -j: the created folder, with its id.
+        remote_state.assign_uids(state)
+        above = state["nodes"].get(parent) if parent != "/" else None
+        print(json.dumps({
+            "uid": state["nodes"][path].get("uid"),
+            "parentUid": above.get("uid") if isinstance(above, dict) else None,
+            "name": name, "type": "folder"}))
     return 0
 
 
@@ -537,7 +545,8 @@ def dispatch(state, argv):
         if unknown:
             return _unknown_option(unknown)
         if len(positionals) >= 2:
-            return _create_folder(state, positionals[0], positionals[1])
+            return _create_folder(state, positionals[0], positionals[1],
+                                  "-j" in _options)
     if verb == "upload":
         return _upload(state, argv[2:])
     if verb == "download":

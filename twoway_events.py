@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.8.0"
+__version__ = "2.8.1"
 
 import hashlib
 import json
@@ -500,9 +500,29 @@ def _compare(db, changes, before, path, fields, now):
     if not mapping:
         return
     if here is None:
-        _alert(db, changes, root, mapping, path, "added", now)
+        if before is None:
+            _alert(db, changes, root, mapping, path, "added", now)
+        elif _content_changed(before, fields):
+            _alert(db, changes, root, mapping, path, "modified", now)
+        # Otherwise the base already knew it there: it was not added on
+        # Proton, it is missing HERE (removed or renamed here since), which
+        # the next pass handles. Taken for an addition, a folder the engine
+        # had just created, renamed here at once (« Nouveau dossier »), was
+        # signalled « added on Proton » and then trashed (found in production).
     elif fields.get("type") == "file" and _differs(fields, here):
         _alert(db, changes, root, mapping, path, "modified", now)
+
+
+def _content_changed(before, fields):
+    """True when the event shows a file content other than the one the base
+    knew: another revision, or another SHA-1."""
+    if fields.get("type") != "file":
+        return False
+    for key in ("revision_uid", "sha1"):
+        new, old = fields.get(key), before.get(key)
+        if new and old and new != old:
+            return True
+    return False
 
 
 def _put_right(db, changes, now):

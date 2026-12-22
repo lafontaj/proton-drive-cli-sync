@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.37.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.37.3"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -1845,10 +1845,14 @@ def ensure_remote_path(path, known_absent=False):
         if absent:
             # « -- » : un nom de dossier qui commence par « - » serait lu comme
             # une option (même défaut que pour l'envoi, cf. upload_batch).
-            res = run_cli(["filesystem", "create-folder", "--", parent, part])
+            # « -j » : le CLI renvoie le dossier créé, avec son identifiant.
+            res = run_cli(["filesystem", "create-folder", "-j", "--", parent, part])
             if res.returncode == 0:
-                # Un dossier créé après les listings : la base ne le connaît pas.
+                # Un dossier créé après les listings : le mapping n'est pas
+                # marqué complet par ce passage. Le dossier lui-même est
+                # inscrit tout de suite, pour que la sonde le reconnaisse.
                 _NODES["created"] = True
+                _nodes_record_created(current, res.stdout)
             if res.returncode != 0 and not _already_exists_error(res.stderr):
                 # Permission refusée : destination non inscriptible. On s'arrête
                 # ICI (un seul message) — inutile de tenter les uploads ni de
@@ -1936,6 +1940,31 @@ def _nodes_call(method, *args):
         getattr(db, method)(*args)
     except Exception as exc:
         _nodes_failed(exc)
+
+
+def _nodes_record_created(remote_path, output):
+    """Inscrire le dossier que le moteur vient de créer à ``remote_path``,
+    d'après la réponse JSON de « create-folder -j ».
+
+    Sans cela, la sonde voyait arriver un dossier inconnu de la base. Si
+    l'utilisateur l'avait renommé ici entre-temps (« Nouveau dossier »,
+    renommé aussitôt), elle le signalait « Ajouté sur Proton » par autre
+    chose que l'application, et le passage suivant le mettait à la corbeille
+    (constaté en production). Une réponse illisible n'inscrit rien : la
+    prochaine lecture du dossier parent le fera."""
+    try:
+        data = json.loads(output or "")
+    except ValueError:
+        return
+    if isinstance(data, dict) and "value" in data and "uid" not in data:
+        data = data.get("value")
+    if not isinstance(data, dict):
+        return
+    uid = _unwrap(data.get("uid"))
+    if not isinstance(uid, str) or not uid:
+        return
+    _nodes_call("record_node", remote_path, {"uid": uid, "type": "folder"},
+                time.time())
 
 
 def _nodes_record(remote_path, listing, folder_uid=None):
