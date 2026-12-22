@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
 import os
 import sqlite3
@@ -558,8 +558,14 @@ class SyncDB:
             if root == base or root.startswith(base + "/"):
                 self._conn.execute("DELETE FROM meta WHERE key = ?", (key,))
 
-    def record_listing(self, parent_path, children, seen_at=None):
+    def record_listing(self, parent_path, children, seen_at=None,
+                       folder_uid=None):
         """Record a SUCCESSFUL listing of the Proton folder ``parent_path``.
+
+        ``folder_uid``: the id of the listed folder itself, when the listing
+        gives it (the parent id its items carry). The folder is then recorded
+        as a node too, so that an event about one of its items finds the
+        folder it is in.
 
         ``children`` is a list of dicts with ``name`` and ``uid``, and
         optionally ``type``, ``claimed_size``, ``claimed_mtime``, ``sha1`` and
@@ -572,12 +578,18 @@ class SyncDB:
         Never call this for a listing that FAILED: an unreadable folder is
         not an empty one."""
         parent = _remote_base(parent_path)
+        folder_uid = _optional_text(folder_uid)
         listed = {}
         for child in children or ():
             name = child.get("name") if isinstance(child, dict) else None
             if isinstance(name, str) and name and "/" not in name:
                 listed[name] = child
         try:
+            if folder_uid is not None and parent != "/":
+                # First: a folder that came back under another id is a new
+                # folder, and what was known below the old one goes with it.
+                self._node_put(parent, {"uid": folder_uid, "type": "folder"},
+                               seen_at)
             known = self._conn.execute(
                 "SELECT uid, remote_path FROM proton_nodes WHERE parent_path = ?",
                 (parent,)).fetchall()

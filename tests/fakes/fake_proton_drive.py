@@ -244,6 +244,13 @@ def _list(state, path, as_json):
         remote_state.list_item(name, node, account)
         for name, node in remote_state.direct_children(state, path)
     ]
+    # Every item carries the id of the folder it is in, as the real CLI's.
+    folder = state["nodes"].get(path) if path != "/" else None
+    folder_uid = folder.get("uid") if isinstance(folder, dict) else None
+    if folder_uid:
+        for item in items:
+            if isinstance(item, dict):
+                item["parentUid"] = folder_uid
     print(json.dumps(items))
     return 0
 

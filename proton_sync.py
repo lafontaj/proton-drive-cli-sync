@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.37.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.37.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -1938,7 +1938,7 @@ def _nodes_call(method, *args):
         _nodes_failed(exc)
 
 
-def _nodes_record(remote_path, listing):
+def _nodes_record(remote_path, listing, folder_uid=None):
     children = [{
         "name": name,
         "uid": meta.get("node_id"),
@@ -1948,7 +1948,8 @@ def _nodes_record(remote_path, listing):
         "sha1": meta.get("sha1"),
         "revision_uid": meta.get("revision_uid"),
     } for name, meta in listing.items()]
-    _nodes_call("record_listing", remote_path, children, time.time())
+    _nodes_call("record_listing", remote_path, children, time.time(),
+                folder_uid)
 
 
 def _nodes_forget(remote_path):
@@ -2041,10 +2042,19 @@ def get_remote_listing(remote_path, verbose=False):
         print(_("    [debug] first raw element received from 'filesystem list -j':"))
         print("   ", json.dumps(data[0], indent=2, default=str)[:600].replace("\n", "\n    "))
     listing = {}
+    # L'identifiant du dossier lu lui-même : chaque élément porte celui de son
+    # parent (`parentUid`). La mémoire des nœuds l'inscrit, pour que la sonde
+    # retrouve le dossier d'un élément qui y change ; sans lui, elle le croyait
+    # sorti de tout dossier connu (constaté en production : fausse alerte
+    # « Retiré de Proton » sur un fichier que le moteur venait d'envoyer).
+    parent_uids = set()
     for item in data:
         name = _first(item, REMOTE_NAME_KEYS)
         if not name:
             continue
+        parent_uid = _unwrap(item.get("parentUid"))
+        parent_uids.add(parent_uid if isinstance(parent_uid, str) and parent_uid
+                        else None)
         size, mtime, sha1 = _extract_remote_meta(item)
         # Le type peut être enveloppé {ok, value} comme les autres champs.
         rtype = _unwrap(item.get("type"))
@@ -2083,7 +2093,9 @@ def get_remote_listing(remote_path, verbose=False):
         if rtype == "folder":
             _remember_remote(remote_path.rstrip("/") + "/" + name)
     _remember_remote(remote_path)
-    _nodes_record(remote_path, listing)
+    # Un seul identifiant, porté par tous : sinon, rien n'est appris.
+    folder_uid = next(iter(parent_uids)) if len(parent_uids) == 1 else None
+    _nodes_record(remote_path, listing, folder_uid)
     return RemoteListing(listing, ok=True)
 
 

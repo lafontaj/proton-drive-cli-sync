@@ -165,6 +165,32 @@ def test_a_file_the_engine_replaces_raises_nothing(
     assert fake_drive.content(DEST + "/u.txt") == b"CHANGED HERE"
 
 
+def test_a_file_sent_in_a_folder_the_base_knows_only_by_its_listing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home,
+        monkeypatch):
+    """The production case of the replaced file signalled « removed »: its
+    folder had been listed, but never recorded as a node (a base built before
+    listings recorded the listed folder). The real-time pass sends the file
+    and reads the folder again; the stream then reports the new file in a
+    folder the base must find."""
+    monkeypatch.setenv("FAKE_PROBE_REMOVED_FIRST", "1")
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    with _db(isolated_home, cfg) as db:
+        db._conn.execute("DELETE FROM proton_nodes WHERE remote_path = ?",
+                         (DEST + "/sub",))
+        db._conn.commit()
+        assert db.node_at(DEST + "/sub") is None
+    (src / "Up" / "sub" / "v.txt").write_bytes(b"CHANGED IN SUB")
+    _run(engine, cfg, "--subpath", str(src / "Up" / "sub"),
+         "--mapping-source", str(src / "Up"))
+    assert fake_drive.content(DEST + "/sub/v.txt") == b"CHANGED IN SUB"
+    _run(engine, cfg, "--twoway-poll")
+    assert _alerts(isolated_home, cfg) == []
+    with _db(isolated_home, cfg) as db:
+        assert db.node_at(DEST + "/sub/v.txt") is not None
+
+
 def test_a_local_file_newer_than_proton_is_a_send_to_come(
         probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
     """An older date on Proton with another size: the local file changed after

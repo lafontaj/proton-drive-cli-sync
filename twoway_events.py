@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.7.1"
+__version__ = "2.7.2"
 
 import hashlib
 import json
@@ -445,12 +445,21 @@ def _apply_event(db, event, now, roots=frozenset(), changes=None):
         removed()
         db.forget_uid(uid)
         return
-    parent = db.node(node.get("parentUid")) if node.get("parentUid") else None
-    if parent is None or parent.get("type") != "folder":
+    parent_uid = node.get("parentUid")
+    parent = db.node(parent_uid) if parent_uid else None
+    if parent is not None and parent.get("type") == "folder":
+        path = parent["remote_path"].rstrip("/") + "/" + name
+    elif before is not None and not _folder_known(db, before["remote_path"]):
+        # Its new folder is unknown, and so is the one it was in: the base
+        # cannot tell whether it moved. It stays where it was (under its new
+        # name, if it has one); a listing of that folder sets it right. Taken
+        # for a removal, the item the engine had just sent was signalled
+        # « removed from Proton » (found in production).
+        path = posixpath.join(posixpath.dirname(before["remote_path"]), name)
+    else:
         removed()                   # moved out of every folder the base knows
         db.forget_uid(uid)
         return
-    path = parent["remote_path"].rstrip("/") + "/" + name
     fields = _stream_node(node)
     if changes is not None:
         _twoway_changes(db, changes, before, path, fields, now)
@@ -459,6 +468,14 @@ def _apply_event(db, event, now, roots=frozenset(), changes=None):
     if (kind == "node_created" and before is None
             and fields.get("type") == "folder"):
         db.mark_listed(path, now)
+
+
+def _folder_known(db, remote_path):
+    """True when the base knows, by its id, the folder ``remote_path`` is
+    in: an item that leaves it for a folder the base does not know has then
+    really left every folder the base follows."""
+    row = db.node_at(posixpath.dirname(remote_path.rstrip("/")) or "/")
+    return row is not None and row.get("type") == "folder"
 
 
 def _compare(db, changes, before, path, fields, now):
