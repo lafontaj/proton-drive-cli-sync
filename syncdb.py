@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.10.1"
+__version__ = "1.11.0"
 
 import os
 import sqlite3
@@ -803,12 +803,35 @@ class SyncDB:
     def set_root_scope(self, root, scope_id):
         self.set_meta(ROOT_SCOPE_PREFIX + _remote_base(root), scope_id)
 
+    def verified_since(self, root):
+        """The time from which the event stream of the mapping rooted at
+        ``root`` has been followed without a gap (None: it is not followed).
+        A folder of that mapping listed since then is verified."""
+        scope = self.get_meta(ROOT_SCOPE_PREFIX + _remote_base(root))
+        return self.stream_since(scope) if scope else None
+
+    def listed_at(self, remote_path):
+        """When the Proton folder ``remote_path`` was last listed in full
+        (None: never)."""
+        row = self._conn.execute(
+            "SELECT listed_at FROM proton_listings WHERE remote_path = ?",
+            (_remote_base(remote_path),)).fetchone()
+        return row[0] if row else None
+
     def unverified_folders(self, root, excluded=None):
+        """See verification_progress: (folders not verified, since)."""
+        out, since, _total = self.verification_progress(root, excluded)
+        return out, since
+
+    def verification_progress(self, root, excluded=None):
         """The Proton folders of the mapping rooted at ``root`` whose picture
         may have missed a change: never listed in full, or listed before the
         event stream of their volume was followed without a gap. Returns
-        (folders, since): ``since`` the time the stream has been followed from
-        (None when it is not followed: then every folder is unverified).
+        (folders, since, total): ``since`` the time the stream has been
+        followed from (None when it is not followed: then every folder is
+        unverified); ``total`` the number of folders of the mapping the base
+        knows, the mapping's own folder included (the editor says how far a
+        stopped check had gone).
 
         ``excluded``: a test on one name; a folder with an excluded name in
         its path below ``root`` is never listed by a pass, so it is left out
@@ -838,7 +861,7 @@ class SyncDB:
             when = listed.get(path)
             if since is None or when is None or when < since:
                 out.append(path)
-        return out, since
+        return out, since, len(folders) + 1
 
     def forget_nodes(self, remote_path):
         """Forget ``remote_path`` and everything below it (it was trashed)."""

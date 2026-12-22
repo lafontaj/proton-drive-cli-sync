@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.47.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.48.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -3142,11 +3142,12 @@ class MappingEditor(tk.Tk):
             return
         if not dlg_confirm(
                 self,
-                _("This is a REAL pass, not a test: every folder of this mapping "
-                  "is read again on Proton, as for priming, and the mapping's own "
-                  "settings apply (a mirror mapping reconciles its destination). "
-                  "It can take a while on a large folder.\n\n  • {name}\n\n"
-                  "Start the check?").format(
+                _("This is a REAL pass, not a test: the folders of this mapping "
+                  "that are not verified yet are read again on Proton, as for "
+                  "priming, and the mapping's own settings apply (a mirror "
+                  "mapping reconciles its destination). It can take a while on a "
+                  "large folder; stopped, the check resumes where it was the next "
+                  "time.\n\n  • {name}\n\nStart the check?").format(
                       name=os.path.basename(os.path.normpath(source))),
                 title=_("Check the mapping"), kind="question",
                 ok_text=_("Start the check"), cancel_text=_("Cancel")):
@@ -3159,7 +3160,7 @@ class MappingEditor(tk.Tk):
         self._progress_kind = "prime"
         self._prime_running = True
         t = threading.Thread(target=self._prime_thread, args=([source],),
-                             kwargs={"ignore_cache": True}, daemon=True)
+                             kwargs={"verify_pending": True}, daemon=True)
         t.start()
         self._prime_tick()
 
@@ -7396,7 +7397,7 @@ class MappingEditor(tk.Tk):
             cmd += ["--only-source", s]
         return cmd
 
-    def _prime_thread(self, sources, twoway_sources=(), ignore_cache=False):
+    def _prime_thread(self, sources, twoway_sources=(), verify_pending=False):
         """Enveloppe : construit la commande d'amorçage puis délègue à
         l'orchestration commune.
 
@@ -7412,9 +7413,11 @@ class MappingEditor(tk.Tk):
         # sans effet.
         cmd = ["python3", DEFAULT_ENGINE, self.config_path, "--delete", "-v",
                "--accept-account-change"]
-        if ignore_cache:
-            # « Vérifier ces dossiers » (changements sur Proton) : tout relire.
-            cmd.append("--ignore-cache")
+        if verify_pending:
+            # « Vérifier ces dossiers » (changements sur Proton) : relire les
+            # dossiers pas encore vérifiés ; arrêtée, la vérification reprend
+            # où elle en était au lancement suivant.
+            cmd.append("--verify-pending")
         for s in sources:
             cmd += ["--only-source", s]
         cmds = [cmd] if sources else []
@@ -7741,24 +7744,24 @@ class ProtonChangesDialog(tk.Toplevel):
         self.root_path = mapping_remote_root(mapping)
         self.title(_("Changes on Proton"))
         self.transient(parent)
-        alerts, unverified, since = self._read()
-        self._build(alerts, unverified, since)
+        alerts, unverified, since, total = self._read()
+        self._build(alerts, unverified, since, total)
         self._place()
         self.deiconify()
         _safe_grab(self)
 
     def _read(self):
         if _SDB is None or not self.db_path:
-            return [], [], None
+            return [], [], None, 0
         try:
             with _SDB.SyncDB(self.db_path) as db:
-                folders, since = db.unverified_folders(self.root_path,
-                                                       self.excluded)
-                return db.alerts(self.root_path), folders, since
+                folders, since, total = db.verification_progress(
+                    self.root_path, self.excluded)
+                return db.alerts(self.root_path), folders, since, total
         except Exception:
-            return [], [], None
+            return [], [], None, 0
 
-    def _build(self, alerts, unverified, since):
+    def _build(self, alerts, unverified, since, total=0):
         name = os.path.basename(os.path.normpath(self.mapping.get("source") or ""))
         # Boutons d'abord (côté bas) : à court de place, c'est la liste qui
         # rétrécit, jamais eux.
@@ -7779,10 +7782,22 @@ class ProtonChangesDialog(tk.Toplevel):
         elif unverified:
             text = _("{n} folder(s) of this mapping were not read again since "
                      "the event stream has been followed ({date}): a change made "
-                     "there before then may have been missed. A pass that reads "
-                     "everything again checks them.").format(
+                     "there before then may have been missed.").format(
                          n=len(unverified), date=time.strftime(
                              "%Y-%m-%d %H:%M", time.localtime(since)))
+            done = total - len(unverified)
+            if done > 0:
+                # Une vérification a commencé puis s'est arrêtée (ou des
+                # dossiers ont été relus par d'autres passages) : où elle en est.
+                text += " " + _(
+                    "This mapping was partly analysed for tracking: {v} "
+                    "folder(s) out of {t} are already verified. « 🔍 Check "
+                    "these folders » resumes the analysis where it was.").format(
+                        v=done, t=total)
+            else:
+                text += " " + _(
+                    "« 🔍 Check these folders » starts the analysis; if you "
+                    "stop it, it will resume where it was.")
         else:
             text = _("Every folder of this mapping is verified: what is shown "
                      "above is complete.")

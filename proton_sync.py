@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.37.3"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.38.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -1989,6 +1989,67 @@ def _nodes_move(old_path, new_path):
     _nodes_call("move_nodes", old_path, new_path)
 
 
+# Vérification reprenable (--verify-pending), pour le mapping en cours :
+# "since" = le moment depuis lequel son flux d'événements est suivi (None :
+# il ne l'est pas, tout dossier est à relire) ; inactive hors de cette option.
+_VERIFY_OFF = object()
+_VERIFY = {"since": _VERIFY_OFF, "relisted": 0, "skipped": 0}
+
+
+def _verify_start(remote_root):
+    """Ouvre la vérification reprenable d'un mapping (compteurs à zéro)."""
+    db = _nodes_db()
+    since = None
+    if db is not None:
+        try:
+            since = db.verified_since(remote_root)
+        except Exception as exc:
+            _nodes_failed(exc)
+    _VERIFY.update(since=since, relisted=0, skipped=0)
+
+
+def _nothing_unverified(remote_root, exclusions):
+    """True quand la base ne tient plus aucun dossier du mapping pour non
+    vérifié (les noms exclus ne sont jamais relus : ils ne comptent pas)."""
+    db = _nodes_db()
+    if db is None:
+        return False
+    try:
+        pending, since = db.unverified_folders(
+            remote_root, lambda name: _name_excluded(exclusions, name))
+    except Exception as exc:
+        _nodes_failed(exc)
+        return False
+    return since is not None and not pending
+
+
+def _verify_stop():
+    _VERIFY["since"] = _VERIFY_OFF
+
+
+def _verify_forces(remote_folder):
+    """En vérification reprenable : True si ce dossier n'est pas tenu pour
+    vérifié (jamais relu, ou relu avant que le flux soit suivi) — il est
+    alors relu, cache ignoré. La base est interrogée au moment où le passage
+    arrive au dossier : un sous-dossier découvert en route est jugé pareil, et
+    ce qu'une vérification arrêtée avait relu n'est pas relu de nouveau."""
+    since = _VERIFY["since"]
+    if since is _VERIFY_OFF:
+        return False
+    listed = None
+    db = _nodes_db()
+    if since is not None and db is not None:
+        try:
+            listed = db.listed_at(remote_folder)
+        except Exception as exc:
+            _nodes_failed(exc)
+    if since is None or listed is None or listed < since:
+        _VERIFY["relisted"] += 1
+        return True
+    _VERIFY["skipped"] += 1
+    return False
+
+
 def _nodes_mark_complete(remote_root):
     _nodes_call("nodes_mark_complete", remote_root, time.time())
 
@@ -3691,10 +3752,14 @@ def sync_folder(local_dir, remote_parent, dry_run=False, verbose=False, verify_h
         excl_fp = current_fp
     signature = (_local_signature(local_dir, remote_folder, excl_fp)
                  if cache is not None else None)
+    # Vérification reprenable : un dossier pas encore vérifié est relu comme
+    # avec --ignore-cache ; les autres suivent le cache.
+    verify_now = _verify_forces(remote_folder)
     if delete:
         can_skip = (
             cache is not None
             and not ignore_cache
+            and not verify_now
             and not verify_hash
             and signature is not None
             and cache.is_delete_synced(local_dir, signature)
@@ -3703,6 +3768,7 @@ def sync_folder(local_dir, remote_parent, dry_run=False, verbose=False, verify_h
         can_skip = (
             cache is not None
             and not ignore_cache
+            and not verify_now
             and not verify_hash
             and signature is not None
             and cache.is_fresh(local_dir, signature)
@@ -3819,7 +3885,7 @@ def sync_folder(local_dir, remote_parent, dry_run=False, verbose=False, verify_h
     # courantes, le temps réel compare donc le contenu au lieu de se fier à la
     # note : plus lent pour ce dossier, jamais faux.
     baseline = None
-    if cache is not None and not ignore_cache:
+    if cache is not None and not ignore_cache and not verify_now:
         baseline = cache.file_baseline(local_dir, remote_folder, current_fp)
     for entry in entries:
         if _name_excluded(exclusions, entry.name):
@@ -4484,6 +4550,13 @@ def main():
              "Sur un mapping bidirectionnel, lance la vérification complète "
              "(--twoway-full-check), qui relit tout le côté Proton et compare par SHA1 "
              "chaque fichier à sa dernière synchro.",
+    )
+    parser.add_argument(
+        "--verify-pending", action="store_true",
+        help="Vérification reprenable (« 🔍 Vérifier ces dossiers ») : relit, en "
+             "ignorant le cache, les seuls dossiers que la base ne tient pas pour "
+             "vérifiés (pas relus depuis que le flux d'événements est suivi) ; les "
+             "autres suivent le cache. Interrompue, elle reprend où elle en était.",
     )
     parser.add_argument(
         "--ignore-cache", action="store_true",
@@ -5309,6 +5382,10 @@ def main():
             _nodes_sent_before = _RUN.files_uploaded
             _NODES["created"] = False
             _relisted = [] if args.dry_run else _relist_take(m, cache)
+            _root = (m["dest_parent"].rstrip("/") + "/"
+                     + os.path.basename(os.path.normpath(m["source"])))
+            if args.verify_pending:
+                _verify_start(_root)
             # sync_folder_guarded applique le garde-fou de montage avant toute
             # suppression. Le mode de suppression (corbeille/définitif) est celui
             # déclaré dans le mapping ('delete_mode') — il fait foi.
@@ -5320,21 +5397,35 @@ def main():
                                 collision_suffix=effective_collision_suffix,
                                 global_ex=global_ex,
                                 allow_mass_delete=allow_mass)
+            _verified = None
+            if args.verify_pending:
+                _verified = (_VERIFY["relisted"], _VERIFY["skipped"])
+                _verify_stop()
+                print(_("  🔍 {r} folder(s) read again, {s} already verified")
+                      .format(r=_verified[0], s=_verified[1]))
             if complete:
                 _RUN.add("mappings_complete")
                 _relist_done(_relisted)
-                if not args.dry_run and (args.verify_hash or args.ignore_cache or _fresh):
+                # Une vérification reprenable qui n'a rien sauté a tout relu.
+                _read_all = (args.verify_hash or args.ignore_cache or _fresh
+                             or (_verified is not None and _verified[1] == 0))
+                _unchanged = (_RUN.files_uploaded == _nodes_sent_before
+                              and not _NODES["created"])
+                if not args.dry_run and _read_all:
                     cache.mark_sha1_verified(m["source"], time.time())
                     # Même condition : chaque dossier du mapping a été listé
                     # sans échec. La base connaît alors tout son arbre Proton,
                     # sauf ce que ce passage a envoyé ou créé APRÈS ses
                     # listings : dans ce cas, pas de marque ; un passage qui
                     # relit tout sans rien changer la posera.
-                    if (_RUN.files_uploaded == _nodes_sent_before
-                            and not _NODES["created"]):
-                        _nodes_mark_complete(
-                            m["dest_parent"].rstrip("/") + "/"
-                            + os.path.basename(os.path.normpath(m["source"])))
+                    if _unchanged:
+                        _nodes_mark_complete(_root)
+                elif (not args.dry_run and _verified is not None and _unchanged
+                        and _nothing_unverified(_root, eff_ex)):
+                    # Vérification reprise : la marque ✅✅ (tout comparé dans
+                    # un même passage) reste telle qu'elle était ; la base, elle,
+                    # est complète dès qu'aucun dossier ne reste à vérifier.
+                    _nodes_mark_complete(_root)
             health.append((m["source"], bool(complete), _take_unreadable()))
             _report_links()
         else:

@@ -187,3 +187,44 @@ def test_an_excluded_folder_is_never_waited_for(ed, tmp_path, monkeypatch):
     assert ed.MappingEditor._watch_states(host) == {up: 0}
     host.global_exclusions = {"names": [], "patterns": []}
     assert ed.MappingEditor._watch_states(host) == {up: 1}
+
+
+def _texts(widget):
+    out = []
+    for child in widget.winfo_children():
+        try:
+            out.append(str(child.cget("text")))
+        except Exception:
+            pass
+        out.extend(_texts(child))
+    return out
+
+
+@pytest.mark.parametrize("partly", [True, False])
+def test_the_window_says_how_far_the_check_has_gone(ed, tmp_path, monkeypatch,
+                                                     partly):
+    """Asked in production: after a check stopped half-way, the window says
+    the mapping was partly analysed and that the check resumes; before any
+    folder is verified, it says the check can be stopped and resumed."""
+    monkeypatch.setattr("config.DATA_DIR", str(tmp_path / "data"), raising=False)
+    cfg = tmp_path / "mappings-x.json"
+    path = syncdb.database_path(str(cfg))
+    root_path = "/my-files/Backups/Up"
+    with syncdb.SyncDB(path) as db:
+        db.save_stream("vol", "e1", since=5.0)
+        db.set_root_scope(root_path, "vol")
+        db.record_listing(root_path, [{"name": "sub", "uid": "s", "type": "folder"}],
+                          1.0)
+        db.record_listing(root_path + "/sub", [], 10.0 if partly else 1.0)
+    root = _tk(ed)
+    try:
+        dlg = ed.ProtonChangesDialog(root, _m(), path)
+        text = " ".join(_texts(dlg))
+        if partly:
+            assert "1 folder(s) out of 2 are already verified" in text
+            assert "resumes the analysis where it was" in text
+        else:
+            assert "starts the analysis; if you stop it" in text
+        assert "A pass that reads everything again" not in text
+    finally:
+        root.destroy()
