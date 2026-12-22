@@ -34,7 +34,7 @@ Différences avec le watcher local (couche 3) :
 La logique pure (sélection des cibles, aiguillage, rattrapage, diff des watches)
 est testable sans pyinotify. Le branchement pyinotify est testé sur le NAS.
 """
-__version__ = "1.4.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.4.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -70,7 +70,8 @@ except ImportError:
 # Réutilise les helpers de marqueurs de la couche 3 (même format, même logique).
 try:
     from local_watcher import (marker_for_event, event_concerns_target,
-                               marker_filename, write_marker)
+                               marker_filename, write_marker,
+                               is_engine_scratch)
 except ImportError:
     # Si local_watcher n'est pas importable (déploiement séparé), on duplique le
     # minimum nécessaire. En pratique, les deux fichiers sont déployés ensemble.
@@ -82,7 +83,15 @@ except ImportError:
             return os.path.dirname(p), True
         return (p if is_dir else os.path.dirname(p)), False
 
+    def is_engine_scratch(event_path):
+        # Dossier de travail du moteur deux sens (téléchargement avant mise en
+        # place) : même règle que local_watcher.is_engine_scratch.
+        return any(part.startswith(".proton-sync-download-")
+                   for part in os.path.normpath(event_path).split(os.sep))
+
     def event_concerns_target(event_path, target):
+        if is_engine_scratch(event_path):
+            return False
         if target["type"] == "file":
             return os.path.basename(os.path.normpath(event_path)) == target["file_name"]
         return True
@@ -312,8 +321,13 @@ def users_for_path(path, targets):
     for t in targets:
         wd = t["watch_dir"]
         if np == wd or (np + "/").startswith(wd.rstrip("/") + "/"):
-            # Pour une cible 'file', vérifier que le chemin concerne le fichier.
-            if t["type"] == "file" and not event_concerns_target(path, t):
+            # Pour une cible 'file', le chemin doit concerner le fichier ; pour
+            # toute cible, les dossiers de travail du moteur deux sens sont
+            # ignorés, comme sur le poste. Sans ce filtre, un téléchargement
+            # d'un mapping bidirectionnel dont la source est sur le NAS
+            # déposait un marqueur pour un dossier déjà effacé à son
+            # traitement (« ⊘ dossier disparu, sauté », constaté en production).
+            if not event_concerns_target(path, t):
                 continue
             found.add(t["user"])
     return found
@@ -334,6 +348,12 @@ def emit_marker(path, is_delete, is_dir, targets, queue_dir=QUEUE_DIR, log=None,
     de cet utilisateur (côté desktop) le reconnaisse comme la source d'un mapping."""
     if path_maps is None:
         path_maps = {}
+    if is_engine_scratch(path):
+        # Le dossier de travail du moteur deux sens, ou ce qu'il contient :
+        # rien qui vienne de l'utilisateur (sa suppression remonterait sinon
+        # au dossier parent et y déclencherait un passage pour rien). Seule
+        # compte l'arrivée du fichier à sa place, qui reste vue.
+        return []
     target_dir, want_delete = marker_for_event(path, is_delete, is_dir)
     # L'aiguillage se fait sur le chemin de l'ÉVÉNEMENT (pas le target_dir, qui
     # peut être un parent en cas de suppression) — mais comme le parent est dans
