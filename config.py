@@ -17,7 +17,7 @@ Two concerns:
        - rename_ext_whitelist          (list[str])
        - cli_stall_minutes             (int)
        - cli_stall_max_kills           (int)
-       - mass_delete_guard             (bool, off by default)
+       - mass_delete_guard             (bool, on by default)
        - max_delete_min                (int)
        - max_delete_ratio              (float)
        - create_thumbnails             (bool, on by default)
@@ -38,7 +38,7 @@ from a deployment):
     except ImportError:
         appconfig = None   # callers fall back to their own built-in defaults
 """
-__version__ = "1.12.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.13.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import re
@@ -112,13 +112,15 @@ DEFAULTS = {
     # 0 = illimité (défaut) : le moteur réessaie indéfiniment, ce qui est le
     # comportement sûr tant qu'on n'a pas observé de blocage systématique.
     "cli_stall_max_kills": 0,
-    # Garde-fou de suppression de masse, ÉTEINT par défaut : une suppression
-    # locale reste intentionnelle tant que l'utilisateur ne l'allume pas.
+    # Garde-fou de suppression de masse, ALLUMÉ par défaut (il protège aussi
+    # les fichiers locaux d'un mapping bidirectionnel). Qui a déjà enregistré
+    # la fenêtre Configuration garde la valeur qui y était écrite. Éteint, une
+    # suppression est prise comme intentionnelle, quel qu'en soit le nombre.
     # Allumé, un dossier distant où un passage enverrait à la corbeille au moins
     # `max_delete_min` éléments ET plus de `max_delete_ratio` de ses enfants
     # n'est pas touché. Seuils surchargeables par mapping (mêmes clés).
     # --allow-mass-delete coupe le garde-fou pour un seul passage.
-    "mass_delete_guard": False,
+    "mass_delete_guard": True,
     "max_delete_min": 20,
     "max_delete_ratio": 0.5,
     # Vignettes créées par le CLI à l'envoi (images, par exemple). Activées
@@ -587,9 +589,9 @@ def set_cli_stall_max_kills(value):
 
 
 def mass_delete_guard():
-    """Garde-fou de suppression de masse. Défaut False : éteint, les
-    suppressions restent celles d'avant. Une valeur illisible retombe sur
-    False (on n'arme pas le garde-fou par accident de saisie)."""
+    """Garde-fou de suppression de masse. Défaut True : allumé tant que
+    settings.json ne dit pas le contraire. Une valeur illisible retombe sur
+    le défaut (on ne désarme pas le garde-fou par accident de saisie)."""
     v = get("mass_delete_guard")
     if isinstance(v, bool):
         return v

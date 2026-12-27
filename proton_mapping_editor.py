@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.48.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.48.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -949,8 +949,9 @@ CONFIG_HELP = {
     ),
     "mass-delete-guard": _(
         "Mass-deletion guard\n\n"
-        "Off by default: a file you delete on this computer goes to the Proton "
-        "trash on the next pass, as usual.\n\n"
+        "On by default. Turned off, every deletion goes through as usual: a "
+        "file you delete on this computer goes to the Proton trash on the next "
+        "pass, however many there are.\n\n"
         "When on, it blocks too many deletions at once in a single folder — for "
         "example a folder emptied or deleted by mistake. Nothing is sent to the "
         "trash in that folder.\n\n"
@@ -959,7 +960,7 @@ CONFIG_HELP = {
         "To empty that folder on purpose, start the sync from the main window "
         "(“▶ Run sync”, with “Propagate deletions” checked): when it is blocked, "
         "a window lists the folders concerned and offers “Allow this run”.\n\n"
-        "If you turn this on, keep an eye on syncs that end with failures: a "
+        "While it is on, keep an eye on syncs that end with failures: a "
         "blocked folder is one of them."
     ),
     "max-delete-min": _(
@@ -5859,7 +5860,7 @@ class MappingEditor(tk.Tk):
                             variable=thumb_var).pack(side="left")
             help_btn(trow, "create-thumbnails")
 
-            # Garde-fou de masse : éteint par défaut. Les deux seuils sont
+            # Garde-fou de masse : allumé par défaut. Les deux seuils sont
             # toujours éditables, y compris quand la case est décochée, pour
             # qu'on puisse les préparer avant d'allumer le garde-fou.
             guard_frame = ttk.LabelFrame(frm, text=_("Mass deletion"), padding=10)

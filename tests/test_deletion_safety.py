@@ -240,12 +240,22 @@ def _editor_lines():
     return namespace["visible_editor_lines"]
 
 
-def test_guard_off_by_default_still_trashes(fake_drive, local_tree, write_mappings, engine):
+def test_guard_turned_off_still_trashes(fake_drive, local_tree, write_mappings, engine):
+    engine.update_settings(mass_delete_guard=False)
     cfg = _emptied(local_tree, write_mappings, engine, 30, 30)
     result = engine(cfg, "--delete")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "[delete-guard]" not in result.stdout
     assert _trashed_count(fake_drive, 30) == 30
+
+
+def test_guard_on_by_default_refuses(fake_drive, local_tree, write_mappings, engine):
+    """Settings that say nothing about the guard: it is on."""
+    cfg = _emptied(local_tree, write_mappings, engine, 30, 30)
+    result = engine(cfg, "--delete")
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert "[delete-guard]" in result.stdout
+    assert _trashed_count(fake_drive, 30) == 0
 
 
 def test_guard_on_refuses_twenty_and_half(fake_drive, local_tree, write_mappings, engine):
@@ -338,6 +348,7 @@ def test_deleted_folder_counts_with_its_contents(
 
 def test_deleted_folder_trashed_when_guard_off(
         fake_drive, local_tree, write_mappings, engine):
+    engine.update_settings(mass_delete_guard=False)
     cfg = _photos(local_tree, write_mappings, engine)
     result = engine(cfg, "--delete")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -386,10 +397,14 @@ def test_allow_mass_delete_in_lifts_only_the_named_folder(
 
 def test_bad_config_values_fall_back(fake_drive, local_tree, write_mappings, engine):
     import config
-    assert config.DEFAULTS["mass_delete_guard"] is False
-    assert config.mass_delete_guard() is False
+    assert config.DEFAULTS["mass_delete_guard"] is True
+    assert config.mass_delete_guard() is True
     assert config.max_delete_min() == 20
     assert config.max_delete_ratio() == 0.5
+    # A value that cannot be read falls back on the default: the guard is not
+    # disarmed by a slip of the hand.
+    config._put("mass_delete_guard", [0])
+    assert config.mass_delete_guard() is True
     config._put("mass_delete_guard", "no")
     config._put("max_delete_min", "lots")
     config._put("max_delete_ratio", 2)

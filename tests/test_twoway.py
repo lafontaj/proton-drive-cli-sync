@@ -673,8 +673,9 @@ def test_emptied_remote_folder_is_refused_when_the_guard_is_on(
 
 def test_emptied_remote_folder_is_followed_when_the_guard_is_off(
         fake_drive, local_tree, write_mappings, engine):
-    """Guard off (the default): no refusal in either direction. The files are
-    in the Proton trash."""
+    """Guard turned off: no refusal in either direction. The files are in the
+    Proton trash."""
+    engine.update_settings(mass_delete_guard=False)
     files = {"Docs/f%02d.txt" % i: (b"x%d" % i, 1_000_000_000) for i in range(40)}
     src = local_tree(files)
     cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
