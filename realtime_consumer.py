@@ -24,7 +24,7 @@ Principes (décidés en conception) :
 
 Un démon par utilisateur (sa session, son trousseau, ses mappings).
 """
-__version__ = "1.13.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.13.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import os
 import sys
@@ -152,6 +152,10 @@ TICK_STEPS = (1, 1, 2, 3, 5, 8, 13)
 # Code de sortie du moteur quand la synchro deux sens est en pause (sonde
 # déconnectée, autre compte, injoignable…) : marqueurs gardés, relances espacées.
 TWOWAY_PAUSED = 6
+# Code de sortie de la relève quand un autre passage tient le verrou : elle
+# n'a rien fait, on repasse au tick suivant. Tout autre code non nul, le 1
+# compris (erreur Python non rattrapée, CLI qui ne démarre pas), est un échec.
+POLL_LOCKED = 7
 # Reprise après un échec qui n'est ni « froid » ni « compte changé » :
 # 60 s, 120 s, 240 s, … plafonné à 30 min. Le code 2 (auth) n'utilise pas
 # cette rampe : keyring_ready bloque déjà le cycle avant le lancement.
@@ -1264,7 +1268,7 @@ class TwowayTicker:
                 log(line.strip())
         for line in full_listing_lines(output, with_mapping=True):
             log(line)
-        if code == 1:
+        if code == POLL_LOCKED:
             # Verrou tenu (un passage tourne) : on repasse au tick suivant,
             # sans rien dire et sans recul.
             self.next_at = now + TICK_SECONDS
@@ -1296,6 +1300,11 @@ class TwowayTicker:
             said = next((l.strip() for l in output.splitlines()
                          if l.strip().startswith(("\u274c", "\u26a0", "\u2717"))),
                         "")
+            if not said:
+                # Le moteur s'est arrêté sur une erreur non rattrapée : la
+                # dernière ligne de sa sortie la nomme.
+                said = next((l.strip() for l in reversed(output.splitlines())
+                             if l.strip()), "")
             reason = _("✗ two-way poll failed (code {c})").format(c=code)
             if said:
                 reason += ": " + said[:200]

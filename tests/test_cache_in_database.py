@@ -201,3 +201,42 @@ def test_an_unusable_database_with_the_file_gone_runs_without_cache(
     cache.update("/h/A", SIG)
     cache.save()                                     # writes nothing
     assert not os.path.exists(path)
+
+
+def test_a_busy_database_does_not_stop_the_pass(tmp_path, capsys):
+    """Another program holds the database for writing longer than SQLite
+    waits: the save used to raise "database is locked" and stop the pass on a
+    traceback. Now it is said once, the cache stays to be written, and the
+    next save writes it."""
+    import sqlite3
+    path, db = _files(tmp_path)
+    cache = proton_sync.Cache(path, db_path=db, migrate=True)
+    capsys.readouterr()
+    holder = sqlite3.connect(db)
+    holder.execute("PRAGMA busy_timeout=0")
+    holder.execute("BEGIN IMMEDIATE")
+    real_open = syncdb.SyncDB
+
+    class Impatient(real_open):          # do not wait five seconds in a test
+        def __init__(self, where):
+            super().__init__(where)
+            self._conn.execute("PRAGMA busy_timeout=50")
+
+    syncdb.SyncDB = Impatient
+    try:
+        cache.data["/h/New"] = {"sig": SIG, "delete_synced": False}
+        cache.dirty = True
+        assert cache.save() is False
+        assert cache.dirty is True                  # still to be written
+        assert cache.save() is False
+        said = capsys.readouterr().out
+        assert said.count("could not be written") == 1      # said once
+        holder.rollback()
+        assert cache.save() is True
+        assert cache.dirty is False
+        assert "was written to the sync database" in capsys.readouterr().out
+    finally:
+        syncdb.SyncDB = real_open
+        holder.close()
+    again = proton_sync.Cache(path, db_path=db)
+    assert "/h/New" in again.data

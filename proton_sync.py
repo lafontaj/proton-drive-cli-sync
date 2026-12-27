@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.38.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.39.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -435,6 +435,7 @@ class Cache:
         self._last_save = 0.0   # horodatage de la dernière écriture disque
         self._stored = {}       # {clé: texte} tel que la base le contient
         self._backend = "json"
+        self._save_failed = False   # une écriture dans la base a échoué (dit une fois)
         if db_path is None:
             self._load()
         else:
@@ -546,14 +547,16 @@ class Cache:
                 pass
 
     def save(self):
+        """Écrit le cache. Renvoie False quand l'écriture dans la base a
+        échoué (voir _save_database_guarded), True sinon — y compris quand il
+        n'y avait rien à écrire."""
         if not self.dirty:
-            return
+            return True
         if self._backend == "none":
             self.dirty = False
-            return
+            return True
         if self._backend == "db":
-            self._save_database()
-            return
+            return self._save_database_guarded()
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -561,6 +564,37 @@ class Cache:
         os.replace(tmp, self.path)
         self.dirty = False
         self._last_save = time.monotonic()
+        return True
+
+    def _save_database_guarded(self):
+        """L'écriture dans la base, sans jamais arrêter le passage.
+
+        La base est partagée avec l'éditeur et la relève : si un autre
+        programme la tient en écriture au-delà du délai d'attente, SQLite lève
+        « database is locked ». Ce n'est pas une raison d'arrêter une
+        sauvegarde en cours : rien n'est perdu, tout est encore en mémoire. On
+        le dit une fois, le cache reste « à écrire », et la prochaine écriture
+        (maybe_save au fil du passage, save après chaque mapping) réessaie. Le
+        retour à la normale est dit une fois aussi. Si la dernière écriture du
+        passage échoue encore, le prochain passage revérifie ce qui n'a pas
+        été noté : il ne manque que le raccourci, jamais un fichier."""
+        try:
+            self._save_database()
+        except Exception as e:
+            # Pas de nouvel essai avant le délai habituel de maybe_save.
+            self._last_save = time.monotonic()
+            if not self._save_failed:
+                self._save_failed = True
+                print("⚠ [cache] " + _("The cache could not be written to the "
+                      "sync database ({e}): the pass goes on, and the cache "
+                      "will be written at the next save.").format(e=e),
+                      flush=True)
+            return False
+        if self._save_failed:
+            self._save_failed = False
+            print("ℹ [cache] " + _("The cache was written to the sync "
+                  "database."), flush=True)
+        return True
 
     def _save_database(self):
         """N'écrit que ce qui a changé depuis la dernière lecture ou écriture :
@@ -1668,6 +1702,11 @@ def check_auth_settled():
 # deux sens : la sonde d'événements (twoway_events.session_gate) doit être
 # connectée au même compte. None tant qu'elle n'est pas connue.
 CURRENT_ACCOUNT = None
+
+# Code de sortie de la relève du temps réel (--twoway-poll) quand un autre
+# passage tient le verrou : elle n'a rien fait et repassera. Dans les autres
+# modes, le verrou tenu reste le code 1.
+POLL_LOCKED = 7
 
 
 def get_account_email():
@@ -3105,7 +3144,7 @@ def build_delete_opts(mapping, guard_path, global_ex=None, allow_mass_delete=Fal
     exclusions globales sont transmises à part : un nom qu'elles couvrent est
     toujours envoyé à la corbeille. Une valeur inconnue vaut "prune" et prévient.
 
-    Garde-fou de masse (`mass_delete_guard`) : éteint par défaut. Seuils
+    Garde-fou de masse (`mass_delete_guard`) : allumé par défaut. Seuils
     globaux seulement (Configuration). `allow_mass_delete` : True le coupe pour
     tout le passage (--allow-mass-delete) ; un ensemble de dossiers distants le
     coupe pour ces dossiers seulement (--allow-mass-delete-in).
@@ -4837,6 +4876,13 @@ def main():
     try:
         fcntl.flock(lock_fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        if args.twoway_poll:
+            # La relève du temps réel (toutes les 30 s) : un passage tourne,
+            # elle repassera. Code réservé à ce cas, sans rien afficher : le
+            # code 1 est aussi celui de toute erreur Python non rattrapée, et
+            # le consommateur ne pouvait pas distinguer « occupé » de
+            # « planté » — une relève qui plantait restait muette.
+            sys.exit(POLL_LOCKED)
         print(_("❌ Another instance of proton_sync.py is already running."))
         print(_("   Lock: {p}").format(p=LOCK_FILE))
         print(_("   (If you are sure no other instance is running, delete this file.)"))
@@ -5018,8 +5064,7 @@ def main():
         # message trompeur.
         saved = False
         try:
-            cache.save()
-            saved = True
+            saved = cache.save() is not False
         except Exception:
             saved = False
         if saved:

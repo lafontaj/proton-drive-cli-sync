@@ -107,7 +107,7 @@ def test_a_poll_leaves_a_new_mapping_to_the_scheduled_pass(
     assert fake_drive.content(REMOTE + "/One/one.txt") is None
 
 
-def test_a_poll_with_the_lock_taken_exits_with_code_1(
+def test_a_poll_with_the_lock_taken_exits_with_its_own_code(
         fake_drive, local_tree, write_mappings, engine, probe, isolated_home):
     import fcntl
     src, cfg = _two(local_tree, write_mappings, fake_drive, names=("One",))
@@ -117,7 +117,14 @@ def test_a_poll_with_the_lock_taken_exits_with_code_1(
     with open(lock, "w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = _poll(engine, cfg)
-    assert result.returncode == 1
+        plain = engine(cfg, full_check=False)
+    # The poll has its own code, and says nothing: the consumer must tell
+    # "busy" from an engine that stopped on an error (code 1).
+    assert result.returncode == 7
+    assert result.stdout.strip() == ""
+    # Every other mode keeps code 1 and its message.
+    assert plain.returncode == 1
+    assert "Another instance" in plain.stdout
 
 
 def test_a_local_pass_looks_only_at_the_folders_named(

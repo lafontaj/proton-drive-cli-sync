@@ -194,11 +194,31 @@ def test_the_return_to_normal_is_said_once():
 
 
 def test_a_poll_that_finds_the_lock_taken_tries_again_quietly():
-    ticker, _engine = _ticker((1, "Another instance"), (0, ""))
+    ticker, _engine = _ticker((rc.POLL_LOCKED, ""), (0, ""))
     logs = []
-    assert ticker.maybe_run("m.json", 0, logs.append) == 1
+    assert ticker.maybe_run("m.json", 0, logs.append) == rc.POLL_LOCKED
     assert ticker.next_at == 30 and ticker.failures == 0
     assert logs == []
+
+
+def test_a_poll_that_crashes_is_said_once_and_spaced_out():
+    """Exit code 1 is also what an uncaught Python error gives. It used to be
+    read as "the lock is taken": a poll that crashed on every tick stayed
+    silent for ever."""
+    crash = ("Traceback (most recent call last):\n"
+             '  File "proton_sync.py", line 1, in <module>\n'
+             "sqlite3.OperationalError: database is locked\n")
+    ticker, _engine = _ticker((1, crash), (1, crash), (0, ""))
+    logs = []
+    assert ticker.maybe_run("m.json", 0, logs.append) == 1
+    assert ticker.failures == 1
+    assert len(logs) == 1 and "code 1" in logs[0]
+    assert "database is locked" in logs[0]          # the error is named
+    ticker.maybe_run("m.json", ticker.next_at, logs.append)
+    assert len(logs) == 1                           # said once, not per tick
+    assert ticker.failures == 2
+    ticker.maybe_run("m.json", ticker.next_at, logs.append)
+    assert len(logs) == 2 and "resumed" in logs[1]
 
 
 def test_a_poll_with_work_says_what_changed_here():
