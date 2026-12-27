@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.48.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.48.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -8933,7 +8933,21 @@ class RealtimeDialog(tk.Toplevel):
                         # capté par « ✓ ok », d'où l'ajout explicite.
                         "Passage terminé", "Pass finished", "Durchlauf beendet",
                         "Pasada finalizada", "Passaggio completato",
-                        "Passagem concluída")
+                        "Passagem concluída",
+                        # La relève des mappings bidirectionnels : son en-tête
+                        # (et ses lignes de pause ou de reprise, toutes en ⇄),
+                        # ce qu'elle a fait, et ce que le consommateur relaie de
+                        # ses lectures complètes et des dossiers Proton disparus.
+                        # Sans eux, les transferts du deux sens n'apparaissaient
+                        # qu'en vue « Détaillée » (constaté en production).
+                        "[download]", "[restore]", "[trash]",
+                        "\u2705", "\U0001f5d1", "[full-listing]",
+                        "[destination-")
+        # ⇄ ne compte qu'en tête du message (après l'heure) : un dossier peut
+        # porter ce caractère dans son nom (« MINT ⇄ Proton »), et toute ligne
+        # qui le citait passait le filtre (constaté en production).
+        if re.match(r"(\[\d{2}:\d{2}:\d{2}\]\s*)?\u21c4", s):
+            return True
         return any(m in s for m in keep_markers)
 
     def _reapply_event_filter(self):
