@@ -1,6 +1,6 @@
 /**
  * What the probe reads from the Drive SDK: a node and an event, in the few
- * fields it needs. Part of an experimental, read-only probe for
+ * fields it needs. Part of a read-only probe for
  * proton-drive-cli-sync: it never writes anything to Proton Drive.
  *
  * Kept apart from the SDK so that the logic can be tested with a fake.

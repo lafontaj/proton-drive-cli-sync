@@ -1,6 +1,6 @@
 /**
  * Where a mapping's root folder is: in place, in the trash, moved, or gone.
- * Part of an experimental, read-only probe for proton-drive-cli-sync.
+ * Part of a read-only probe for proton-drive-cli-sync.
  */
 
 import { type ProbeNode, type ProbeSdk } from './probeTypes';

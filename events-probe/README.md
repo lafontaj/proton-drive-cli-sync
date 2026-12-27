@@ -1,13 +1,12 @@
-# proton-sync-events — experimental event probe
+# proton-sync-events — event probe
 
 A small, **read-only** command-line tool that reads the Proton Drive event
 stream for the items a caller knows, so that the caller does not have to walk
 the whole tree to learn what changed.
 
-It is an **experiment** for the `twoway` branch of proton-drive-cli-sync,
-whose one-way and two-way mappings use it. It is published on its own, as a
-pre-release of this repository, and it is a third-party program, **not
-officially supported by Proton**.
+It serves proton-drive-cli-sync, whose one-way and two-way mappings use it. It
+is published on its own, as a release of this repository, and it is a
+third-party program, **not officially supported by Proton**.
 
 It is built from the sources of the official Proton Drive CLI, in the
 [ProtonDriveApps/sdk](https://github.com/ProtonDriveApps/sdk) repository
@@ -130,7 +129,7 @@ the events, so an interrupted run loses nothing.
 
 ## Install a published build
 
-Each version is published as a pre-release named `probe-v<version>`, with the
+Each version is published as a release named `probe-v<version>`, with the
 binary `proton-sync-events-linux-x64`, its SHA-256 fingerprint and this
 licence. The application installs the version its code expects, after checking
 that fingerprint and the version the binary reports:
@@ -215,7 +214,7 @@ version installs the dependencies without error but leaves the patched
 
    ```
    bun build --compile --bytecode --target=bun-linux-x64-baseline --format=esm --minify --sourcemap=none \
-     --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.7.0-alpha"' \
+     --define 'APP_VERSION="external-drive-proton_drive_cli_sync@0.7.0"' \
      --define 'SDK_VERSION="js@cli-v0.9.0"' --define 'SENTRY_DSN=undefined' \
      src/proton-sync-events.ts --outfile=release-probe/proton-sync-events
    ```

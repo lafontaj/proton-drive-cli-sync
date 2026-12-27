@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fake `proton-sync-events`: the same command line and output as the probe in
-experimental/events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
+events-probe, driven by the fake Drive of FAKE_PROTON_STATE.
 
     fake_probe.py events stream -j --input <file.json>
     fake_probe.py auth status -j
@@ -41,7 +41,7 @@ Test controls, all in the environment:
   FAKE_PROBE_FAULT    "<fault>[:<run number>]" with fault one of fail,
                       nosession, hang; without a number, every run
   FAKE_PROBE_NO_STREAM  set: behave like a probe older than `events stream`
-  FAKE_PROBE_VERSION  the version `--version` gives (default: 0.7.0-alpha,
+  FAKE_PROBE_VERSION  the version `--version` gives (default: 0.7.0,
                       the one the application expects)
   FAKE_PROBE_STREAM_REFRESH  set: every stream read answers a tree_refresh
   FAKE_PROBE_SCRIPT   JSON file {"<run number>": [{"op": "write", "path":
@@ -349,7 +349,7 @@ def _place(state, folder, known_uid):
 def main(argv):
     if argv[:1] == ["--version"]:
         print("Proton Drive CLI external-drive-proton_drive_cli_sync@"
-              + os.environ.get("FAKE_PROBE_VERSION", "0.7.0-alpha"))
+              + os.environ.get("FAKE_PROBE_VERSION", "0.7.0"))
         print("Proton Drive SDK js@cli-v0.9.0")
         return 0
     if argv[:2] == ["auth", "status"]:

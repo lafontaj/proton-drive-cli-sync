@@ -1,6 +1,6 @@
 /**
  * The Drive SDK as the probe uses it, and the lock that keeps two runs of the
- * probe apart. Part of an experimental, read-only probe for
+ * probe apart. Part of a read-only probe for
  * proton-drive-cli-sync: it never writes anything to Proton Drive.
  */
 import fs from 'node:fs';

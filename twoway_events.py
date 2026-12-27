@@ -1,6 +1,6 @@
 """Events trigger of the two-way sync, and the event stream of every mapping.
 
-The events probe (``proton-sync-events``, see experimental/events-probe) reads
+The events probe (``proton-sync-events``, see events-probe) reads
 the event stream of the Proton volumes ("stream only" mode, ``events
 stream``): it keeps no state of its own. Once per pass, and on every real-time
 tick, ``stream_check`` asks it, in one run for every folder mapping of the
@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.8.1"
+__version__ = "2.8.2"
 
 import hashlib
 import json
@@ -647,7 +647,7 @@ def _stream_run(probe, db, folders, data_dir, apply, timeout, all_failed,
         said = " ".join(said.split())[:300]
         if _TOO_OLD_FOR_STREAM.search(said):
             reason = _("the events probe is too old to read the event stream; "
-                       "build it again (see experimental/events-probe/"
+                       "build it again (see events-probe/"
                        "README.md)")
         elif _NO_SESSION.search(said):
             reason = _("there is no signed-in session; run: {n} auth "
@@ -935,9 +935,9 @@ def end_pass():
 # the user (the editor's button, the setup assistant, or --install-probe):
 # the engine itself never downloads anything.
 
-PROBE_VERSION = "0.7.0-alpha"
-PROBE_SHA256 = ("ea18877d0496417ed8f0e00825ed8e34"
-                "43106162eaa9fa5841ab73b86b044082")
+PROBE_VERSION = "0.7.0"
+PROBE_SHA256 = ("b0b578ca0e54c5bbb53af84792898d46"
+                "2118ac4ad349264017ddeddb72e23bb3")
 PROBE_ASSET = "proton-sync-events-linux-x64"
 PROBE_RELEASES = ("https://github.com/lafontaj/proton-drive-cli-sync/"
                   "releases/download")

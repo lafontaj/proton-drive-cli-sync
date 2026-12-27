@@ -1,6 +1,6 @@
 name: Events probe release
 
-# Builds the events probe (experimental/events-probe) exactly as its README
+# Builds the events probe (events-probe) exactly as its README
 # says, and publishes it on the release of the tag, with its SHA-256 and the
 # licence of the Proton code it is built from. Started by pushing a tag
 # probe-v<version>; the version must be the one the application expects
@@ -69,10 +69,10 @@ jobs:
       - name: The probe in the CLI sources
         run: |
           cli="$RUNNER_TEMP/sdk/cli"
-          cp experimental/events-probe/src/proton-sync-events.ts "$cli/src/"
+          cp events-probe/src/proton-sync-events.ts "$cli/src/"
           mkdir -p "$cli/src/probe"
-          cp experimental/events-probe/src/probe/*.ts "$cli/src/probe/"
-          cp experimental/events-probe/src/credentials/constants.ts "$cli/src/credentials/constants.ts"
+          cp events-probe/src/probe/*.ts "$cli/src/probe/"
+          cp events-probe/src/credentials/constants.ts "$cli/src/credentials/constants.ts"
           sed -i 's#https://pkg.protontech.ch/npm/npm-public/#https://registry.npmjs.org/#g' "$cli/bun.lock"
 
       - name: Dependencies
@@ -112,10 +112,10 @@ jobs:
           mkdir dist
           cp "$RUNNER_TEMP/sdk/cli/release-probe/proton-sync-events" "dist/$ASSET"
           (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
-          cp experimental/events-probe/LICENSE.md dist/LICENSE-proton-sync-events.md
+          cp events-probe/LICENSE.md dist/LICENSE-proton-sync-events.md
           version="${{ steps.expect.outputs.version }}"
           pre=""
           case "$version" in *-*) pre="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* $pre \
             --title "Events probe $version" \
-            --notes "The events probe (proton-sync-events) $version, built by this workflow from the sources of this repository and of the Proton Drive SDK ($SDK_TAG). Install it with the editor's button, the setup assistant, or \`python3 proton_sync.py --install-probe\`; see experimental/events-probe/README.md. This is a third-party program, not officially supported by Proton."
+            --notes "The events probe (proton-sync-events) $version, built by this workflow from the sources of this repository and of the Proton Drive SDK ($SDK_TAG). Install it with the editor's button, the setup assistant, or \`python3 proton_sync.py --install-probe\`; see events-probe/README.md. This is a third-party program, not officially supported by Proton."

@@ -1,5 +1,5 @@
 /**
- * proton-sync-events — experimental, read-only probe for proton-drive-cli-sync.
+ * proton-sync-events — read-only probe for proton-drive-cli-sync.
  *
  * Built from the official Proton Drive CLI sources, with only four commands:
  * sign in, sign out, say whether it is signed in, and report the Drive event
