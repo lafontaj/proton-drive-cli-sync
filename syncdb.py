@@ -17,7 +17,7 @@ The table was added without changing ``schema_version``: older code ignores
 it, and a database it created is still opened by them.
 """
 
-__version__ = "1.11.0"
+__version__ = "1.12.0"
 
 import os
 import sqlite3
@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS proton_alerts (
 CREATE TABLE IF NOT EXISTS proton_relist (
     remote_path TEXT PRIMARY KEY,
     asked_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS proton_sending (
+    remote_path TEXT PRIMARY KEY,
+    started_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS twoway_changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -622,6 +626,10 @@ class SyncDB:
                     "VALUES (?, ?) ON CONFLICT(remote_path) DO UPDATE SET "
                     "listed_at = excluded.listed_at",
                     (parent, float(seen_at)))
+            # The folder was read in full: whatever the engine was sending
+            # into it is now known by its ids (see mark_sending).
+            self._conn.execute(
+                "DELETE FROM proton_sending WHERE remote_path = ?", (parent,))
             self._conn.commit()
         except BaseException:
             self._conn.rollback()
@@ -775,6 +783,31 @@ class SyncDB:
         self._conn.commit()
 
     # ── Folders to list again (changed on Proton) ──────────────────────────
+
+    # ── A send in progress ─────────────────────────────────────────────────
+    # « Replace » puts the old file in the trash and sends a new one, under
+    # another id; the base learns the new ids when the folder is read again,
+    # AFTER the send. A pass stopped in between (the service restarted, the
+    # session closed) leaves the old ids here, and the stream then reports
+    # them gone: each file the engine was replacing was signalled « removed
+    # from Proton » (found in production). The mark is written BEFORE the
+    # send and falls when the folder is read in full (record_listing): while
+    # it stands, an item leaving that folder is the engine's own doing.
+
+    def mark_sending(self, remote_path, when):
+        """The engine is about to send into the Proton folder ``remote_path``."""
+        self._conn.execute(
+            "INSERT INTO proton_sending (remote_path, started_at) VALUES (?, ?) "
+            "ON CONFLICT(remote_path) DO NOTHING",
+            (_remote_base(remote_path), float(when)))
+        self._conn.commit()
+
+    def sending(self, remote_path):
+        """True while a send into the Proton folder ``remote_path`` was
+        started and the folder has not been read in full since."""
+        return self._conn.execute(
+            "SELECT 1 FROM proton_sending WHERE remote_path = ?",
+            (_remote_base(remote_path),)).fetchone() is not None
 
     def ask_relist(self, remote_path, when):
         self._conn.execute(

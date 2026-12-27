@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.39.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.39.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -2024,6 +2024,21 @@ def _nodes_forget(remote_path):
     _nodes_call("forget_nodes", remote_path)
 
 
+def _nodes_sending(remote_parent):
+    """Noter, AVANT un envoi, que le moteur envoie dans ce dossier Proton.
+
+    En mode « Remplacer », le CLI met l'ancien fichier à la corbeille et en
+    crée un nouveau sous un autre identifiant ; la base n'apprend le nouveau
+    qu'à la relecture du dossier, après l'envoi. Un passage arrêté entre les
+    deux (service redémarré, session fermée) laissait les anciens identifiants
+    dans la base, et la relève signalait « Retiré de Proton » chaque fichier
+    que le moteur était en train de remplacer (constaté en production). La
+    marque tombe d'elle-même à la relecture complète du dossier
+    (syncdb.record_listing) ; tant qu'elle tient, la relève ne lève pas
+    d'alerte de retrait dans ce dossier et le fait relire."""
+    _nodes_call("mark_sending", remote_parent, time.time())
+
+
 def _nodes_move(old_path, new_path):
     _nodes_call("move_nodes", old_path, new_path)
 
@@ -2545,6 +2560,7 @@ def _upload_one(local_path, remote_parent, skip_thumbnails=False,
         cmd.append("--skip-thumbnails")
     # « -- » = fin des options : voir upload_batch.
     cmd += ["--"] + names + [remote_parent]
+    _nodes_sending(remote_parent)
     res = run_cli_watched(cmd, cwd=cwd)
     parts = [p for p in ((res.stdout or "").strip(), (res.stderr or "").strip()) if p]
     if getattr(res, "stalled", False):
@@ -2731,6 +2747,7 @@ def upload_batch(local_paths, remote_parent, dry_run=False, verbose=False,
         _RUN.add("folders_stall_skipped")
         return False
     _emit_progress(state="start", files=len(local_paths), bytes=_sum_sizes(local_paths))
+    _nodes_sending(remote_parent)
     try:
         res = run_cli_watched(cmd, stall_minutes=stall_minutes, cwd=cwd)
     finally:

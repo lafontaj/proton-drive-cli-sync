@@ -318,3 +318,58 @@ def test_a_restricted_pass_still_signals_the_other_mappings(
     with _db(isolated_home, cfg) as db:
         assert db.alert_counts() == {other: 1}
         assert db.node_at(other) is not None
+
+
+def test_a_send_stopped_before_the_folder_is_read_again_raises_nothing(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home,
+        monkeypatch):
+    """The pass is stopped right after the send, before it reads the folder
+    again (the service restarted, the session closed): the base still holds
+    the id of the file that « replace » put in the trash. The stream then
+    reports that old file gone. It used to be signalled « removed from
+    Proton » (found in production, on every file of an update that was being
+    sent when « Install / Update » restarted the service). The mark written
+    before the send says the engine was at work in that folder: no alert, and
+    the folder is listed again."""
+    monkeypatch.setenv("FAKE_PROBE_REMOVED_FIRST", "1")
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    old_uid = _uid(fake_drive, DEST + "/u.txt")
+    (src / "Up" / "u.txt").write_bytes(b"CHANGED HERE")
+    monkeypatch.setenv(
+        "ENGINE_TEST_PATCH",
+        "proton_sync._relist_after_upload = lambda folder: os._exit(143)")
+    stopped = engine(cfg, full_check=False)                # sent, then killed
+    monkeypatch.delenv("ENGINE_TEST_PATCH")
+    assert stopped.returncode == 143
+    new_uid = _uid(fake_drive, DEST + "/u.txt")
+    assert new_uid != old_uid                              # it was replaced
+    with _db(isolated_home, cfg) as db:
+        assert db.node(old_uid) is not None                # the base is behind
+        assert db.sending(DEST)                            # and says why
+    _run(engine, cfg, "--twoway-poll")                     # the stream
+    assert _alerts(isolated_home, cfg) == []
+    assert {"path": str(src / "Up"), "delete": False} in _markers(isolated_home)
+    _run(engine, cfg)                                      # the folder, again
+    with _db(isolated_home, cfg) as db:
+        assert db.node_at(DEST + "/u.txt")["uid"] == new_uid
+        assert db.node(old_uid) is None
+        assert not db.sending(DEST)                        # the mark fell
+    assert _alerts(isolated_home, cfg) == []
+    assert fake_drive.content(DEST + "/u.txt") == b"CHANGED HERE"
+
+
+def test_a_removal_made_elsewhere_is_still_signalled_once_the_folder_was_read(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """The mark does not outlive the send: after an ordinary send, a file
+    removed on Proton by something else is signalled as before."""
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    (src / "Up" / "u.txt").write_bytes(b"CHANGED HERE")
+    _run(engine, cfg)                                      # send and read again
+    with _db(isolated_home, cfg) as db:
+        assert not db.sending(DEST)
+    _run(engine, cfg)
+    _delete(fake_drive, DEST + "/u.txt")
+    _run(engine, cfg, "--twoway-poll")
+    assert ("removed", "u.txt", None) in _alerts(isolated_home, cfg)

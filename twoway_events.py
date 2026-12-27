@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.8.2"
+__version__ = "2.8.3"
 
 import hashlib
 import json
@@ -427,6 +427,14 @@ def _apply_event(db, event, now, roots=frozenset(), changes=None):
         root, mapping = changes.mapping_of(before["remote_path"])
         if mapping and _local_entry(changes.local(
                 mapping, root, before["remote_path"])) is not None:
+            if db.sending(posixpath.dirname(before["remote_path"]) or "/"):
+                # The engine was sending into this folder and has not read
+                # it again since (a pass stopped during a send): the item
+                # gone is the old copy of a file it was replacing, not a
+                # change made elsewhere. No alert; the folder is listed
+                # again, which sets the base right and lifts the mark.
+                changes.ask(before["remote_path"], root, mapping)
+                return
             _alert(db, changes, root, mapping, before["remote_path"],
                    "removed", now)
 

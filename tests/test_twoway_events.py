@@ -1229,3 +1229,31 @@ def test_an_excluded_name_that_never_went_through_the_mapping_is_left(
     assert result.returncode == 0, result.stdout + result.stderr
     assert not fake_drive.trashed(REMOTE + "/Docs/sub/skip.tmp")
     assert not (src / "Docs" / "sub" / "skip.tmp").exists()
+
+
+def test_a_twoway_send_stopped_before_its_listing_deletes_nothing_here(
+        fake_drive, local_tree, write_mappings, engine, probe, monkeypatch):
+    """A two-way pass is stopped right after it replaced a file on Proton,
+    before the listing that gives the base the new id. The stream then says
+    the old file is gone. The next pass must not take that for a deletion
+    made on Proton and delete the file here: the listing of the folder
+    decides, and the file is there."""
+    monkeypatch.setenv("FAKE_PROBE_REMOVED_FIRST", "1")
+    src, cfg = _started(fake_drive, local_tree, write_mappings, engine, probe)
+    target = src / "Docs" / "sub" / "b.txt"
+    target.write_bytes(b"CHANGED HERE, LONGER")
+    monkeypatch.setenv("ENGINE_TEST_PATCH",
+                       "twoway._relist_sent = lambda ctx: os._exit(143)")
+    stopped = _events(engine, cfg)
+    monkeypatch.delenv("ENGINE_TEST_PATCH")
+    assert stopped.returncode == 143
+    assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"CHANGED HERE, LONGER"
+    start = len(fake_drive.calls())
+    for _ in range(2):
+        result = _events(engine, cfg)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert target.read_bytes() == b"CHANGED HERE, LONGER"
+    assert "[deleted]" not in result.stdout
+    assert fake_drive.content(REMOTE + "/Docs/sub/b.txt") == b"CHANGED HERE, LONGER"
+    assert not fake_drive.trashed(REMOTE + "/Docs/sub/b.txt")
+    assert _transfers(fake_drive, start) == []
