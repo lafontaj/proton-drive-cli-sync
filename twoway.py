@@ -5,7 +5,7 @@ download does not replace the local file and does not rewrite its sync row.
 A failed remote listing does not update the sync database for that folder.
 """
 
-__version__ = "1.13.1"
+__version__ = "1.13.2"
 
 import os
 import posixpath
@@ -1584,6 +1584,8 @@ def _reconcile_file(local_path, remote_folder, remote_info, ctx):
             return _remote_gone(local_path, remote_folder, remote_info, row, ctx)
         return _upload(local_path, remote_folder, remote_info, ctx)
 
+    # Read before the decision: what the row keeps is what was compared.
+    seen = _snapshot(local_path)
     action, reason = _ps.download_decision(local_path, remote_info, row)
     if reason == "local-only":
         return _upload(local_path, remote_folder, remote_info, ctx)
@@ -1592,7 +1594,7 @@ def _reconcile_file(local_path, remote_folder, remote_info, ctx):
     if action == "conflict":
         return _write_conflict(local_path, remote_path, remote_info, row, ctx)
     if not ctx.dry_run:
-        _save_synced(local_path, remote_path, remote_info, ctx)
+        _save_synced(local_path, remote_path, remote_info, ctx, seen)
     return True
 
 
@@ -1631,6 +1633,12 @@ def _upload(local_path, remote_folder, remote_info, ctx):
             return False
         _now_present(remote_folder, ctx)
     _remember(local_path, remote_path, "pending-up", ctx)
+    # Read BEFORE the send. A file saved again while the CLI is sending it
+    # leaves the earlier version on Proton: the row must describe that one,
+    # so the next pass sees a change made here and sends the newer version.
+    # Read after the send, the row described the newer version as sent, and
+    # the next pass brought the earlier one back over it.
+    sent = None if ctx.dry_run else _snapshot(local_path)
     ok = _ps.upload_batch(
         [local_path], remote_folder, dry_run=ctx.dry_run, verbose=ctx.verbose,
         conflict_mode=ctx.mapping.get("conflict_mode", "replace"), relist=False)
@@ -1640,7 +1648,7 @@ def _upload(local_path, remote_folder, remote_info, ctx):
         _remember(local_path, remote_path, "error", ctx)
         return False
     if not ctx.dry_run:
-        _save_synced(local_path, remote_path, remote_info, ctx)
+        _save_synced(local_path, remote_path, remote_info, ctx, sent)
     return True
 
 
@@ -1696,11 +1704,14 @@ def _download_over(local_path, remote_path, remote_info, ctx):
             _download_failed(local_path, reason)
             return False
         _keep_remote_mtime(fetched, remote_info)
+        # Read before it takes its place: a save made right after must show
+        # as a change made here.
+        received = _snapshot(fetched)
         os.replace(fetched, local_path)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     print("[download] " + _("downloaded {p}").format(p=local_path))
-    _save_synced(local_path, remote_path, remote_info, ctx)
+    _save_synced(local_path, remote_path, remote_info, ctx, received)
     return True
 
 
@@ -1825,15 +1836,12 @@ def _resolve_conflict(local_path, remote_folder, remote_info, row, ctx):
         return _upload(local_path, remote_folder, remote_info, ctx)
     remote_sha = _ps._optional_sha1(remote_info.get("sha1"))
     if remote_sha:
-        try:
-            same = _ps._local_sha1(local_path) == remote_sha
-        except OSError:
-            same = False
-        if same:
+        seen = _snapshot(local_path)
+        if seen and seen["sha1"] == remote_sha:
             print("[conflict-resolved] " + _(
                 "both versions are the same now: {p}").format(p=local_path))
             if not ctx.dry_run:
-                _save_synced(local_path, remote_path, remote_info, ctx)
+                _save_synced(local_path, remote_path, remote_info, ctx, seen)
             return True
     if _conflict_copies(local_path):
         print("[conflict] " + _(
@@ -2040,17 +2048,40 @@ def _report_local_refusal(n, total, remote_folder, ctx):
     _emit_refusal(n, total, remote_folder)
 
 
-def _save_synced(local_path, remote_path, remote_info, ctx):
+def _snapshot(path):
+    """What a file is right now: its SHA-1 and its stat, or None when it
+    cannot be read. Taken before a file is sent or compared, so the row
+    describes the content that was sent or compared, not a later save."""
     try:
-        st = os.stat(local_path)
-        sha = _ps._local_sha1(local_path)
+        before = os.stat(path)
+        sha = _ps._local_sha1(path)
+        after = os.stat(path)
     except OSError:
+        return None
+    if (before.st_size, before.st_mtime) != (after.st_size, after.st_mtime):
+        # Saved while it was read: the SHA-1 may be of a mix. The older stat
+        # is kept, so the next pass finds the file changed and reads it again.
+        after = before
+    return {"sha1": sha, "size": after.st_size, "mtime": after.st_mtime,
+            "inode": after.st_ino}
+
+
+def _save_synced(local_path, remote_path, remote_info, ctx, known=None):
+    """Record the file as in step with Proton.
+
+    ``known`` is the snapshot taken before the send or the comparison. With
+    it, the disk is not read again: a save made in between must not be
+    recorded as the content Proton holds."""
+    if known is None:
+        known = _snapshot(local_path)
+    if known is None:
         return
+    sha = known["sha1"]
     # Local SHA-1, not the listing from before the upload. The remote copy
     # just received these bytes; storing the old claimed SHA-1 would look
     # like both sides changed on the next pass.
-    claimed_size = st.st_size
-    claimed_mtime = float(st.st_mtime)
+    claimed_size = known["size"]
+    claimed_mtime = float(known["mtime"])
     node_id = None
     if isinstance(remote_info, dict):
         node_id = remote_info.get("node_id")
@@ -2063,8 +2094,8 @@ def _save_synced(local_path, remote_path, remote_info, ctx):
         "sha1": sha,
         "claimed_size": claimed_size,
         "claimed_mtime": claimed_mtime,
-        "local_inode": st.st_ino,
-        "local_mtime": st.st_mtime,
+        "local_inode": known["inode"],
+        "local_mtime": known["mtime"],
         "state": "synced",
     })
 

@@ -185,6 +185,10 @@ def _upload(state, args):
         name = remote_state.unescape_glob(escaped)
         stored = os.path.basename(name)
         file_faults = remote_state.consume_faults(state, "upload", name)
+        # « saved_during » is not a failure: the file is sent as it was read,
+        # and the person saves it again before the command returns.
+        saved = [f for f in file_faults if f.get("mode") == "saved_during"]
+        file_faults = [f for f in file_faults if f.get("mode") != "saved_during"]
         blocking = [f for f in file_faults if (f.get("mode") or "fail") != "hang"]
         hang = [f for f in file_faults if f.get("mode") == "hang"]
         if hang:
@@ -207,6 +211,9 @@ def _upload(state, args):
             print("- {name}: {exc}".format(name=stored, exc=exc))
             failed.append(stored)
             continue
+        for fault in saved:
+            with open(name, "wb") as handle:
+                handle.write((fault.get("data") or "").encode("utf-8"))
         # « replace » trashes the existing file and creates a new node, under
         # a new uid, like the real CLI (seen in production: the probe then
         # reports the old node gone). « create-new-revision » keeps the node.

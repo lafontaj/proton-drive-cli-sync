@@ -773,3 +773,24 @@ def test_two_way_listings_feed_the_proton_nodes_table_too(
     assert agreed is not None and agreed["state"] == "synced"
     assert node["uid"] == agreed["remote_node_id"]
     assert node["sha1"] == agreed["sha1"]
+
+
+def test_a_file_saved_again_during_its_send_is_not_overwritten(
+        fake_drive, local_tree, write_mappings, engine):
+    """The person saves the file again while the CLI is sending it. Proton
+    holds the version read by the CLI; the newer one stays here and is sent
+    by the next pass."""
+    src = local_tree({"Docs/a.txt": (b"FIRST", 1_000_000_000)})
+    remote = "/my-files/Backups/Docs/a.txt"
+    cfg = write_mappings([_mapping(src / "Docs", "/my-files/Backups")])
+    fake_drive.add_fault(cmd="upload", match="a.txt", mode="saved_during",
+                         data="SECOND, SAVED DURING THE SEND", times=1)
+    first = engine(cfg)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert fake_drive.content(remote) == b"FIRST"
+    assert (src / "Docs" / "a.txt").read_bytes() == b"SECOND, SAVED DURING THE SEND"
+    second = engine(cfg)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert (src / "Docs" / "a.txt").read_bytes() == b"SECOND, SAVED DURING THE SEND", \
+        second.stdout
+    assert fake_drive.content(remote) == b"SECOND, SAVED DURING THE SEND"
