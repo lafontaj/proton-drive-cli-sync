@@ -31,7 +31,7 @@ Variable d'environnement :
     PROTON_DRIVE_CLI   chemin vers le binaire proton-drive
                         (sinon : réglage, binaire à côté des scripts, puis PATH)
 """
-__version__ = "1.39.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.39.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import argparse
 import atexit
@@ -948,6 +948,44 @@ class Cache:
     def invalidate(self, local_dir):
         if local_dir in self.data:
             del self.data[local_dir]
+            self.dirty = True
+
+    def ask_listing(self, local_dir):
+        """Faire relire ce dossier sur Proton au prochain passage, SANS retirer
+        sa marque de complétude.
+
+        Sert quand le flux d'événements a vu ce dossier changer sur Proton par
+        autre chose que le moteur. Il faut alors que le passage le liste au
+        lieu de le sauter, et qu'il compare le contenu des fichiers au lieu de
+        se fier à la note du dernier passage (un fichier modifié là-bas a
+        gardé ici sa taille et sa date). L'empreinte est donc réduite à ce
+        qui ne dépend pas du contenu : elle ne peut plus égaler celle du
+        dossier, et ne porte plus de note par fichier ; `delete_synced` tombe,
+        pour que les suppressions soient réconciliées.
+
+        `invalidate` ne convenait PAS : en effaçant toute l'entrée, elle
+        retirait aussi `subtree_complete`. Quand le dossier changé était la
+        RACINE du mapping, le passage du temps réel se refusait ensuite
+        lui-même (« ce mapping n'a jamais été entièrement analysé ») et le
+        mapping restait figé jusqu'à un passage complet (constaté en
+        production : un fichier déposé par le site à la racine). La complétude
+        dit que l'arbre LOCAL a été parcouru en entier ; un changement fait
+        sur Proton n'y change rien."""
+        raw = self.data.get(local_dir)
+        if not isinstance(raw, dict) or "sig" not in raw:
+            # Aucune entrée, ou ancien format sans marque de complétude :
+            # l'effacer suffit, le dossier sera listé.
+            self.invalidate(local_dir)
+            return
+        sig = raw.get("sig")
+        kept = {"relist": True}
+        if isinstance(sig, dict):
+            for key in ("remote_folder", "excl"):
+                if key in sig:
+                    kept[key] = sig[key]
+        if sig != kept or raw.get("delete_synced"):
+            raw["sig"] = kept
+            raw["delete_synced"] = False
             self.dirty = True
 
     def mark_incomplete(self, local_dir):
@@ -2111,8 +2149,8 @@ def _nodes_mark_complete(remote_root):
 def _relist_take(mapping, cache, under=None):
     """Les dossiers Proton du mapping que le flux d'événements a vus changer
     ailleurs que par le moteur (twoway_events) : leur entrée de cache est
-    retirée, pour que ce passage les liste au lieu de les sauter, et que les
-    règles du mapping les remettent d'aplomb. ``under`` : un dossier local
+    réduite (Cache.ask_listing), pour que ce passage les liste au lieu de les
+    sauter, et que les règles du mapping les remettent d'aplomb. ``under`` : un dossier local
     (passage du temps réel), seuls ceux qui sont dessous. Renvoie les chemins
     Proton à effacer de la demande une fois le passage réussi."""
     db = _nodes_db()
@@ -2134,7 +2172,7 @@ def _relist_take(mapping, cache, under=None):
         if under and not (local == os.path.normpath(under) or local.startswith(
                 os.path.normpath(under) + os.sep)):
             continue
-        cache.invalidate(local)
+        cache.ask_listing(local)
         taken.append(path)
     return taken
 

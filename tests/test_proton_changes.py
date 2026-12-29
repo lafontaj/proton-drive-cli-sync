@@ -373,3 +373,57 @@ def test_a_removal_made_elsewhere_is_still_signalled_once_the_folder_was_read(
     _delete(fake_drive, DEST + "/u.txt")
     _run(engine, cfg, "--twoway-poll")
     assert ("removed", "u.txt", None) in _alerts(isolated_home, cfg)
+
+
+def _realtime(engine, cfg, folder, source, *args):
+    """One pass of the real-time consumer on ``folder`` (always with
+    deletions, which the mapping's own setting then allows or not)."""
+    return engine(cfg, "--subpath", str(folder), "--mapping-source",
+                  str(source), "--delete", *args, full_check=False)
+
+
+def test_a_file_added_at_the_root_is_put_right_by_the_real_time_pass(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """A file added on Proton in the mapping's own folder. To have the folder
+    listed again, its whole cache entry was removed, and with it the mark that
+    the mapping is ready for real time: the real-time pass then refused
+    itself (« this mapping has never been fully analysed ») and the mapping
+    stayed frozen until a full pass (found in production). A sub-folder was
+    spared, its parent holding the mark."""
+    src = local_tree({"Up/u.txt": (b"U", 1_000_000_000)})
+    cfg = write_mappings([{"type": "folder", "source": str(src / "Up"),
+                           "dest_parent": PARENT, "allow_delete": True,
+                           "delete_mode": "trash", "source_kind": "local"}])
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete")
+    _run(engine, cfg, "--delete", "--ignore-cache")
+    _put(fake_drive, DEST + "/intruder.txt", b"I")
+    _run(engine, cfg, "--twoway-poll")                      # the stream sees it
+    assert ("added", "intruder.txt", None) in _alerts(isolated_home, cfg)
+    result = _realtime(engine, cfg, src / "Up", src / "Up")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "subpath-cold" not in result.stdout
+    assert fake_drive.trashed(DEST + "/intruder.txt")       # a mirror mapping
+    assert fake_drive.content(DEST + "/u.txt") == b"U"
+    with _db(isolated_home, cfg) as db:
+        assert db.relist_under(DEST) == []                  # done
+    # The mapping is still ready: a later change here goes through at once.
+    (src / "Up" / "new.txt").write_bytes(b"NEW")
+    again = _realtime(engine, cfg, src / "Up", src / "Up")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert fake_drive.content(DEST + "/new.txt") == b"NEW"
+
+
+def test_a_file_modified_at_the_root_is_sent_again_by_the_real_time_pass(
+        probe, fake_drive, local_tree, write_mappings, engine, isolated_home):
+    """Modified on Proton, the file has not moved here: it still has the size
+    and date noted at the last pass. That note must not be trusted for a
+    folder the stream saw change, the comparison with Proton decides."""
+    src, cfg = _setup(local_tree, write_mappings)
+    _ready(engine, cfg)
+    _put(fake_drive, DEST + "/u.txt", b"CHANGED ON PROTON")
+    _run(engine, cfg, "--twoway-poll")
+    assert ("modified", "u.txt", None) in _alerts(isolated_home, cfg)
+    result = _realtime(engine, cfg, src / "Up", src / "Up")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert fake_drive.content(DEST + "/u.txt") == b"U"      # the local file
