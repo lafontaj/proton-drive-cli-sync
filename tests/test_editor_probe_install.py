@@ -154,3 +154,53 @@ def test_the_status_bar_stays_short(ed, monkeypatch):
         assert "404" in shown["err"]
     finally:
         root.destroy()
+
+
+def _following(ed, monkeypatch, shown, recorded):
+    """A host whose line shows ``shown``, with ``recorded`` in the status
+    file. Returns (host, what was painted)."""
+    painted = []
+    host = types.SimpleNamespace(
+        probe_status=object(), _probe_doc=shown, _probe_wanted=lambda: True,
+        _PROBE_SHOWN=ed.MappingEditor._PROBE_SHOWN)
+    host._paint_probe_line = painted.append
+    monkeypatch.setattr(ed._TWE, "read_status", lambda: recorded)
+    ed.MappingEditor._follow_probe_status(host)
+    return host, painted
+
+
+def test_the_line_follows_a_session_cut_elsewhere(ed, monkeypatch):
+    """The engine recorded that the probe is signed out: the 30 s tick shows
+    it, without asking the probe, and keeps what is known of the binary."""
+    shown = {"ts": 100.0, "state": "signed-in", "primary": "a@b",
+             "emails": ["a@b"], "rejected": False, "reason": "",
+             "install": ("ok", "0.7.0")}
+    recorded = {"ts": 160.0, "state": "signed-out", "primary": None,
+                "emails": [], "rejected": False, "reason": "it is not signed in"}
+    _host_, painted = _following(ed, monkeypatch, shown, recorded)
+    assert painted == [dict(recorded, install=("ok", "0.7.0"))]
+
+
+def test_the_line_is_left_alone_by_an_older_or_identical_answer(ed, monkeypatch):
+    shown = {"ts": 200.0, "state": "signed-in", "primary": "a@b",
+             "emails": ["a@b"], "rejected": False, "reason": ""}
+    # Older than what is shown: a check made here just now is not undone.
+    older = {"ts": 150.0, "state": "signed-out", "primary": None,
+             "emails": [], "rejected": False, "reason": "it is not signed in"}
+    _host_, painted = _following(ed, monkeypatch, shown, older)
+    assert painted == []
+    # Newer, saying the same: nothing to paint, its time is remembered.
+    same = dict(shown, ts=260.0)
+    host, painted = _following(ed, monkeypatch, dict(shown), same)
+    assert painted == [] and host._probe_doc["ts"] == 260.0
+    # No recorded answer at all.
+    _host_, painted = _following(ed, monkeypatch, shown, None)
+    assert painted == []
+
+
+def test_the_line_takes_the_recorded_answer_when_it_shows_nothing_yet(
+        ed, monkeypatch):
+    recorded = {"ts": 10.0, "state": "signed-in", "primary": "a@b",
+                "emails": ["a@b"], "rejected": False, "reason": ""}
+    _host_, painted = _following(ed, monkeypatch, None, recorded)
+    assert painted == [recorded]

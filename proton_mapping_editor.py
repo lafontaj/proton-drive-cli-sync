@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.49.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.49.1"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -1855,6 +1855,13 @@ class MappingEditor(tk.Tk):
     def _state_slow_tick(self):
         try:
             self._refresh_state_column()
+        except Exception:
+            pass
+        # La ligne de la sonde suit ce que le MOTEUR a consigné (relève du
+        # temps réel, passages planifiés) : sans cela, une session coupée
+        # ailleurs ne se voyait qu'au prochain événement de la fenêtre.
+        try:
+            self._follow_probe_status()
         except Exception:
             pass
         self.after(30000, self._state_slow_tick)   # toutes les 30 s
@@ -5271,8 +5278,12 @@ class MappingEditor(tk.Tk):
         self._probe_last = now
 
         def work():
-            if not self._probe_lock.acquire(blocking=False):
-                return   # une vérification est déjà en cours
+            # Une vérification FORCÉE (après une installation, une connexion)
+            # attend la fin de celle en cours : abandonnée, elle laissait la
+            # ligne sur l'ancien état jusqu'au prochain événement. Une
+            # vérification ordinaire, elle, s'efface devant celle qui tourne.
+            if not self._probe_lock.acquire(blocking=bool(force)):
+                return
             try:
                 doc = _TWE.check_session(self._account_email, force=force)
                 if isinstance(doc, dict):
@@ -5286,6 +5297,40 @@ class MappingEditor(tk.Tk):
             if doc is not None:
                 self._ui(lambda: self._paint_probe_line(doc))
         threading.Thread(target=work, daemon=True).start()
+
+    # Ce qui, dans une réponse consignée, change la ligne affichée.
+    _PROBE_SHOWN = ("state", "primary", "emails", "rejected", "reason")
+
+    def _follow_probe_status(self):
+        """Tic de 30 s : relit la réponse consignée dans probe-status.json,
+        SANS solliciter la sonde, et repeint la ligne si elle dit autre chose
+        que ce qui est affiché. Seule une réponse plus récente que celle
+        affichée compte : une vérification faite ici à l'instant ne doit pas
+        être défaite par un fichier plus ancien."""
+        if _TWE is None or not hasattr(self, "probe_status"):
+            return
+        if not self._probe_wanted():
+            return
+        doc = _TWE.read_status()
+        if not isinstance(doc, dict):
+            return
+        shown = self._probe_doc if isinstance(self._probe_doc, dict) else {}
+        try:
+            newer = float(doc.get("ts") or 0) > float(shown.get("ts") or 0)
+        except (TypeError, ValueError):
+            newer = False
+        if not newer:
+            return
+        if all(doc.get(k) == shown.get(k) for k in self._PROBE_SHOWN):
+            # Même réponse, plus récente : rien à repeindre, mais on retient
+            # son heure pour les comparaisons suivantes.
+            self._probe_doc = dict(shown, ts=doc.get("ts"))
+            return
+        if "install" in shown:
+            # L'état du binaire ne vient pas de ce fichier : on garde celui
+            # qui est affiché.
+            doc = dict(doc, install=shown["install"])
+        self._paint_probe_line(doc)
 
     def _reread_probe_line(self):
         """Après un passage : le moteur a consigné ce que la sonde a répondu ;
@@ -5334,12 +5379,21 @@ class MappingEditor(tk.Tk):
             if result[0]:
                 try:
                     doc = _TWE.check_session(self._account_email, force=True)
+                    if isinstance(doc, dict):
+                        # Dans ce fil : --version est lancé une fois par
+                        # binaire, et celui-ci vient de changer.
+                        doc = dict(doc, install=_TWE.probe_install_state())
                 except Exception:
                     doc = None
             self._ui(lambda: finish(*result, doc=doc))
 
         def finish(ok, message, _path, doc=None):
             self.probe_install_btn.config(state="normal")
+            if doc is not None:
+                # La ligne dit l'état de la sonde AVANT la boîte ci-dessous :
+                # sinon elle restait sur « à installer » tant que la boîte
+                # était ouverte, alors que la barre d'état disait « installée ».
+                self._paint_probe_line(doc)
             if ok:
                 # La barre d'état reste courte ; le chemin est dans la boîte.
                 self.status.set(_("Events probe {v} installed.").format(
@@ -5351,7 +5405,10 @@ class MappingEditor(tk.Tk):
             else:
                 self.status.set(_("The events probe was not installed."))
                 dlg_error(parent, message, title=_("Install the events probe"))
-            self._refresh_probe_line(force=True)
+            if doc is None:
+                # Rien n'a pu être demandé à la sonde dans le fil : on le fait
+                # maintenant. Sinon la ligne est déjà à jour.
+                self._refresh_probe_line(force=True)
             if on_done:
                 on_done(ok)
         threading.Thread(target=work, daemon=True).start()
