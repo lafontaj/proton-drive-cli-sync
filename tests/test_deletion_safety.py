@@ -4,7 +4,8 @@ excluded_remote: absent means prune; keep is opt-in for this mapping only.
 A remote name is kept only when the mapping says "keep", the name matches
 that mapping's own exclusions, and it does not match a global exclusion.
 
-Mass-deletion guard: off by default, so a large deletion still trashes. A
+Mass-deletion guard: on for a new installation, off for an earlier one that
+never wrote the setting (an update does not change what a pass does). A
 refusal (guard on, both thresholds crossed) leaves the bytes in place and is
 counted in deletions_refused, so the pass ends with code 5.
 """
@@ -249,13 +250,106 @@ def test_guard_turned_off_still_trashes(fake_drive, local_tree, write_mappings, 
     assert _trashed_count(fake_drive, 30) == 30
 
 
-def test_guard_on_by_default_refuses(fake_drive, local_tree, write_mappings, engine):
-    """Settings that say nothing about the guard: it is on."""
+def test_guard_on_for_a_new_installation(fake_drive, local_tree, write_mappings, engine):
+    """No settings file, no cache from before: a new installation. It is on."""
+    engine.settings.unlink()
     cfg = _emptied(local_tree, write_mappings, engine, 30, 30)
     result = engine(cfg, "--delete")
     assert result.returncode == 5, result.stdout + result.stderr
     assert "[delete-guard]" in result.stdout
     assert _trashed_count(fake_drive, 30) == 0
+
+
+def test_guard_stays_off_for_an_installation_that_never_wrote_it(
+        fake_drive, local_tree, write_mappings, engine):
+    """A settings file that says nothing about the guard comes from before
+    the setting: the guard was off there, and an update leaves it off."""
+    assert "mass_delete_guard" not in json.loads(
+        engine.settings.read_text(encoding="utf-8"))
+    cfg = _emptied(local_tree, write_mappings, engine, 30, 30)
+    result = engine(cfg, "--delete")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[delete-guard]" not in result.stdout
+    assert _trashed_count(fake_drive, 30) == 30
+
+
+def _config_in(tmp_path, monkeypatch):
+    """config.py looking at an empty data folder and a settings file that
+    does not exist yet."""
+    import config
+    data = tmp_path / "data"
+    (data / "cache").mkdir(parents=True)
+    settings = tmp_path / "fresh" / "settings.json"
+    monkeypatch.setenv("PROTON_SYNC_SETTINGS", str(settings))
+    monkeypatch.setattr(config, "DATA_DIR", str(data))
+    monkeypatch.setattr(config, "CACHE_DIR", str(data / "cache"))
+    return config, data, settings
+
+
+def _database_with_mark(path, entries):
+    import sqlite3
+    db = sqlite3.connect(str(path))
+    db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    db.execute("INSERT INTO meta VALUES (?, ?)", (
+        "local:migrated", json.dumps({"at": 1.0, "entries": entries})))
+    db.commit()
+    db.close()
+
+
+def test_guard_rule_without_a_settings_file(tmp_path, monkeypatch):
+    config, data, settings = _config_in(tmp_path, monkeypatch)
+    # Nothing at all: a new installation.
+    assert config.earlier_installation() is False
+    assert config.mass_delete_guard() is True
+    # A database whose cache started empty: still a new installation.
+    _database_with_mark(data / "new.sync.sqlite", 0)
+    assert config.earlier_installation() is False
+    assert config.mass_delete_guard() is True
+    # A database that received a cache from before: an earlier installation.
+    _database_with_mark(data / "old.sync.sqlite", 12)
+    assert config.earlier_installation() is True
+    assert config.mass_delete_guard() is False
+    assert not settings.exists()            # nothing was written to decide
+
+
+def test_guard_rule_with_a_cache_file_from_before(tmp_path, monkeypatch):
+    config, data, _settings = _config_in(tmp_path, monkeypatch)
+    cache = data / "cache" / "mappings-user1.cache"
+    cache.write_text("{}", encoding="utf-8")
+    assert config.mass_delete_guard() is False
+    # Set aside after it was moved into the database: still the trace.
+    cache.rename(data / "cache" / "mappings-user1.cache.pre-migration")
+    assert config.mass_delete_guard() is False
+
+
+def test_a_new_settings_file_starts_with_the_guard_on(tmp_path, monkeypatch):
+    """Otherwise the file, once created by any setting, would read as one
+    from before the guard."""
+    config, _data, settings = _config_in(tmp_path, monkeypatch)
+    assert config._put("language", "fr")
+    written = json.loads(settings.read_text(encoding="utf-8"))
+    assert written == {"mass_delete_guard": True, "language": "fr"}
+    assert config.mass_delete_guard() is True
+    # The choice made afterwards is the one kept.
+    assert config.set_mass_delete_guard(False)
+    assert config.mass_delete_guard() is False
+
+
+def test_an_earlier_installation_creating_its_settings_keeps_the_guard_off(
+        tmp_path, monkeypatch):
+    config, data, settings = _config_in(tmp_path, monkeypatch)
+    _database_with_mark(data / "old.sync.sqlite", 3)
+    assert config._put("language", "fr")
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"language": "fr"}
+    assert config.mass_delete_guard() is False
+
+
+def test_a_settings_file_that_cannot_be_read_keeps_the_guard_on(
+        tmp_path, monkeypatch):
+    config, _data, settings = _config_in(tmp_path, monkeypatch)
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{ not json", encoding="utf-8")
+    assert config.mass_delete_guard() is True
 
 
 def test_guard_on_refuses_twenty_and_half(fake_drive, local_tree, write_mappings, engine):
@@ -398,7 +492,9 @@ def test_allow_mass_delete_in_lifts_only_the_named_folder(
 def test_bad_config_values_fall_back(fake_drive, local_tree, write_mappings, engine):
     import config
     assert config.DEFAULTS["mass_delete_guard"] is True
-    assert config.mass_delete_guard() is True
+    # The test's settings file exists and says nothing: read as off (an
+    # installation from before the setting).
+    assert config.mass_delete_guard() is False
     assert config.max_delete_min() == 20
     assert config.max_delete_ratio() == 0.5
     # A value that cannot be read falls back on the default: the guard is not

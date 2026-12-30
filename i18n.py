@@ -20,7 +20,7 @@ Compiled catalogs are expected under:
     <project dir>/locale/<lang>/LC_MESSAGES/proton-sync.mo
 Their absence never breaks anything: gettext falls back to the source strings.
 """
-__version__ = "1.0.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.0.3"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import gettext
 import json
@@ -80,8 +80,18 @@ def write_setting(key, value):
     """Generic settings.json setter for any key, preserving all other keys.
     Returns True on success (same atomic write as write_language_setting)."""
     data = _read_settings()
-    data[key] = value
     path = paths.settings_path()
+    if not os.path.exists(path):
+        # The file is about to be created: config.py says what a new file
+        # starts with (see config.first_write_settings). Imported here, not
+        # at the top: config.py imports this module.
+        try:
+            import config as _appconfig
+            for name, start in _appconfig.first_write_settings().items():
+                data.setdefault(name, start)
+        except Exception:
+            pass
+    data[key] = value
     tmp = path + ".tmp"
     try:
         parent = os.path.dirname(path)

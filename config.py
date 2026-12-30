@@ -17,7 +17,9 @@ Two concerns:
        - rename_ext_whitelist          (list[str])
        - cli_stall_minutes             (int)
        - cli_stall_max_kills           (int)
-       - mass_delete_guard             (bool, on by default)
+       - mass_delete_guard             (bool; on for a new installation,
+                                        off for an earlier one that never
+                                        wrote it — see mass_delete_guard())
        - max_delete_min                (int)
        - max_delete_ratio              (float)
        - create_thumbnails             (bool, on by default)
@@ -38,7 +40,7 @@ from a deployment):
     except ImportError:
         appconfig = None   # callers fall back to their own built-in defaults
 """
-__version__ = "1.13.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.14.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import re
@@ -112,10 +114,12 @@ DEFAULTS = {
     # 0 = illimité (défaut) : le moteur réessaie indéfiniment, ce qui est le
     # comportement sûr tant qu'on n'a pas observé de blocage systématique.
     "cli_stall_max_kills": 0,
-    # Garde-fou de suppression de masse, ALLUMÉ par défaut (il protège aussi
-    # les fichiers locaux d'un mapping bidirectionnel). Qui a déjà enregistré
-    # la fenêtre Configuration garde la valeur qui y était écrite. Éteint, une
-    # suppression est prise comme intentionnelle, quel qu'en soit le nombre.
+    # Garde-fou de suppression de masse, ALLUMÉ pour une installation NEUVE
+    # (il protège aussi les fichiers locaux d'un mapping bidirectionnel). Une
+    # valeur écrite dans settings.json est toujours respectée. Une installation
+    # d'AVANT qui n'a rien d'écrit le garde éteint, comme il l'était : voir
+    # mass_delete_guard(). Éteint, une suppression est prise comme
+    # intentionnelle, quel qu'en soit le nombre.
     # Allumé, un dossier distant où un passage enverrait à la corbeille au moins
     # `max_delete_min` éléments ET plus de `max_delete_ratio` de ses enfants
     # n'est pas touché. Seuils surchargeables par mapping (mêmes clés).
@@ -169,8 +173,12 @@ def _write_raw(key, value):
     if _HAS_I18N:
         return i18n.write_setting(key, value)
     data = _read_raw()
-    data[key] = value
     path = paths.settings_path()
+    if not os.path.exists(path):
+        # Le fichier va naître : voir first_write_settings().
+        for name, start in first_write_settings().items():
+            data.setdefault(name, start)
+    data[key] = value
     tmp = path + ".tmp"
     try:
         parent = os.path.dirname(path)
@@ -588,17 +596,104 @@ def set_cli_stall_max_kills(value):
     return _put("cli_stall_max_kills", n)
 
 
+def _settings_on_disk():
+    """settings.json tel qu'il est sur le disque : son contenu (dict), None
+    s'il n'existe pas, False s'il existe mais ne se lit pas comme un objet."""
+    path = paths.settings_path()
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return data if isinstance(data, dict) else False
+
+
+def earlier_installation():
+    """Y a-t-il, HORS settings.json, la trace d'une installation antérieure à
+    la base de synchro ? Lecture seule, jamais d'écriture.
+
+    Deux traces, toutes deux laissées par le cache d'avant :
+      - son fichier JSON, encore en place (CACHE_DIR/<nom>.cache) ou mis de
+        côté après son versement dans la base (<nom>.cache.pre-migration,
+        effacé au bout de 30 jours) ;
+      - la marque de versement dans une base (meta « local:migrated »), qui
+        compte les dossiers versés. Elle reste pour toujours. Une
+        installation neuve porte la même marque, mais avec 0 dossier.
+    Une base illisible sur le moment ne dit rien : elle est sautée."""
+    try:
+        for name in os.listdir(CACHE_DIR):
+            if name.endswith(".cache") or name.endswith(".cache.pre-migration"):
+                return True
+    except OSError:
+        pass
+    try:
+        names = [n for n in os.listdir(DATA_DIR) if n.endswith(".sync.sqlite")]
+    except OSError:
+        return False
+    if not names:
+        return False
+    import sqlite3
+    for name in sorted(names):
+        path = os.path.join(DATA_DIR, name)
+        try:
+            db = sqlite3.connect("file:{p}?mode=ro".format(
+                p=path.replace("?", "%3f").replace("#", "%23")), uri=True,
+                timeout=1.0)
+            try:
+                row = db.execute("SELECT value FROM meta WHERE key = ?",
+                                 ("local:migrated",)).fetchone()
+            finally:
+                db.close()
+            if row and int(json.loads(row[0]).get("entries") or 0) > 0:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def first_write_settings():
+    """Ce qu'un settings.json reçoit en NAISSANT, en plus de la clé écrite.
+
+    Une installation neuve y inscrit le garde-fou allumé. Sans cela, son
+    fichier — une fois créé par n'importe quel réglage — ressemblerait à
+    celui d'une installation d'avant, et mass_delete_guard() le lirait
+    éteint. Une installation d'avant qui n'avait pas encore de fichier n'y
+    inscrit rien : son garde-fou reste éteint, comme il l'était."""
+    if earlier_installation():
+        return {}
+    return {"mass_delete_guard": True}
+
+
 def mass_delete_guard():
-    """Garde-fou de suppression de masse. Défaut True : allumé tant que
-    settings.json ne dit pas le contraire. Une valeur illisible retombe sur
-    le défaut (on ne désarme pas le garde-fou par accident de saisie)."""
-    v = get("mass_delete_guard")
-    if isinstance(v, bool):
-        return v
-    if isinstance(v, str):
-        return v.strip().lower() in ("1", "true", "yes", "on")
-    if isinstance(v, int):
-        return v != 0
+    """Garde-fou de suppression de masse.
+
+    1. settings.json le dit : c'est cette valeur. Une valeur illisible vaut
+       allumé (on ne désarme pas le garde-fou par accident de saisie).
+    2. settings.json existe et n'en dit rien : installation d'AVANT ce
+       réglage, où le garde-fou était éteint. Il le reste : une mise à jour
+       ne change pas un comportement en silence. Un refus du garde-fou ne se
+       lève que par un geste manuel, et un passage sans écran finirait en
+       code 5 à chaque fois.
+    3. Pas de settings.json, mais la trace d'un cache d'avant
+       (earlier_installation) : même cas, éteint.
+    4. Rien de tout cela : installation neuve, allumé.
+    Un settings.json qui ne se lit pas : allumé (le doute protège)."""
+    data = _settings_on_disk()
+    if data is False:
+        return DEFAULTS["mass_delete_guard"]
+    if data is not None and "mass_delete_guard" in data:
+        v = data["mass_delete_guard"]
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "yes", "on")
+        if isinstance(v, int):
+            return v != 0
+        return DEFAULTS["mass_delete_guard"]
+    if data is not None or earlier_installation():
+        return False
     return DEFAULTS["mass_delete_guard"]
 
 
