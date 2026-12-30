@@ -12,7 +12,7 @@ Usage :
     python3 proton_mapping_editor.py                # ouvre un sélecteur de fichier
     python3 proton_mapping_editor.py mappings-user1.json
 """
-__version__ = "1.48.2"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
+__version__ = "1.49.0"   # version propre à CE fichier ; incrémentée quand il change (indépendant de GitHub)
 
 import json
 import os
@@ -949,9 +949,10 @@ CONFIG_HELP = {
     ),
     "mass-delete-guard": _(
         "Mass-deletion guard\n\n"
-        "On by default. Turned off, every deletion goes through as usual: a "
-        "file you delete on this computer goes to the Proton trash on the next "
-        "pass, however many there are.\n\n"
+        "On for a new installation. An installation updated from an earlier "
+        "version keeps it as it was. Turned off, every deletion goes through "
+        "as usual: a file you delete on this computer goes to the Proton trash "
+        "on the next pass, however many there are.\n\n"
         "When on, it blocks too many deletions at once in a single folder — for "
         "example a folder emptied or deleted by mistake. Nothing is sent to the "
         "trash in that folder.\n\n"
@@ -2174,6 +2175,11 @@ class MappingEditor(tk.Tk):
             _("The cache\nThe application's cache is now kept in its "
               "database. It moves by itself at the first pass, with nothing "
               "recomputed: your mappings keep their state."),
+            _("The mass-deletion guard\nIt refuses a pass that would send to "
+              "the trash at least 20 items and more than half of one folder. "
+              "New installations start with it on. Yours keeps it as it was: "
+              "off, unless you had turned it on. You can turn it on in "
+              "“⚙ Configuration…”."),
         ])
 
     def _mark_news_seen(self):
