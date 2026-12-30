@@ -115,6 +115,28 @@ def test_a_good_answer_is_reused_for_ten_minutes(
     assert "it is not signed in" in third.stdout, third.stdout
 
 
+def test_a_session_lost_between_two_checks_is_recorded_at_once(
+        probe, fake_drive, local_tree, write_mappings, engine, monkeypatch,
+        isolated_home):
+    """The recorded answer is recent and says « signed in », so the probe is
+    not asked before the pass. The event stream is then refused for want of a
+    session: the probe is asked right away and its answer recorded, for the
+    editor, the tray icon and the next pass — not ten minutes later."""
+    src, cfg = _setup(fake_drive, local_tree, write_mappings)
+    first = engine(cfg, full_check=False)
+    assert "Two-way sync paused for" not in first.stdout, first.stdout
+    assert _status(isolated_home)["state"] == "signed-in"
+    monkeypatch.setenv("FAKE_PROBE_AUTH", "no-session")
+    monkeypatch.setenv("FAKE_PROBE_FAULT", "nosession")
+    second = engine(cfg, full_check=False)
+    assert "there is no signed-in session" in second.stdout, second.stdout
+    assert _status(isolated_home)["state"] == "signed-out"
+    # The next pass reads that record: it asks the probe and says why it
+    # pauses, instead of trying the stream again.
+    third = engine(cfg, full_check=False)
+    assert "it is not signed in" in third.stdout, third.stdout
+
+
 def test_a_failure_is_never_reused(
         probe, fake_drive, local_tree, write_mappings, engine, monkeypatch):
     src, cfg = _setup(fake_drive, local_tree, write_mappings)

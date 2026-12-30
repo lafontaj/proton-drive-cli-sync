@@ -40,7 +40,7 @@ written to ``probe-status.json`` in the data folder, where the editor and the
 tray icon read it.
 """
 
-__version__ = "2.8.3"
+__version__ = "2.8.4"
 
 import hashlib
 import json
@@ -660,6 +660,7 @@ def _stream_run(probe, db, folders, data_dir, apply, timeout, all_failed,
         elif _NO_SESSION.search(said):
             reason = _("there is no signed-in session; run: {n} auth "
                        "login").format(n=PROBE_NAME)
+            _record_session_now()
         else:
             reason = _("it failed (exit {c}): {s}").format(
                 c=done.returncode, s=said or _("no message"))
@@ -1306,6 +1307,26 @@ def gate_reason(doc):
                  "({c}); sign it in again from ⚙ Configuration").format(
                      p=doc.get("primary"), c=doc.get("cli_account"))
     return None
+
+
+def _record_session_now():
+    """The event stream was just refused for want of a session, although the
+    recorded answer said « signed in » (a good answer is reused for
+    AUTH_REUSE seconds). Ask the probe at once and record what it says: the
+    editor and the tray icon read that record, and so does the next pass.
+    Without this, they went on showing « signed in » until the recorded
+    answer expired — up to ten minutes after the session was gone.
+    Best effort: never raises."""
+    try:
+        known = read_status() or {}
+        cli_account = known.get("cli_account")
+        try:
+            cli_account = getattr(twoway._ps, "CURRENT_ACCOUNT", None) or cli_account
+        except Exception:
+            pass
+        write_status(probe_auth_status(), cli_account)
+    except Exception:
+        pass
 
 
 def check_session(cli_account, force=False):
